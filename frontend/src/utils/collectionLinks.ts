@@ -1,4 +1,4 @@
-import type { Collection, CollectionLinkKind } from "@/api/collections";
+import type { Collection, CollectionLinkKind, CollectionRole } from "@/api/collections";
 
 export interface LinkCaller {
   id?: number | string | null;
@@ -48,14 +48,23 @@ export function linkKindForMove(sourceKind: CollectionLinkKind, target: Personal
 }
 
 /**
- * Whether the caller may remove a link: any participant removes a pin, a
- * managed link needs owner authority over the query.
+ * Whether the caller curates the collection's list: adds queries and removes
+ * pins. Owners and editors do; members read and run.
+ */
+export function curatesCollection(role: CollectionRole | null | undefined): boolean {
+  return role === "owner" || role === "editor";
+}
+
+/**
+ * Whether the caller may remove a link: an owner or editor removes a pin, a
+ * managed link needs owner authority over the query and any role in the
+ * collection.
  */
 export function canRemoveLink(
   item: { kind: CollectionLinkKind; query: LinkedQuery },
   user: LinkCaller | null | undefined,
-  participates: boolean,
+  role: CollectionRole | null | undefined,
 ): boolean {
-  if (!participates) return false;
-  return item.kind === "pin" || canManageLink(item.query, user);
+  if (!role) return false;
+  return item.kind === "pin" ? curatesCollection(role) : canManageLink(item.query, user);
 }

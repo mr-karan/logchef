@@ -42,13 +42,13 @@ Shared collections have three roles:
 
 | Role | Read &amp; run | Pin and unpin | Edit managed queries | Manage members and teams | Delete collection |
 |------|:----------:|:-------------:|:--------------------:|:------------------------:|:-----------------:|
-| **Member** | ✓ | ✓ | — | — | — |
+| **Member** | ✓ | — | — | — | — |
 | **Editor** | ✓ | ✓ | ✓ | — | — |
 | **Owner**  | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 Running, pinning, and editing always also require **source access**: a role in a collection
 never grants access to the underlying logs. A query you can't run shows with a lock icon.
-Removing a pin from a collection needs no source access, so participants can unpin a
+Removing a pin from a collection needs no source access, so owners and editors can unpin a
 locked query.
 
 ## Pins and managed links
@@ -56,12 +56,14 @@ locked query.
 A query sits in a collection through a link, and a link has one of two kinds.
 
 - A **pin** is a bookmark. It lists the query for the collection's participants and grants
-  nothing. Any participant with source access can pin a query, and any participant can
-  unpin it.
+  nothing. Owners and editors with source access can pin a query, and owners and editors
+  can unpin it.
 - A **managed** link hands the query over to the collection. The collection's owners and
   editors can edit the query. Only the query's **creator** or a **global admin** can create
   a managed link, turn a pin into one, turn one back into a pin, or remove it. The creator
-  must take part in the collection; an admin needs no part in it to change a link's kind.
+  must take part in the collection, but a member can still convert or remove a managed link
+  to their own query; an admin needs no part in it to change a link's kind. Creating any
+  link still needs the Owner or Editor role.
 
 When you save a query into a shared collection, or add one you created, the dialog shows
 **Collection editors can edit**, on by default. Leave it on for a managed link; switch it

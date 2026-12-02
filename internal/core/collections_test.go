@@ -237,8 +237,8 @@ func TestAddCollectionItemSourceAccessGate(t *testing.T) {
 	}
 }
 
-// Curating a collection's query list is open to any participant, but the member
-// roster stays visible to owners only.
+// A member cannot unpin, but can end a managed link to their own query, and
+// the member roster stays visible to owners only.
 func TestCollectionItemParticipationAndRosterVisibility(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
@@ -270,9 +270,24 @@ func TestCollectionItemParticipationAndRosterVisibility(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	// A plain member can remove a pin (participation, not ownership).
-	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, member, sq.ID); err != nil {
-		t.Errorf("member should be able to remove a pin, got %v", err)
+	// A plain member reads and runs; removing a pin needs Owner or Editor.
+	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, member, sq.ID); !errors.Is(err, ErrCollectionNotCurator) {
+		t.Errorf("member removing a pin = %v, want ErrCollectionNotCurator", err)
+	}
+	if _, err := db.GetCollectionItemLink(ctx, coll.ID, sq.ID); err != nil {
+		t.Errorf("a refused DELETE removed the pin: %v", err)
+	}
+
+	// A member who created a query can still end its managed link.
+	own, err := db.CreateSavedQuery(ctx, src.ID, nil, "own", "", models.QueryLanguageClickHouseSQL, models.SavedQueryEditorModeNative, "{}", &member.ID)
+	if err != nil {
+		t.Fatalf("CreateSavedQuery(member): %v", err)
+	}
+	if _, err := db.AddCollectionItem(ctx, coll.ID, own.ID, 0, models.CollectionLinkManaged, &member.ID); err != nil {
+		t.Fatalf("seed managed item: %v", err)
+	}
+	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, member, own.ID); err != nil {
+		t.Errorf("creator with the member role removing their managed link: %v", err)
 	}
 
 	// The member roster is forbidden to a non-owner member, allowed to the owner.
@@ -594,8 +609,7 @@ func TestCollectionTeamShareDynamicMembership(t *testing.T) {
 	}
 }
 
-// Pinning is participation (allowed for team-derived members with source
-// access), while editing a curated saved query needs a direct Owner/Editor row.
+// A team share grants the Member role, which cannot pin, while editing a curated saved query needs a direct Owner/Editor row.
 // Collection visibility never grants source access.
 func TestCollectionTeamShareSourceSeparation(t *testing.T) {
 	t.Parallel()
@@ -646,27 +660,22 @@ func TestCollectionTeamShareSourceSeparation(t *testing.T) {
 		t.Errorf("collection share granted source access: %v / %v", has, err)
 	}
 
-	// Pinning: a participant may not remove the creator's managed link, the
-	// creator may; pinning is allowed with source access and denied without.
-	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, infraMember, sq.ID); !errors.Is(err, ErrCollectionLinkAuthority) {
-		t.Errorf("team-derived member removing a managed link = %v, want ErrCollectionLinkAuthority", err)
+	// Curating: a team-derived member may not remove the creator's managed
+	// link, the creator may; a team-derived member may not pin, even with
+	// source access.
+	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, infraMember, sq.ID); !errors.Is(err, ErrCollectionNotCurator) {
+		t.Errorf("team-derived member removing a managed link = %v, want ErrCollectionNotCurator", err)
 	}
 	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, owner, sq.ID); err != nil {
 		t.Errorf("creator should remove the managed link, got %v", err)
 	}
-	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, infraMember, sq.ID, 0, models.CollectionLinkPin); err != nil {
-		t.Errorf("team-derived member with source access should pin, got %v", err)
-	}
-	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, infraMember, sq.ID); err != nil {
-		t.Errorf("team-derived member should unpin, got %v", err)
-	}
-	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, plainMember, sq.ID, 0, models.CollectionLinkPin); !errors.Is(err, ErrSourceAccessDenied) {
-		t.Errorf("team-derived member without source access pinning = %v, want ErrSourceAccessDenied", err)
+	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, infraMember, sq.ID, 0, models.CollectionLinkPin); !errors.Is(err, ErrCollectionNotCurator) {
+		t.Errorf("team-derived member pinning = %v, want ErrCollectionNotCurator", err)
 	}
 
 	// Editing: a team share (even from a team admin) does not delegate edit
 	// rights, nor does a pin. Only a managed link does.
-	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, infraMember, sq.ID, 0, models.CollectionLinkPin); err != nil {
+	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, owner, sq.ID, 0, models.CollectionLinkPin); err != nil {
 		t.Fatalf("AddCollectionItem(pin): %v", err)
 	}
 	canEdit, err := UserCanEditSavedQuery(ctx, db, sq, infraMember)

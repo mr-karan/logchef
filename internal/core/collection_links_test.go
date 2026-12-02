@@ -162,11 +162,12 @@ func TestAddCollectionItemAnswers(t *testing.T) {
 		{"missing collection wins over an invalid kind", e.member, 999999, e.query.ID, "bogus", ErrCollectionNotFound},
 		{"no participation wins over an invalid kind", e.outsider, e.coll.ID, e.query.ID, "bogus", ErrCollectionNotParticipant},
 		{"a non-participating admin is refused", e.admin, e.coll.ID, e.query.ID, models.CollectionLinkPin, ErrCollectionNotParticipant},
-		{"invalid kind", e.member, e.coll.ID, e.query.ID, "bookmark", ErrInvalidCollectionLinkKind},
+		{"a member cannot add", e.member, e.coll.ID, e.query.ID, models.CollectionLinkPin, ErrCollectionNotCurator},
+		{"invalid kind", e.editor, e.coll.ID, e.query.ID, "bookmark", ErrInvalidCollectionLinkKind},
 		{"managed in a personal collection", e.member, e.memberPersonal.ID, e.query.ID, models.CollectionLinkManaged, ErrManagedLinkInPersonalCollection},
-		{"missing query wins over managed authority", e.member, e.coll.ID, 999999, models.CollectionLinkManaged, ErrQueryNotFound},
-		{"managed by a non-creator wins over source access", e.member, e.coll.ID, e.lockedQuery.ID, models.CollectionLinkManaged, ErrCollectionLinkAuthority},
-		{"pin without source access", e.member, e.coll.ID, e.lockedQuery.ID, models.CollectionLinkPin, ErrSourceAccessDenied},
+		{"missing query wins over managed authority", e.editor, e.coll.ID, 999999, models.CollectionLinkManaged, ErrQueryNotFound},
+		{"managed by a non-creator wins over source access", e.editor, e.coll.ID, e.lockedQuery.ID, models.CollectionLinkManaged, ErrCollectionLinkAuthority},
+		{"pin without source access", e.editor, e.coll.ID, e.lockedQuery.ID, models.CollectionLinkPin, ErrSourceAccessDenied},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,12 +180,12 @@ func TestAddCollectionItemAnswers(t *testing.T) {
 		t.Fatalf("a refused POST wrote a %s link", kind)
 	}
 
-	link, created, err := e.add(e.member, e.coll.ID, e.query.ID, models.CollectionLinkPin)
-	if err != nil || !created || link.Kind != models.CollectionLinkPin || link.AddedBy == nil || *link.AddedBy != e.member.ID {
-		t.Fatalf("member pin = %+v / %v / %v, want a new pin by the member", link, created, err)
+	link, created, err := e.add(e.editor, e.coll.ID, e.query.ID, models.CollectionLinkPin)
+	if err != nil || !created || link.Kind != models.CollectionLinkPin || link.AddedBy == nil || *link.AddedBy != e.editor.ID {
+		t.Fatalf("editor pin = %+v / %v / %v, want a new pin by the editor", link, created, err)
 	}
 	replay, created, err := e.add(e.creator, e.coll.ID, e.query.ID, models.CollectionLinkPin)
-	if err != nil || created || *replay.AddedBy != e.member.ID || !replay.CreatedAt.Equal(link.CreatedAt) {
+	if err != nil || created || *replay.AddedBy != e.editor.ID || !replay.CreatedAt.Equal(link.CreatedAt) {
 		t.Fatalf("same-kind replay = %+v / %v / %v, want the stored pin unchanged", replay, created, err)
 	}
 	if _, _, err := e.add(e.creator, e.coll.ID, e.query.ID, models.CollectionLinkManaged); !errors.Is(err, ErrCollectionLinkKindConflict) {
@@ -202,7 +203,7 @@ func TestAddCollectionItemAnswers(t *testing.T) {
 	if !e.canEdit(t, e.editor) || e.canEdit(t, e.member) {
 		t.Fatal("a managed link should delegate edit to the editor and not to the member")
 	}
-	if _, _, err := e.add(e.member, e.coll.ID, e.query.ID, models.CollectionLinkPin); !errors.Is(err, ErrCollectionLinkKindConflict) {
+	if _, _, err := e.add(e.editor, e.coll.ID, e.query.ID, models.CollectionLinkPin); !errors.Is(err, ErrCollectionLinkKindConflict) {
 		t.Fatalf("pin over a managed link = %v, want ErrCollectionLinkKindConflict", err)
 	}
 }
@@ -338,8 +339,14 @@ func TestRemoveCollectionItemAnswers(t *testing.T) {
 		t.Errorf("creator removing a managed link: %v", err)
 	}
 	e.setKind(t, models.CollectionLinkPin)
-	if err := e.remove(e.member); err != nil {
-		t.Errorf("member removing a pin: %v", err)
+	if err := e.remove(e.member); !errors.Is(err, ErrCollectionNotCurator) {
+		t.Errorf("member removing a pin = %v, want ErrCollectionNotCurator", err)
+	}
+	if e.storedKind(t) != models.CollectionLinkPin {
+		t.Fatal("a refused DELETE removed the pin")
+	}
+	if err := e.remove(e.editor); err != nil {
+		t.Errorf("editor removing a pin: %v", err)
 	}
 	if e.storedKind(t) != "" {
 		t.Fatal("the pin was not removed")
@@ -355,7 +362,7 @@ func TestCollectionLinkRacesSequential(t *testing.T) {
 
 	// Remove against convert to managed.
 	e.setKind(t, pin)
-	if err := e.remove(e.member); err != nil {
+	if err := e.remove(e.editor); err != nil {
 		t.Fatalf("remove pin: %v", err)
 	}
 	if _, err := e.convert(e.creator, managed); !errors.Is(err, ErrCollectionLinkNotFound) {
@@ -365,13 +372,13 @@ func TestCollectionLinkRacesSequential(t *testing.T) {
 	if _, err := e.convert(e.creator, managed); err != nil {
 		t.Fatalf("convert to managed: %v", err)
 	}
-	if err := e.remove(e.member); !errors.Is(err, ErrCollectionLinkAuthority) || e.storedKind(t) != managed {
+	if err := e.remove(e.editor); !errors.Is(err, ErrCollectionLinkAuthority) || e.storedKind(t) != managed {
 		t.Errorf("remove after conversion = %v (kind %s), want ErrCollectionLinkAuthority and a managed link", err, e.storedKind(t))
 	}
 
 	// Remove against convert to pin.
 	e.setKind(t, managed)
-	if err := e.remove(e.member); !errors.Is(err, ErrCollectionLinkAuthority) || e.storedKind(t) != managed {
+	if err := e.remove(e.editor); !errors.Is(err, ErrCollectionLinkAuthority) || e.storedKind(t) != managed {
 		t.Errorf("remove managed = %v, want ErrCollectionLinkAuthority", err)
 	}
 	if _, err := e.convert(e.creator, pin); err != nil || e.storedKind(t) != pin {
@@ -381,13 +388,13 @@ func TestCollectionLinkRacesSequential(t *testing.T) {
 	if _, err := e.convert(e.creator, pin); err != nil {
 		t.Fatalf("convert to pin: %v", err)
 	}
-	if err := e.remove(e.member); err != nil || e.storedKind(t) != "" {
+	if err := e.remove(e.editor); err != nil || e.storedKind(t) != "" {
 		t.Errorf("remove after conversion to pin = %v, want removed", err)
 	}
 
 	// Two creates of different kinds.
 	e.setKind(t, "")
-	if _, created, err := e.add(e.member, e.coll.ID, e.query.ID, pin); err != nil || !created {
+	if _, created, err := e.add(e.editor, e.coll.ID, e.query.ID, pin); err != nil || !created {
 		t.Fatalf("create pin = %v / %v", created, err)
 	}
 	if _, _, err := e.add(e.creator, e.coll.ID, e.query.ID, managed); !errors.Is(err, ErrCollectionLinkKindConflict) || e.storedKind(t) != pin {
@@ -397,18 +404,18 @@ func TestCollectionLinkRacesSequential(t *testing.T) {
 	if _, created, err := e.add(e.creator, e.coll.ID, e.query.ID, managed); err != nil || !created {
 		t.Fatalf("create managed = %v / %v", created, err)
 	}
-	if _, _, err := e.add(e.member, e.coll.ID, e.query.ID, pin); !errors.Is(err, ErrCollectionLinkKindConflict) || e.storedKind(t) != managed {
+	if _, _, err := e.add(e.editor, e.coll.ID, e.query.ID, pin); !errors.Is(err, ErrCollectionLinkKindConflict) || e.storedKind(t) != managed {
 		t.Errorf("pin after managed = %v, want ErrCollectionLinkKindConflict and a managed link", err)
 	}
 
 	// Two creates of the same kind.
 	e.setKind(t, "")
-	first, created, err := e.add(e.member, e.coll.ID, e.query.ID, pin)
+	first, created, err := e.add(e.editor, e.coll.ID, e.query.ID, pin)
 	if err != nil || !created {
 		t.Fatalf("first pin = %v / %v", created, err)
 	}
-	second, created, err := e.add(e.editor, e.coll.ID, e.query.ID, pin)
-	if err != nil || created || *second.AddedBy != e.member.ID || !second.CreatedAt.Equal(first.CreatedAt) || second.SortOrder != first.SortOrder {
+	second, created, err := e.add(e.creator, e.coll.ID, e.query.ID, pin)
+	if err != nil || created || *second.AddedBy != e.editor.ID || !second.CreatedAt.Equal(first.CreatedAt) || second.SortOrder != first.SortOrder {
 		t.Errorf("second pin = %+v / %v / %v, want the first link unchanged", second, created, err)
 	}
 }

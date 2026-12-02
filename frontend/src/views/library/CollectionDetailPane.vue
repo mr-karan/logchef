@@ -74,7 +74,7 @@ import {
 import { SearchableSelect, type SearchableItem } from "@/components/ui/searchable-select";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { CollectionItem, CollectionMember, CollectionRole } from "@/api/collections";
-import { canManageLink, canRemoveLink, linkKindForAdd, linkKindForMove, showsLinkToggle } from "@/utils/collectionLinks";
+import { canManageLink, canRemoveLink, curatesCollection, linkKindForAdd, linkKindForMove, showsLinkToggle } from "@/utils/collectionLinks";
 
 // The selected collection is supplied by the Library shell so this pane can be
 // swapped in place as the rail selection changes — no full-page navigation.
@@ -153,23 +153,24 @@ function isCurrentUser(userId: number): boolean {
 }
 
 const isOwner = computed(() => canManageCollection(collection.value));
-// Curating the query list (pin/unpin/move) is open to any participant
-// (owner/editor/member), not just owners. Membership is implied by caller_role.
-const canCurate = computed(() => isGlobalAdmin.value || !!collection.value?.caller_role);
+// Owners and editors curate the query list (add, unpin, move); members read
+// and run. The server checks the direct or team-derived role, with no admin bypass.
+const canCurate = computed(() => curatesCollection(collection.value?.caller_role));
 // Owner authority over a link's query: its creator or a global admin. Only
 // they create, convert or remove a managed link.
 function canManageItemLink(item: CollectionItem): boolean {
   return canManageLink(item.query, authStore.user);
 }
 function canRemoveItem(item: CollectionItem): boolean {
-  return canRemoveLink(item, authStore.user, canCurate.value);
+  return canRemoveLink(item, authStore.user, collection.value?.caller_role);
 }
 function canMoveItem(item: CollectionItem): boolean {
   return item.runnable && moveTargets.value.length > 0 && canRemoveItem(item);
 }
 const showsLinkKinds = computed(() => !!collection.value && !collection.value.is_personal);
+// The creator converts from any role; a global admin needs no part in it.
 function canConvertItem(item: CollectionItem): boolean {
-  return showsLinkKinds.value && canManageItemLink(item);
+  return showsLinkKinds.value && canManageItemLink(item) && (!!collection.value?.caller_role || isGlobalAdmin.value);
 }
 // Anyone who can run a query can schedule a report on it.
 function canScheduleItem(item: CollectionItem): boolean {
@@ -179,7 +180,7 @@ function scheduleReport(queryId: number) {
   void router.push({ name: "Reports", query: { saved_query: String(queryId) } });
 }
 function hasItemActions(item: CollectionItem): boolean {
-  return canScheduleItem(item) || (canCurate.value && (canMoveItem(item) || canConvertItem(item) || canRemoveItem(item)));
+  return canScheduleItem(item) || canMoveItem(item) || canConvertItem(item) || canRemoveItem(item);
 }
 // Global/team admins pick from the user directory; regular collection owners
 // pick from teammates in their teams. Backend requires direct ownership.
@@ -427,10 +428,10 @@ async function handleAddQuery(sq: { id: number; created_by?: number | null }) {
 // --- Move a query to a different collection (fix 1) ---
 const pendingMoveQueryId = ref<number | null>(null);
 const moveTargetId = ref("");
-// Collections the caller can move into: any they participate in (the store only
-// holds collections they own or are a member of), excluding the current one.
+// Collections the caller can move into: any they own or edit, excluding the
+// current one.
 const moveTargets = computed(() =>
-  store.collections.filter((c) => c.id !== collectionID.value)
+  store.collections.filter((c) => c.id !== collectionID.value && curatesCollection(c.caller_role))
 );
 const moveTargetItems = computed<SearchableItem[]>(() =>
   moveTargets.value.map((c) => ({ value: String(c.id), label: c.name }))
@@ -656,18 +657,18 @@ async function handleDeleteCollection() {
                   <RowActionsMenu
                     v-if="hasItemActions(item)"
                     :delete-label="t('library.remove')"
-                    :on-delete="canCurate && canRemoveItem(item) ? () => handleRemoveItem(item.query.id) : undefined"
+                    :on-delete="canRemoveItem(item) ? () => handleRemoveItem(item.query.id) : undefined"
                   >
-                    <template v-if="canScheduleItem(item) || (canCurate && (canMoveItem(item) || canConvertItem(item)))" #default>
+                    <template v-if="canScheduleItem(item) || canMoveItem(item) || canConvertItem(item)" #default>
                       <DropdownMenuItem v-if="canScheduleItem(item)" @click="scheduleReport(item.query.id)">
                         <CalendarClock class="mr-2 h-4 w-4" />
                         {{ t('reports.scheduleReport') }}
                       </DropdownMenuItem>
-                      <DropdownMenuItem v-if="canCurate && canMoveItem(item)" @click="openMove(item.query.id)">
+                      <DropdownMenuItem v-if="canMoveItem(item)" @click="openMove(item.query.id)">
                         <FolderInput class="mr-2 h-4 w-4" />
                         {{ t('library.move') }}
                       </DropdownMenuItem>
-                      <DropdownMenuItem v-if="canCurate && canConvertItem(item)" @click="handleConvertItem(item)">
+                      <DropdownMenuItem v-if="canConvertItem(item)" @click="handleConvertItem(item)">
                         <Pin v-if="item.kind === 'managed'" class="mr-2 h-4 w-4" />
                         <ShieldCheck v-else class="mr-2 h-4 w-4" />
                         {{ item.kind === 'managed' ? t('library.revokeDelegation') : t('library.delegateEdit') }}

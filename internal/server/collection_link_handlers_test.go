@@ -21,17 +21,18 @@ import (
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
-// linkRouteEnv is a shared collection owned by creator with member as a
-// member, a query creator wrote on a source both can reach, and a query on a
-// source only creator can reach. admin and outsider take no part in it.
+// linkRouteEnv is a shared collection owned by creator with editor as an
+// editor and member as a member, a query creator wrote on a source all three
+// can reach, and a query on a source only creator can reach. admin and
+// outsider take no part in it.
 type linkRouteEnv struct {
 	*collectionRouteEnv
-	creator, member, admin, outsider *models.User
-	coll, personal                   *models.Collection
-	query, lockedQuery               *models.SavedQuery
-	creatorTok, memberTok, adminTok  string
-	outsiderTok                      string
-	items                            string
+	creator, editor, member, admin, outsider *models.User
+	coll, personal                           *models.Collection
+	query, lockedQuery                       *models.SavedQuery
+	creatorTok, editorTok, memberTok         string
+	adminTok, outsiderTok                    string
+	items                                    string
 }
 
 func newLinkRouteEnv(t *testing.T) *linkRouteEnv {
@@ -45,10 +46,11 @@ func newLinkRouteEnvWithStore(t *testing.T, wrap func(store.Store) store.Store) 
 	ctx := context.Background()
 	db := e.s.store
 	e.creator = mkTestUser(t, db, "link-creator@test.dev", models.UserRoleMember)
+	e.editor = mkTestUser(t, db, "link-editor@test.dev", models.UserRoleMember)
 	e.member = mkTestUser(t, db, "link-member@test.dev", models.UserRoleMember)
 	e.admin = mkTestUser(t, db, "link-admin@test.dev", models.UserRoleAdmin)
 	e.outsider = mkTestUser(t, db, "link-outsider@test.dev", models.UserRoleMember)
-	_, src := mkTestTeam(t, db, "link-shared", e.creator, e.member, e.admin, e.outsider)
+	_, src := mkTestTeam(t, db, "link-shared", e.creator, e.editor, e.member, e.admin, e.outsider)
 	_, lockedSrc := mkTestTeam(t, db, "link-private", e.creator)
 	var err error
 	e.query, err = db.CreateSavedQuery(ctx, src.ID, nil, "errors", "", models.QueryLanguageClickHouseSQL, models.SavedQueryEditorModeNative, `{"content":"SELECT 1"}`, &e.creator.ID)
@@ -63,14 +65,18 @@ func newLinkRouteEnvWithStore(t *testing.T, wrap func(store.Store) store.Store) 
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
+	if _, err := core.AddCollectionMember(ctx, db, e.s.log, e.coll.ID, e.creator.ID, e.editor.ID, models.CollectionRoleEditor); err != nil {
+		t.Fatalf("AddCollectionMember(editor): %v", err)
+	}
 	if _, err := core.AddCollectionMember(ctx, db, e.s.log, e.coll.ID, e.creator.ID, e.member.ID, models.CollectionRoleMember); err != nil {
-		t.Fatalf("AddCollectionMember: %v", err)
+		t.Fatalf("AddCollectionMember(member): %v", err)
 	}
 	e.personal, err = core.EnsurePersonalCollection(ctx, db, e.s.log, e.creator)
 	if err != nil {
 		t.Fatalf("EnsurePersonalCollection: %v", err)
 	}
 	e.creatorTok = e.token(e.creator, collectionsRW...)
+	e.editorTok = e.token(e.editor, collectionsRW...)
 	e.memberTok = e.token(e.member, collectionsRW...)
 	e.adminTok = e.token(e.admin, collectionsRW...)
 	e.outsiderTok = e.token(e.outsider, collectionsRW...)
@@ -124,14 +130,15 @@ func TestCollectionItemPost(t *testing.T) {
 		{"missing collection wins over an invalid kind", e.memberTok, "/api/v1/collections/999999/items", postBody(e.query.ID, "bogus"), http.StatusNotFound},
 		{"no participation wins over an invalid kind", e.outsiderTok, e.items, postBody(e.query.ID, "bogus"), http.StatusForbidden},
 		{"a non-participating admin is refused", e.adminTok, e.items, postBody(e.query.ID, "pin"), http.StatusForbidden},
-		{"empty kind", e.memberTok, e.items, fmt.Sprintf(`{"saved_query_id":%d,"kind":""}`, e.query.ID), http.StatusBadRequest},
+		{"a member cannot add", e.memberTok, e.items, postBody(e.query.ID, "pin"), http.StatusForbidden},
+		{"empty kind", e.editorTok, e.items, fmt.Sprintf(`{"saved_query_id":%d,"kind":""}`, e.query.ID), http.StatusBadRequest},
 		{"empty kind without participation", e.outsiderTok, e.items, `{"kind":""}`, http.StatusForbidden},
-		{"invalid kind", e.memberTok, e.items, postBody(e.query.ID, "bookmark"), http.StatusBadRequest},
+		{"invalid kind", e.editorTok, e.items, postBody(e.query.ID, "bookmark"), http.StatusBadRequest},
 		{"managed in a personal collection", e.creatorTok, fmt.Sprintf("/api/v1/collections/%d/items", e.personal.ID), postBody(e.query.ID, "managed"), http.StatusBadRequest},
-		{"missing query wins over managed authority", e.memberTok, e.items, postBody(999999, "managed"), http.StatusNotFound},
-		{"managed by a non-creator wins over source access", e.memberTok, e.items, postBody(e.lockedQuery.ID, "managed"), http.StatusForbidden},
-		{"pin without source access", e.memberTok, e.items, postBody(e.lockedQuery.ID, "pin"), http.StatusForbidden},
-		{"malformed body", e.memberTok, e.items, `{not json`, http.StatusBadRequest},
+		{"missing query wins over managed authority", e.editorTok, e.items, postBody(999999, "managed"), http.StatusNotFound},
+		{"managed by a non-creator wins over source access", e.editorTok, e.items, postBody(e.lockedQuery.ID, "managed"), http.StatusForbidden},
+		{"pin without source access", e.editorTok, e.items, postBody(e.lockedQuery.ID, "pin"), http.StatusForbidden},
+		{"malformed body", e.editorTok, e.items, `{not json`, http.StatusBadRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,12 +149,12 @@ func TestCollectionItemPost(t *testing.T) {
 		t.Fatalf("a refused POST wrote a %s link", kind)
 	}
 
-	created := e.link(t, e.expect(e.memberTok, http.MethodPost, e.items, postBody(e.query.ID, ""), http.StatusCreated))
-	if created.Kind != models.CollectionLinkPin || created.CollectionID != e.coll.ID || created.SavedQueryID != e.query.ID || created.AddedBy == nil || *created.AddedBy != e.member.ID || created.CreatedAt.IsZero() {
-		t.Fatalf("omitted kind created %+v, want a pin by the member", created)
+	created := e.link(t, e.expect(e.editorTok, http.MethodPost, e.items, postBody(e.query.ID, ""), http.StatusCreated))
+	if created.Kind != models.CollectionLinkPin || created.CollectionID != e.coll.ID || created.SavedQueryID != e.query.ID || created.AddedBy == nil || *created.AddedBy != e.editor.ID || created.CreatedAt.IsZero() {
+		t.Fatalf("omitted kind created %+v, want a pin by the editor", created)
 	}
 	replay := e.link(t, e.expect(e.creatorTok, http.MethodPost, e.items, postBody(e.query.ID, "pin"), http.StatusOK))
-	if *replay.AddedBy != e.member.ID || !replay.CreatedAt.Equal(created.CreatedAt) {
+	if *replay.AddedBy != e.editor.ID || !replay.CreatedAt.Equal(created.CreatedAt) {
 		t.Errorf("replay = %+v, want the stored pin unchanged", replay)
 	}
 	status, data := e.do(e.creatorTok, http.MethodPost, e.items, postBody(e.query.ID, "managed"))
@@ -163,14 +170,14 @@ func TestCollectionItemPost(t *testing.T) {
 	if managed.Kind != models.CollectionLinkManaged {
 		t.Errorf("creator managed = %+v", managed)
 	}
-	e.expect(e.memberTok, http.MethodPost, e.items, postBody(e.query.ID, "pin"), http.StatusConflict)
+	e.expect(e.editorTok, http.MethodPost, e.items, postBody(e.query.ID, "pin"), http.StatusConflict)
 	e.expect(e.creatorTok, http.MethodPost, e.items, postBody(e.query.ID, "managed"), http.StatusOK)
 }
 
 // Every row of the PUT table.
 func TestCollectionItemPut(t *testing.T) {
 	e := newLinkRouteEnv(t)
-	e.expect(e.memberTok, http.MethodPost, e.items, postBody(e.query.ID, "pin"), http.StatusCreated)
+	e.expect(e.editorTok, http.MethodPost, e.items, postBody(e.query.ID, "pin"), http.StatusCreated)
 	readOnly := e.token(e.creator, models.TokenScopeCollectionsRead)
 	cases := []struct {
 		name  string
@@ -239,10 +246,14 @@ func TestCollectionItemDelete(t *testing.T) {
 	}
 	e.expect(e.creatorTok, http.MethodDelete, e.item(e.query.ID), "", http.StatusOK)
 	e.expect(e.creatorTok, http.MethodDelete, e.item(e.query.ID), "", http.StatusNotFound)
-	e.expect(e.memberTok, http.MethodPost, e.items, postBody(e.query.ID, "pin"), http.StatusCreated)
-	e.expect(e.memberTok, http.MethodDelete, e.item(e.query.ID), "", http.StatusOK)
+	e.expect(e.editorTok, http.MethodPost, e.items, postBody(e.query.ID, "pin"), http.StatusCreated)
+	e.expect(e.memberTok, http.MethodDelete, e.item(e.query.ID), "", http.StatusForbidden)
+	if e.storedKind(t) != models.CollectionLinkPin {
+		t.Fatal("a member removed a pin")
+	}
+	e.expect(e.editorTok, http.MethodDelete, e.item(e.query.ID), "", http.StatusOK)
 	if e.storedKind(t) != "" {
-		t.Fatal("the member's pin was not removed")
+		t.Fatal("the editor's pin was not removed")
 	}
 }
 
@@ -250,7 +261,7 @@ func TestCollectionItemDelete(t *testing.T) {
 // conversion would delegate to, and only global admins can read it.
 func TestCollectionLinkReportRoute(t *testing.T) {
 	e := newLinkRouteEnv(t)
-	e.expect(e.memberTok, http.MethodPost, e.items, postBody(e.query.ID, "pin"), http.StatusCreated)
+	e.expect(e.editorTok, http.MethodPost, e.items, postBody(e.query.ID, "pin"), http.StatusCreated)
 	e.expect(e.creatorTok, http.MethodPost, fmt.Sprintf("/api/v1/collections/%d/items", e.personal.ID), postBody(e.lockedQuery.ID, "pin"), http.StatusCreated)
 	const report = "/api/v1/admin/collection-links/report"
 	e.expect(e.memberTok, http.MethodGet, report, "", http.StatusForbidden)
@@ -260,11 +271,15 @@ func TestCollectionLinkReportRoute(t *testing.T) {
 	if err := json.Unmarshal(e.expect(e.adminTok, http.MethodGet, report, "", http.StatusOK), &rows); err != nil {
 		t.Fatalf("decode report: %v", err)
 	}
-	if len(rows) != 1 || rows[0].CollectionID != e.coll.ID || rows[0].SavedQueryID != e.query.ID || rows[0].AddedBy == nil || *rows[0].AddedBy != e.member.ID || rows[0].AddedByEmail != e.member.Email {
-		t.Fatalf("report = %+v, want the member's pin in the shared collection", rows)
+	if len(rows) != 1 || rows[0].CollectionID != e.coll.ID || rows[0].SavedQueryID != e.query.ID || rows[0].AddedBy == nil || *rows[0].AddedBy != e.editor.ID || rows[0].AddedByEmail != e.editor.Email {
+		t.Fatalf("report = %+v, want the editor's pin in the shared collection", rows)
 	}
-	if len(rows[0].Editors) != 1 || rows[0].Editors[0].UserID != e.creator.ID || rows[0].Editors[0].Role != models.CollectionRoleOwner {
-		t.Errorf("report editors = %+v, want the owner only", rows[0].Editors)
+	editors := map[models.UserID]models.CollectionRole{}
+	for _, m := range rows[0].Editors {
+		editors[m.UserID] = m.Role
+	}
+	if len(rows[0].Editors) != 2 || editors[e.creator.ID] != models.CollectionRoleOwner || editors[e.editor.ID] != models.CollectionRoleEditor {
+		t.Errorf("report editors = %+v, want the owner and the editor", rows[0].Editors)
 	}
 	// Converting the pin from the report removes it from the report.
 	e.expect(e.adminTok, http.MethodPut, e.item(e.query.ID), `{"kind":"managed"}`, http.StatusOK)
@@ -376,7 +391,7 @@ func testCollectionLinkCallerChanged(t *testing.T, change func(*models.User)) {
 				return demoting
 			})
 			ctx := context.Background()
-			if _, err := core.AddCollectionMember(ctx, e.s.store, e.s.log, e.coll.ID, e.creator.ID, e.admin.ID, models.CollectionRoleMember); err != nil {
+			if _, err := core.AddCollectionMember(ctx, e.s.store, e.s.log, e.coll.ID, e.creator.ID, e.admin.ID, models.CollectionRoleEditor); err != nil {
 				t.Fatal(err)
 			}
 			wantKind := models.CollectionLinkPin
