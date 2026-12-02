@@ -1022,11 +1022,6 @@ WHERE collection_id = $2 AND saved_query_id = $3 AND kind <> $1;
 -- Remove a link of either kind
 DELETE FROM collection_items WHERE collection_id = $1 AND saved_query_id = $2;
 
--- name: RemoveCollectionPin :execrows
--- Remove a link only when it is a pin. A managed link is left as it is.
-DELETE FROM collection_items
-WHERE collection_id = $1 AND saved_query_id = $2 AND kind = 'pin';
-
 -- name: ListCollectionItems :many
 -- List items in a collection with saved-query details
 SELECT

@@ -48,11 +48,13 @@ describe("collection link policy", () => {
     expect(curatesCollection(undefined)).toBe(false);
   });
 
-  it("lets an owner or editor remove a pin and only an owner of the query remove a managed link", () => {
+  it("lets an owner or editor remove any link and a member only end their own delegation", () => {
     expect(canRemoveLink({ kind: "pin", query }, other, "editor")).toBe(true);
+    expect(canRemoveLink({ kind: "managed", query }, other, "editor")).toBe(true);
+    expect(canRemoveLink({ kind: "managed", query }, other, "owner")).toBe(true);
     expect(canRemoveLink({ kind: "pin", query }, other, "member")).toBe(false);
     expect(canRemoveLink({ kind: "pin", query }, creator, "member")).toBe(false);
-    expect(canRemoveLink({ kind: "managed", query }, other, "owner")).toBe(false);
+    expect(canRemoveLink({ kind: "managed", query }, other, "member")).toBe(false);
     expect(canRemoveLink({ kind: "managed", query }, creator, "member")).toBe(true);
     expect(canRemoveLink({ kind: "managed", query }, admin, "member")).toBe(true);
     expect(canRemoveLink({ kind: "pin", query }, other, undefined)).toBe(false);

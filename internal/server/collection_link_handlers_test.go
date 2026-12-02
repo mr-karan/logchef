@@ -244,7 +244,7 @@ func TestCollectionItemDelete(t *testing.T) {
 	if e.storedKind(t) != models.CollectionLinkManaged {
 		t.Fatal("a refused DELETE removed the managed link")
 	}
-	e.expect(e.creatorTok, http.MethodDelete, e.item(e.query.ID), "", http.StatusOK)
+	e.expect(e.editorTok, http.MethodDelete, e.item(e.query.ID), "", http.StatusOK)
 	e.expect(e.creatorTok, http.MethodDelete, e.item(e.query.ID), "", http.StatusNotFound)
 	e.expect(e.editorTok, http.MethodPost, e.items, postBody(e.query.ID, "pin"), http.StatusCreated)
 	e.expect(e.memberTok, http.MethodDelete, e.item(e.query.ID), "", http.StatusForbidden)
@@ -391,7 +391,13 @@ func testCollectionLinkCallerChanged(t *testing.T, change func(*models.User)) {
 				return demoting
 			})
 			ctx := context.Background()
-			if _, err := core.AddCollectionMember(ctx, e.s.store, e.s.log, e.coll.ID, e.creator.ID, e.admin.ID, models.CollectionRoleEditor); err != nil {
+			// An editor removes any link, so the DELETE case makes the admin a
+			// member: only the admin role then authorizes the removal.
+			role := models.CollectionRoleEditor
+			if method == http.MethodDelete {
+				role = models.CollectionRoleMember
+			}
+			if _, err := core.AddCollectionMember(ctx, e.s.store, e.s.log, e.coll.ID, e.creator.ID, e.admin.ID, role); err != nil {
 				t.Fatal(err)
 			}
 			wantKind := models.CollectionLinkPin

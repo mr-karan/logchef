@@ -378,19 +378,6 @@ func (s *Store) RemoveCollectionItem(ctx context.Context, collectionID, savedQue
 	return n > 0, nil
 }
 
-// RemoveCollectionPin unlinks a saved query only when the link is a pin and
-// reports whether a row was deleted.
-func (s *Store) RemoveCollectionPin(ctx context.Context, collectionID, savedQueryID int) (bool, error) {
-	n, err := s.q.RemoveCollectionPin(ctx, sqlc.RemoveCollectionPinParams{
-		CollectionID: int64(collectionID),
-		SavedQueryID: int64(savedQueryID),
-	})
-	if err != nil {
-		return false, fmt.Errorf("error removing collection pin: %w", err)
-	}
-	return n > 0, nil
-}
-
 // ListSharedCollectionPins lists every pin in a shared collection, oldest
 // first. Editors are left empty; core fills them per collection.
 func (s *Store) ListSharedCollectionPins(ctx context.Context) ([]*models.CollectionLinkReportRow, error) {

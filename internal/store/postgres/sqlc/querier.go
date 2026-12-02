@@ -511,8 +511,6 @@ type Querier interface {
 	RemoveCollectionItem(ctx context.Context, arg RemoveCollectionItemParams) (int64, error)
 	// Remove a member from a collection
 	RemoveCollectionMember(ctx context.Context, arg RemoveCollectionMemberParams) error
-	// Remove a link only when it is a pin. A managed link is left as it is.
-	RemoveCollectionPin(ctx context.Context, arg RemoveCollectionPinParams) (int64, error)
 	// Remove a team share. Direct memberships and other team shares are untouched.
 	RemoveCollectionTeam(ctx context.Context, arg RemoveCollectionTeamParams) error
 	// Remove a member from a team

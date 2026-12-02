@@ -157,7 +157,7 @@ const isOwner = computed(() => canManageCollection(collection.value));
 // and run. The server checks the direct or team-derived role, with no admin bypass.
 const canCurate = computed(() => curatesCollection(collection.value?.caller_role));
 // Owner authority over a link's query: its creator or a global admin. Only
-// they create, convert or remove a managed link.
+// they create or convert a managed link.
 function canManageItemLink(item: CollectionItem): boolean {
   return canManageLink(item.query, authStore.user);
 }

@@ -1003,11 +1003,6 @@ WHERE collection_id = sqlc.arg(collection_id)
 -- Remove a link of either kind
 DELETE FROM collection_items WHERE collection_id = ? AND saved_query_id = ?;
 
--- name: RemoveCollectionPin :execrows
--- Remove a link only when it is a pin. A managed link is left as it is.
-DELETE FROM collection_items
-WHERE collection_id = ? AND saved_query_id = ? AND kind = 'pin';
-
 -- name: ListCollectionItems :many
 -- List items in a collection with saved-query details
 SELECT

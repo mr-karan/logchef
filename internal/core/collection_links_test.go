@@ -329,12 +329,16 @@ func TestRemoveCollectionItemAnswers(t *testing.T) {
 	}
 
 	e.setKind(t, models.CollectionLinkManaged)
-	if err := e.remove(e.editor); !errors.Is(err, ErrCollectionLinkAuthority) {
-		t.Errorf("editor removing a managed link = %v, want ErrCollectionLinkAuthority", err)
+	if err := e.remove(e.member); !errors.Is(err, ErrCollectionNotCurator) {
+		t.Errorf("member removing someone else's managed link = %v, want ErrCollectionNotCurator", err)
 	}
 	if e.storedKind(t) != models.CollectionLinkManaged {
 		t.Fatal("a refused DELETE removed the managed link")
 	}
+	if err := e.remove(e.editor); err != nil {
+		t.Errorf("editor removing a managed link: %v", err)
+	}
+	e.setKind(t, models.CollectionLinkManaged)
 	if err := e.remove(e.creator); err != nil {
 		t.Errorf("creator removing a managed link: %v", err)
 	}
@@ -372,17 +376,17 @@ func TestCollectionLinkRacesSequential(t *testing.T) {
 	if _, err := e.convert(e.creator, managed); err != nil {
 		t.Fatalf("convert to managed: %v", err)
 	}
-	if err := e.remove(e.editor); !errors.Is(err, ErrCollectionLinkAuthority) || e.storedKind(t) != managed {
-		t.Errorf("remove after conversion = %v (kind %s), want ErrCollectionLinkAuthority and a managed link", err, e.storedKind(t))
+	if err := e.remove(e.editor); err != nil || e.storedKind(t) != "" {
+		t.Errorf("remove after conversion = %v (kind %s), want removed", err, e.storedKind(t))
 	}
 
 	// Remove against convert to pin.
 	e.setKind(t, managed)
-	if err := e.remove(e.editor); !errors.Is(err, ErrCollectionLinkAuthority) || e.storedKind(t) != managed {
-		t.Errorf("remove managed = %v, want ErrCollectionLinkAuthority", err)
+	if err := e.remove(e.editor); err != nil || e.storedKind(t) != "" {
+		t.Errorf("remove managed = %v, want removed", err)
 	}
-	if _, err := e.convert(e.creator, pin); err != nil || e.storedKind(t) != pin {
-		t.Errorf("convert to pin after refused removal = %v", err)
+	if _, err := e.convert(e.creator, pin); !errors.Is(err, ErrCollectionLinkNotFound) {
+		t.Errorf("convert after removal = %v, want ErrCollectionLinkNotFound", err)
 	}
 	e.setKind(t, managed)
 	if _, err := e.convert(e.creator, pin); err != nil {

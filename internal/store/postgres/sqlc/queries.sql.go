@@ -8037,25 +8037,6 @@ func (q *Queries) RemoveCollectionMember(ctx context.Context, arg RemoveCollecti
 	return err
 }
 
-const removeCollectionPin = `-- name: RemoveCollectionPin :execrows
-DELETE FROM collection_items
-WHERE collection_id = $1 AND saved_query_id = $2 AND kind = 'pin'
-`
-
-type RemoveCollectionPinParams struct {
-	CollectionID int64 `json:"collection_id"`
-	SavedQueryID int64 `json:"saved_query_id"`
-}
-
-// Remove a link only when it is a pin. A managed link is left as it is.
-func (q *Queries) RemoveCollectionPin(ctx context.Context, arg RemoveCollectionPinParams) (int64, error) {
-	result, err := q.db.Exec(ctx, removeCollectionPin, arg.CollectionID, arg.SavedQueryID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const removeCollectionTeam = `-- name: RemoveCollectionTeam :exec
 DELETE FROM collection_teams WHERE collection_id = $1 AND team_id = $2
 `

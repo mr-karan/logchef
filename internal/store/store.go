@@ -187,9 +187,6 @@ type CollectionStore interface {
 	// RemoveCollectionItem deletes a link of either kind and reports whether
 	// a row was deleted.
 	RemoveCollectionItem(ctx context.Context, collectionID, savedQueryID int) (bool, error)
-	// RemoveCollectionPin deletes a link only when it is a pin and reports
-	// whether a row was deleted. A managed link is left as it is.
-	RemoveCollectionPin(ctx context.Context, collectionID, savedQueryID int) (bool, error)
 	ListCollectionItems(ctx context.Context, collectionID int) ([]*models.CollectionItem, error)
 	// ListSharedCollectionPins lists every pin in a shared collection, oldest
 	// first, without the collection's editors.
