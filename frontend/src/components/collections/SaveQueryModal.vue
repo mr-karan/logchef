@@ -41,6 +41,7 @@ import { getExploreModeForQueryLanguage, getQueryLanguageLabel, resolveSavedQuer
 import type { SavedQueryTimeRange } from '@/api/savedQueries';
 import { encodeStoredRange } from '@/utils/timeWindowCodec';
 import { basePath } from '@/utils/basePath';
+import { curatesCollection } from '@/utils/collectionLinks';
 
 const { t } = useI18n();
 
@@ -103,9 +104,8 @@ const selectedCollectionId = ref<string>(
 );
 const collectionOptions = computed(() => {
   const personal = collectionsStore.personalCollection;
-  // The store holds only collections the caller takes part in, and any
-  // participant may pin.
-  const shared = collectionsStore.sharedCollections;
+  // Only owners and editors may add to a shared collection.
+  const shared = collectionsStore.sharedCollections.filter((c) => curatesCollection(c.caller_role));
   return personal ? [personal, ...shared] : shared;
 });
 const selectedCollection = computed(() =>

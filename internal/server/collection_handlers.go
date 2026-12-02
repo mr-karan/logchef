@@ -36,7 +36,7 @@ func mapCollectionError(c fiber.Ctx, err error) (handled bool, sendErr error) {
 		return true, SendErrorWithType(c, fiber.StatusConflict, err.Error(), models.ValidationErrorType)
 	case errors.Is(err, core.ErrQueryNotFound):
 		return true, SendErrorWithType(c, fiber.StatusNotFound, "Saved query not found", models.NotFoundErrorType)
-	case errors.Is(err, core.ErrCollectionNotParticipant):
+	case errors.Is(err, core.ErrCollectionNotParticipant), errors.Is(err, core.ErrCollectionNotCurator):
 		return true, SendErrorWithType(c, fiber.StatusForbidden, err.Error(), models.AuthorizationErrorType)
 	case errors.Is(err, core.ErrInvalidCollectionLinkKind), errors.Is(err, core.ErrManagedLinkInPersonalCollection):
 		return true, SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)

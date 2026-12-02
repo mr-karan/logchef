@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canManageLink, canRemoveLink, linkKindForAdd, linkKindForMove, showsLinkToggle } from "../collectionLinks";
+import { canManageLink, canRemoveLink, curatesCollection, linkKindForAdd, linkKindForMove, showsLinkToggle } from "../collectionLinks";
 
 const shared = { is_personal: false };
 const personal = { is_personal: true };
@@ -41,11 +41,20 @@ describe("collection link policy", () => {
     expect(linkKindForMove("managed", personal)).toBe("pin");
   });
 
-  it("lets a participant remove a pin and only an owner remove a managed link", () => {
-    expect(canRemoveLink({ kind: "pin", query }, other, true)).toBe(true);
-    expect(canRemoveLink({ kind: "managed", query }, other, true)).toBe(false);
-    expect(canRemoveLink({ kind: "managed", query }, creator, true)).toBe(true);
-    expect(canRemoveLink({ kind: "managed", query }, admin, true)).toBe(true);
-    expect(canRemoveLink({ kind: "pin", query }, other, false)).toBe(false);
+  it("lets owners and editors curate and members only read", () => {
+    expect(curatesCollection("owner")).toBe(true);
+    expect(curatesCollection("editor")).toBe(true);
+    expect(curatesCollection("member")).toBe(false);
+    expect(curatesCollection(undefined)).toBe(false);
+  });
+
+  it("lets an owner or editor remove a pin and only an owner of the query remove a managed link", () => {
+    expect(canRemoveLink({ kind: "pin", query }, other, "editor")).toBe(true);
+    expect(canRemoveLink({ kind: "pin", query }, other, "member")).toBe(false);
+    expect(canRemoveLink({ kind: "pin", query }, creator, "member")).toBe(false);
+    expect(canRemoveLink({ kind: "managed", query }, other, "owner")).toBe(false);
+    expect(canRemoveLink({ kind: "managed", query }, creator, "member")).toBe(true);
+    expect(canRemoveLink({ kind: "managed", query }, admin, "member")).toBe(true);
+    expect(canRemoveLink({ kind: "pin", query }, other, undefined)).toBe(false);
   });
 });
