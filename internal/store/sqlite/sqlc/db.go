@@ -720,9 +720,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.removeCollectionMemberStmt, err = db.PrepareContext(ctx, removeCollectionMember); err != nil {
 		return nil, fmt.Errorf("error preparing query RemoveCollectionMember: %w", err)
 	}
-	if q.removeCollectionPinStmt, err = db.PrepareContext(ctx, removeCollectionPin); err != nil {
-		return nil, fmt.Errorf("error preparing query RemoveCollectionPin: %w", err)
-	}
 	if q.removeCollectionTeamStmt, err = db.PrepareContext(ctx, removeCollectionTeam); err != nil {
 		return nil, fmt.Errorf("error preparing query RemoveCollectionTeam: %w", err)
 	}
@@ -2047,11 +2044,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing removeCollectionMemberStmt: %w", cerr)
 		}
 	}
-	if q.removeCollectionPinStmt != nil {
-		if cerr := q.removeCollectionPinStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing removeCollectionPinStmt: %w", cerr)
-		}
-	}
 	if q.removeCollectionTeamStmt != nil {
 		if cerr := q.removeCollectionTeamStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing removeCollectionTeamStmt: %w", cerr)
@@ -2588,7 +2580,6 @@ type Queries struct {
 	releaseJobStmt                           *sql.Stmt
 	removeCollectionItemStmt                 *sql.Stmt
 	removeCollectionMemberStmt               *sql.Stmt
-	removeCollectionPinStmt                  *sql.Stmt
 	removeCollectionTeamStmt                 *sql.Stmt
 	removeTeamMemberStmt                     *sql.Stmt
 	removeTeamSourceStmt                     *sql.Stmt
@@ -2880,7 +2871,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		releaseJobStmt:                           q.releaseJobStmt,
 		removeCollectionItemStmt:                 q.removeCollectionItemStmt,
 		removeCollectionMemberStmt:               q.removeCollectionMemberStmt,
-		removeCollectionPinStmt:                  q.removeCollectionPinStmt,
 		removeCollectionTeamStmt:                 q.removeCollectionTeamStmt,
 		removeTeamMemberStmt:                     q.removeTeamMemberStmt,
 		removeTeamSourceStmt:                     q.removeTeamSourceStmt,

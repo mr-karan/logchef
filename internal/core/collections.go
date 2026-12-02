@@ -39,8 +39,8 @@ var (
 	// ErrCollectionNotParticipant is returned on the link routes when the
 	// collection exists but the caller takes no part in it. Surfaces as 403.
 	ErrCollectionNotParticipant = errors.New("you do not take part in this collection")
-	// ErrCollectionNotCurator is returned when a member tries to add a query
-	// or remove a pin. Only owners and editors curate the list. Surfaces as 403.
+	// ErrCollectionNotCurator is returned when a member tries to add or
+	// remove a query. Only owners and editors curate the list. Surfaces as 403.
 	ErrCollectionNotCurator = errors.New("only the collection's owners and editors can add or remove its queries")
 	// ErrInvalidCollectionLinkKind is returned for a kind other than pin or
 	// managed. Surfaces as 400.
@@ -50,7 +50,7 @@ var (
 	ErrManagedLinkInPersonalCollection = errors.New("a personal collection takes pins only")
 	// ErrCollectionLinkAuthority is returned when the caller is neither the
 	// saved query's creator nor a global admin and the write needs that
-	// authority: creating, converting or removing a managed link. Surfaces as 403.
+	// authority: creating or converting a managed link. Surfaces as 403.
 	ErrCollectionLinkAuthority = errors.New("only the query's creator or a global admin can manage this link")
 	// ErrCollectionLinkNotFound is returned when no link exists between the
 	// collection and the saved query. Surfaces as 404.
@@ -597,8 +597,8 @@ type linkWrite struct {
 	query        *models.SavedQuery
 }
 
-// curates reports whether the caller may add queries and remove pins: an
-// owner or editor of the collection. Members read and run.
+// curates reports whether the caller may add and remove queries: an owner or
+// editor of the collection. Members read and run.
 func (w *linkWrite) curates() bool {
 	return w.role == models.CollectionRoleOwner || w.role == models.CollectionRoleEditor
 }
@@ -748,11 +748,10 @@ func UpdateCollectionItem(ctx context.Context, db store.Store, log *slog.Logger,
 }
 
 // RemoveCollectionItem unlinks a saved query. An owner or editor may remove a
-// pin. Removing a managed link ends a delegation, so it needs the authority
-// that created it: the query's creator or a global admin, who must still take
-// part in the collection in any role. The delete statement names the kinds the
-// caller may remove, so a pin that became managed after the caller looked at it
-// stays. It returns the link it removed.
+// link of either kind: removing a managed link only ends the edit it
+// delegated. The query's creator or a global admin may also end a managed link
+// from any role in the collection. The kind is read under the collection
+// lock, so it cannot change before the delete. It returns the link it removed.
 func RemoveCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller *models.User, savedQueryID int) (*models.CollectionItemLink, error) {
 	var link *models.CollectionItemLink
 	err := db.WithTx(ctx, func(tx store.StoreOps) error {
@@ -773,24 +772,18 @@ func RemoveCollectionItem(ctx context.Context, db store.Store, log *slog.Logger,
 		if err != nil {
 			return err
 		}
-		authority := userIsCreatorOrAdmin(w.query, w.caller)
-		endsDelegation := authority && link.Kind == models.CollectionLinkManaged
-		if !w.curates() && !endsDelegation {
+		endsOwnDelegation := link.Kind == models.CollectionLinkManaged && userIsCreatorOrAdmin(w.query, w.caller)
+		if !w.curates() && !endsOwnDelegation {
 			return ErrCollectionNotCurator
 		}
-		var removed bool
-		if authority {
-			removed, err = tx.RemoveCollectionItem(ctx, collectionID, savedQueryID)
-		} else {
-			removed, err = tx.RemoveCollectionPin(ctx, collectionID, savedQueryID)
-		}
+		removed, err := tx.RemoveCollectionItem(ctx, collectionID, savedQueryID)
 		if err != nil {
 			return err
 		}
-		if removed {
-			return nil
+		if !removed {
+			return ErrCollectionLinkNotFound
 		}
-		return ErrCollectionLinkAuthority
+		return nil
 	})
 	if err != nil {
 		return nil, err

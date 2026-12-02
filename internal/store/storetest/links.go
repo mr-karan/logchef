@@ -121,7 +121,7 @@ func assertEditAccess(t *testing.T, ctx context.Context, s store.Store, f linkFi
 }
 
 // verifyLinkConversion converts the pin to managed and checks that only a
-// managed link delegates edit, and that a pin-only delete leaves it alone.
+// managed link delegates edit.
 func verifyLinkConversion(t *testing.T, ctx context.Context, s store.Store, f linkFixture, pin *models.CollectionItemLink) {
 	t.Helper()
 	assertEditAccess(t, ctx, s, f, false)
@@ -135,9 +135,6 @@ func verifyLinkConversion(t *testing.T, ctx context.Context, s store.Store, f li
 	items, err := s.ListCollectionItems(ctx, f.coll.ID)
 	if err != nil || len(items) != 1 || items[0].Kind != models.CollectionLinkManaged {
 		t.Fatalf("ListCollectionItems = %+v / %v, want one managed item", items, err)
-	}
-	if removed, err := s.RemoveCollectionPin(ctx, f.coll.ID, f.query.ID); err != nil || removed {
-		t.Fatalf("RemoveCollectionPin(managed) = %v / %v, want nothing removed", removed, err)
 	}
 	managed := *pin
 	managed.Kind = models.CollectionLinkManaged
@@ -257,8 +254,8 @@ type linkRace struct {
 func RunCollectionLinkRaces(t *testing.T, open Opener) {
 	ctx := context.Background()
 	a, b := open(t), open(t)
-	removePin := func(ctx context.Context, tx store.StoreOps, f linkFixture) (bool, error) {
-		return tx.RemoveCollectionPin(ctx, f.coll.ID, f.query.ID)
+	remove := func(ctx context.Context, tx store.StoreOps, f linkFixture) (bool, error) {
+		return tx.RemoveCollectionItem(ctx, f.coll.ID, f.query.ID)
 	}
 	convertTo := func(kind models.CollectionLinkKind) linkWrite {
 		return func(ctx context.Context, tx store.StoreOps, f linkFixture) (bool, error) {
@@ -276,10 +273,10 @@ func RunCollectionLinkRaces(t *testing.T, open Opener) {
 	}
 	pin, managed := models.CollectionLinkPin, models.CollectionLinkManaged
 	races := []linkRace{
-		{name: "remove pin, then convert to managed", seed: pin, first: removePin, second: convertTo(managed), wantFirst: true, wantSecond: false, wantKind: ""},
-		{name: "convert to managed, then remove pin", seed: pin, first: convertTo(managed), second: removePin, wantFirst: true, wantSecond: false, wantKind: managed},
-		{name: "remove pin on managed, then convert to pin", seed: managed, first: removePin, second: convertTo(pin), wantFirst: false, wantSecond: true, wantKind: pin},
-		{name: "convert to pin, then remove pin", seed: managed, first: convertTo(pin), second: removePin, wantFirst: true, wantSecond: true, wantKind: ""},
+		{name: "remove pin, then convert to managed", seed: pin, first: remove, second: convertTo(managed), wantFirst: true, wantSecond: false, wantKind: ""},
+		{name: "convert to managed, then remove", seed: pin, first: convertTo(managed), second: remove, wantFirst: true, wantSecond: true, wantKind: ""},
+		{name: "remove managed, then convert to pin", seed: managed, first: remove, second: convertTo(pin), wantFirst: true, wantSecond: false, wantKind: ""},
+		{name: "convert to pin, then remove", seed: managed, first: convertTo(pin), second: remove, wantFirst: true, wantSecond: true, wantKind: ""},
 		{name: "create pin, then create managed", first: createAs(pin, false, 1), second: createAs(managed, true, 2), wantFirst: true, wantSecond: false, wantKind: pin, wantFirstRow: true},
 		{name: "create managed, then create pin", first: createAs(managed, true, 1), second: createAs(pin, false, 2), wantFirst: true, wantSecond: false, wantKind: managed, wantFirstRow: true},
 		{name: "create pin twice", first: createAs(pin, false, 1), second: createAs(pin, true, 2), wantFirst: true, wantSecond: false, wantKind: pin, wantFirstRow: true},

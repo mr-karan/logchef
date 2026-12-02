@@ -13,7 +13,7 @@ type PersonalFlag = Pick<Collection, "is_personal">;
 
 /**
  * Owner authority over a saved query: its creator or a global admin. Only
- * they create, convert or remove a managed link. The server enforces the
+ * they create or convert a managed link. The server enforces the
  * same rule; this only decides what the UI offers.
  */
 export function canManageLink(query: LinkedQuery, user: LinkCaller | null | undefined): boolean {
@@ -56,9 +56,9 @@ export function curatesCollection(role: CollectionRole | null | undefined): bool
 }
 
 /**
- * Whether the caller may remove a link: an owner or editor removes a pin, a
- * managed link needs owner authority over the query and any role in the
- * collection.
+ * Whether the caller may remove a link: an owner or editor removes either
+ * kind, and the query's creator or a global admin ends a managed link from any
+ * role in the collection.
  */
 export function canRemoveLink(
   item: { kind: CollectionLinkKind; query: LinkedQuery },
@@ -66,5 +66,5 @@ export function canRemoveLink(
   role: CollectionRole | null | undefined,
 ): boolean {
   if (!role) return false;
-  return item.kind === "pin" ? curatesCollection(role) : canManageLink(item.query, user);
+  return curatesCollection(role) || (item.kind === "managed" && canManageLink(item.query, user));
 }

@@ -40,7 +40,7 @@ Create a collection with **New** in the Library rail, then **Invite** teammates 
 
 Shared collections have three roles:
 
-| Role | Read &amp; run | Pin and unpin | Edit managed queries | Manage members and teams | Delete collection |
+| Role | Read &amp; run | Add and remove queries | Edit managed queries | Manage members and teams | Delete collection |
 |------|:----------:|:-------------:|:--------------------:|:------------------------:|:-----------------:|
 | **Member** | ✓ | — | — | — | — |
 | **Editor** | ✓ | ✓ | ✓ | — | — |
@@ -60,10 +60,9 @@ A query sits in a collection through a link, and a link has one of two kinds.
   can unpin it.
 - A **managed** link hands the query over to the collection. The collection's owners and
   editors can edit the query. Only the query's **creator** or a **global admin** can create
-  a managed link, turn a pin into one, turn one back into a pin, or remove it. The creator
-  must take part in the collection, but a member can still convert or remove a managed link
-  to their own query; an admin needs no part in it to change a link's kind. Creating any
-  link still needs the Owner or Editor role.
+  a managed link, turn a pin into one, or turn one back into a pin. The creator must take
+  part in the collection, as an owner or editor to create the link; an admin needs no part
+  in it to change a link's kind.
 
 When you save a query into a shared collection, or add one you created, the dialog shows
 **Collection editors can edit**, on by default. Leave it on for a managed link; switch it
@@ -73,9 +72,9 @@ admin can switch it from the row menu. Moving a query to another collection keep
 link's kind, except into a personal collection, where it becomes a pin.
 
 A managed link hands the list of editors to the collection's owners: they can appoint more
-editors later without asking the creator. Removing the link ends that delegation for
-everyone, which is why it needs the same authority that created it. An owner who wants a
-managed query gone asks its creator or an admin, or deletes the collection.
+editors later without asking the creator. Owners and editors can remove a managed query
+from the collection like any other; that ends the delegation and leaves the query itself
+with its creator. The creator or an admin can also end it from any role.
 
 ## Share with a team
 

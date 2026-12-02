@@ -217,7 +217,13 @@ describe("CollectionDetailPane link kinds", () => {
     expect(await openRowMenu(root, "My query")).toEqual(["Schedule report", "Let collection editors edit"]);
   });
 
-  it("offers only a report on someone else's managed link", async () => {
+  it("lets an editor move and remove someone else's managed link but not convert it", async () => {
+    const root = await render();
+    expect(await openRowMenu(root, "Their query")).toEqual(["Schedule report", "Move", "Remove"]);
+  });
+
+  it("offers a member only a report on someone else's managed link", async () => {
+    server.callerRole = "member";
     const root = await render();
     expect(await openRowMenu(root, "Their query")).toEqual(["Schedule report"]);
   });
