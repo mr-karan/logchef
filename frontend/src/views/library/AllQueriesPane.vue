@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
-import { computed, onMounted } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { Lock, Search, Database, FileSearch, Shield, ShieldCheck } from "lucide-vue-next";
 import { formatDate } from "@/utils/format";
-import { PageHeader, PageSection, EmptyState, LoadingState, SortHeader, SearchInput } from "@/components/layout";
+import { PageHeader, PageSection, EmptyState, LoadingState, SortHeader, SearchInput, RowActionsMenu } from "@/components/layout";
+import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,6 +20,8 @@ import { useSavedQueriesStore } from "@/stores/savedQueries";
 import { useCollectionsStore } from "@/stores/collections";
 import { useAuthStore } from "@/stores/auth";
 import type { CollectionLinkReportRow } from "@/api/collections";
+import type { SavedQuery } from "@/api/savedQueries";
+import { canDeleteSavedQuery } from "@/utils/collectionLinks";
 import { useTableSearchSort } from "@/composables/useTableSearchSort";
 
 const router = useRouter();
@@ -55,6 +58,25 @@ function runnable(q: { runnable?: boolean }): boolean {
 
 function openQuery(id: number) {
   router.push(`/logs/saved/${id}`);
+}
+
+// Deleting removes the query from every collection, so only its creator and
+// global admins may do it (the server enforces the same rule).
+const deleteTarget = ref<SavedQuery | null>(null);
+const deleteOpen = ref(false);
+
+function deleteAction(q: SavedQuery) {
+  if (!canDeleteSavedQuery(q, authStore.user)) return undefined;
+  return () => {
+    deleteTarget.value = q;
+    deleteOpen.value = true;
+  };
+}
+
+async function doDelete() {
+  if (!deleteTarget.value) return;
+  await store.remove(deleteTarget.value.id);
+  deleteTarget.value = null;
 }
 
 // Pins in shared collections, for admins. Right after the link-kind upgrade
@@ -118,6 +140,7 @@ onMounted(() => {
             <TableHead class="w-[140px] px-4">
               <SortHeader column="updated" :sort-key="sortKey" :sort-dir="sortDir" @toggle="toggleSort">{{ t('ui.updated2') }}</SortHeader>
             </TableHead>
+            <TableHead class="w-[56px] px-4" />
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -157,6 +180,9 @@ onMounted(() => {
             </TableCell>
             <TableCell class="px-4 py-3 text-muted-foreground text-xs tabular-nums">
               {{ formatDate(q.updated_at) }}
+            </TableCell>
+            <TableCell class="px-4 py-3 text-right">
+              <RowActionsMenu v-if="deleteAction(q)" :on-delete="deleteAction(q)" />
             </TableCell>
           </TableRow>
         </TableBody>
@@ -206,5 +232,14 @@ onMounted(() => {
         </TableBody>
       </Table>
     </PageSection>
+
+    <ConfirmDialog
+      v-model:open="deleteOpen"
+      :title="t('library.deleteQueryTitle', { name: deleteTarget?.name ?? '' })"
+      :description="t('library.deleteQueryDescription')"
+      :confirm-text="t('ui.delete')"
+      destructive
+      @confirm="doDelete"
+    />
   </div>
 </template>

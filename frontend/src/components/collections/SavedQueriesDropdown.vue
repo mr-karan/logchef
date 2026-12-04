@@ -2,7 +2,7 @@
 import { useI18n } from "vue-i18n";
 
 import { ref, computed, watch } from 'vue';
-import { ChevronDown, Save, PlusCircle, BookMarked, Link } from 'lucide-vue-next';
+import { ChevronDown, Save, PlusCircle, BookMarked, Link, Trash2 } from 'lucide-vue-next';
 import { useRouter } from 'vue-router';
 import {
   DropdownMenu,
@@ -13,6 +13,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
+import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
+import { canDeleteSavedQuery } from '@/utils/collectionLinks';
 import { useToast } from '@/composables/useToast';
 import { TOAST_DURATION } from '@/lib/constants';
 import { type SavedQuery } from '@/api/savedQueries';
@@ -115,6 +117,25 @@ function handleRequestSaveAsNew() {
 }
 
 const isUserAuthenticated = computed(() => authStore.isAuthenticated);
+
+// The open saved query, when its creator or a global admin is looking at it.
+const deletableQuery = computed(() => {
+  const id = exploreStore.selectedQueryId;
+  const query = id ? queries.value.find((q) => String(q.id) === String(id)) : undefined;
+  return query && canDeleteSavedQuery(query, authStore.user) ? query : null;
+});
+const deleteOpen = ref(false);
+
+// Deleting keeps the editor's text and detaches it from the deleted query.
+async function handleDelete() {
+  const query = deletableQuery.value;
+  if (!query) return;
+  const result = await savedQueriesStore.remove(query.id);
+  if (!result.success) return;
+  exploreStore.clearActiveSavedQuerySelection();
+  const { id: _id, ...rest } = router.currentRoute.value.query;
+  await router.replace({ query: rest });
+}
 const activeSavedQueryName = computed(() => exploreStore.activeSavedQueryName);
 
 const navigateToCollectionsView = () => {
@@ -170,8 +191,16 @@ async function copyCollectionUrl(event: Event, query: SavedQuery) {
         <PlusCircle class="w-4 h-4 mr-2" />
         <span>{{ t('ui.saveAsNewQuery') }}</span>
       </DropdownMenuItem>
+      <DropdownMenuItem
+        v-if="deletableQuery"
+        class="text-destructive focus:text-destructive"
+        @click="deleteOpen = true"
+      >
+        <Trash2 class="w-4 h-4 mr-2" />
+        <span>{{ t('library.deleteCurrentQuery') }}</span>
+      </DropdownMenuItem>
 
-      <DropdownMenuSeparator v-if="canSaveQuery" />
+      <DropdownMenuSeparator v-if="canSaveQuery || deletableQuery" />
 
       <template v-if="hasQueries">
         <DropdownMenuLabel class="text-xs text-muted-foreground">
@@ -206,4 +235,13 @@ async function copyCollectionUrl(event: Event, query: SavedQuery) {
       </DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
+  <ConfirmDialog
+    v-if="deletableQuery"
+    v-model:open="deleteOpen"
+    :title="t('library.deleteQueryTitle', { name: deletableQuery.name })"
+    :description="t('library.deleteQueryDescription')"
+    :confirm-text="t('ui.delete')"
+    destructive
+    @confirm="handleDelete"
+  />
 </template>
