@@ -197,6 +197,9 @@ export const useSavedQueriesStore = defineStore("savedQueries", () => {
         state.data.value.queries = state.data.value.queries.filter(
           (q) => String(q.id) !== String(queryId)
         );
+        state.data.value.allQueries = state.data.value.allQueries.filter(
+          (q) => String(q.id) !== String(queryId)
+        );
         if (state.data.value.selectedQuery?.id === Number(queryId)) {
           state.data.value.selectedQuery = null;
         }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canManageLink, canRemoveLink, curatesCollection, linkKindForAdd, linkKindForMove, showsLinkToggle } from "../collectionLinks";
+import { canDeleteSavedQuery, canManageLink, canRemoveLink, curatesCollection, linkKindForAdd, linkKindForMove, showsLinkToggle } from "../collectionLinks";
 
 const shared = { is_personal: false };
 const personal = { is_personal: true };
@@ -58,5 +58,19 @@ describe("collection link policy", () => {
     expect(canRemoveLink({ kind: "managed", query }, creator, "member")).toBe(true);
     expect(canRemoveLink({ kind: "managed", query }, admin, "member")).toBe(true);
     expect(canRemoveLink({ kind: "pin", query }, other, undefined)).toBe(false);
+  });
+});
+
+describe("saved query delete policy", () => {
+  it("lets the creator and global admins delete, nobody else", () => {
+    expect(canDeleteSavedQuery(query, creator)).toBe(true);
+    expect(canDeleteSavedQuery(query, admin)).toBe(true);
+    expect(canDeleteSavedQuery(query, other)).toBe(false);
+    expect(canDeleteSavedQuery(query, null)).toBe(false);
+  });
+
+  it("leaves a legacy query with no creator to admins", () => {
+    expect(canDeleteSavedQuery(orphan, admin)).toBe(true);
+    expect(canDeleteSavedQuery(orphan, other)).toBe(false);
   });
 });

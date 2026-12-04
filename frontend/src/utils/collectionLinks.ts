@@ -22,6 +22,14 @@ export function canManageLink(query: LinkedQuery, user: LinkCaller | null | unde
   return query.created_by != null && user.id != null && String(query.created_by) === String(user.id);
 }
 
+/**
+ * Whether the caller may delete a saved query. Deleting removes it from every
+ * collection, so it needs the same owner authority as a managed link.
+ */
+export function canDeleteSavedQuery(query: LinkedQuery, user: LinkCaller | null | undefined): boolean {
+  return canManageLink(query, user);
+}
+
 /** Whether the add flow shows the "Collection editors can edit" toggle. */
 export function showsLinkToggle(collection: PersonalFlag, query: LinkedQuery, user: LinkCaller | null | undefined): boolean {
   return !collection.is_personal && canManageLink(query, user);
