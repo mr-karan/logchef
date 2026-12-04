@@ -218,7 +218,7 @@ onMounted(() => {
           <TableRow v-for="row in linkReport" :key="`${row.collection_id}-${row.saved_query_id}`">
             <TableCell class="px-4 py-3 font-medium">{{ row.collection_name }}</TableCell>
             <TableCell class="px-4 py-3">{{ row.saved_query_name }}</TableCell>
-            <TableCell class="px-4 py-3 text-xs text-muted-foreground">{{ row.query_creator_email || t('common.unknown') }}</TableCell>
+            <TableCell class="px-4 py-3 text-xs text-muted-foreground">{{ row.query_creator_email || t('library.linkReportNoCreator') }}</TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground">{{ row.added_by_email || t('common.unknown') }}</TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground tabular-nums">{{ formatDate(row.created_at) }}</TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground">{{ reportEditors(row) || t('library.linkReportNoEditors') }}</TableCell>
