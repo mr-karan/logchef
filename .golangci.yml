@@ -28,6 +28,8 @@ linters:
     - sqlclosecheck
     - unparam
     - wastedassign
+    # Architecture decisions of the RFCs, see settings.depguard.
+    - depguard
     # Style and maintainability.
     - copyloopvar
     - exptostd
@@ -42,6 +44,56 @@ linters:
     - unconvert
     - usestdlibvars
   settings:
+    depguard:
+      rules:
+        # RFC 0001: a caller reaches a log backend through datasource.Service.
+        # internal/server (exports) and internal/app (wiring) are the exceptions.
+        datasource-seam:
+          files:
+            - "**/internal/core/**"
+            - "**/internal/alerts/**"
+            - "**/internal/mcp/**"
+            - "**/internal/askchef/**"
+            - "**/internal/reports/**"
+            - "**/internal/provisioning/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/mr-karan/logchef/internal/clickhouse
+              desc: call datasource.Service, so the feature works on every backend
+            - pkg: github.com/mr-karan/logchef/internal/victorialogs
+              desc: call datasource.Service, so the feature works on every backend
+            - pkg: github.com/mr-karan/logchef/internal/loki
+              desc: call datasource.Service, so the feature works on every backend
+        # RFC 0001 and 0011: a backend is one provider package that knows no
+        # other backend and nothing above the datasource layer.
+        provider-packages:
+          files:
+            - "**/internal/victorialogs/**"
+            - "**/internal/loki/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/mr-karan/logchef/internal/clickhouse
+              desc: a provider package does not depend on another backend
+            - pkg: github.com/mr-karan/logchef/internal/victorialogs
+              desc: a provider package does not depend on another backend
+            - pkg: github.com/mr-karan/logchef/internal/loki
+              desc: a provider package does not depend on another backend
+            - pkg: github.com/mr-karan/logchef/internal/core
+              desc: a provider sits below the datasource layer
+            - pkg: github.com/mr-karan/logchef/internal/server
+              desc: a provider sits below the datasource layer
+        rejected-dependencies:
+          deny:
+            - pkg: github.com/grafana/loki
+              desc: >-
+                RFC 0011: the Loki module pulls in the Prometheus, Kubernetes and
+                cloud SDK trees. Loki's resultType and parse errors classify a query.
+            - pkg: github.com/chromedp
+              desc: "RFC 0008: Logchef ships as one Go binary and runs no browser. Reports render HTML on the server."
+            - pkg: github.com/go-rod/rod
+              desc: "RFC 0008: Logchef ships as one Go binary and runs no browser. Reports render HTML on the server."
+            - pkg: github.com/playwright-community/playwright-go
+              desc: "RFC 0008: Logchef ships as one Go binary and runs no browser. Reports render HTML on the server."
     exhaustive:
       # A default case handles the remaining values on purpose.
       default-signifies-exhaustive: true

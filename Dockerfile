@@ -4,6 +4,9 @@
 # Vite is configured to write its build output to ../cmd/server/ui (relative to
 # frontend/) so the Go binary can embed it. We mirror that layout here so the
 # resolved path lands inside this stage's /app workdir.
+# Debian, not Alpine: the frontend's `typescript` is typescript-native-bridge
+# (the TypeScript 7 checker behind the compiler API that vue-tsc needs), and
+# its binary needs glibc. internal/repocheck holds this.
 FROM oven/bun:1.4.2-debian AS frontend-builder
 
 WORKDIR /app
