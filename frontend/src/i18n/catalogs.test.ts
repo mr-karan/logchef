@@ -87,6 +87,15 @@ describe("translation catalogs", () => {
     } finally { translator.dispose(); }
   });
 
+  it("never renders a translation with v-html", () => {
+    const root = resolve("src");
+    for (const name of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+      if (!name.endsWith(".vue")) continue;
+      const source = readFileSync(`${root}/${name}`, "utf8");
+      expect(source, `${name}: use i18n-t with named slots for a message that holds a link or code`).not.toMatch(/v-html="[^"]*\$?\bt\(/);
+    }
+  });
+
   it("resolves all literal translation keys used by the frontend", () => {
     const root = resolve("src");
     for (const name of readdirSync(root, { recursive: true, encoding: "utf8" })) {
