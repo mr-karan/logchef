@@ -6,28 +6,13 @@ and asserts on the rendered UI. Because the app is identical regardless of the
 metadata store, running it against each backend doubles as a **SQLite ⇄ Postgres
 parity check**.
 
-## What it covers
-
-| Scenario | Asserts |
-|----------|---------|
-| `login` | Dex OIDC login lands on the explorer (Run control + team selector) |
-| `sources` | a team + source can be selected and a source is bound |
-| `query` | running a query returns log rows from ClickHouse (widens the time range first) |
-| `field_values` | the filterable-fields sidebar populates distinct values + counts (exercises the bounded-concurrency field-values fan-out) |
-| `histogram` | the histogram toggle renders without error |
-| `collections` | the Collections menu opens |
-| `admin_users` | the admin users page lists the seeded admin |
-
 ## Prerequisites
 
 - `agent-browser` on PATH: `npm i -g agent-browser && agent-browser install`
-- A running logchef stack (backend :8125, Vite frontend :5173, ClickHouse, Dex).
-  See `.claude/skills/logchef-dev` for the full setup. In short: the dev infra
-  (ClickHouse + Dex + Mailpit) runs via `just dev-docker-detach`, the backend via
-  `just run-backend`, and the frontend via `bun run dev` in `frontend/`.
-- Sample data in ClickHouse. The suite widens the time range to **Last 24h**, so
-  any data ingested in the last day is fine (see `.claude/skills/logchef-dev` for
-  the vector/`INSERT` snippets). Older data → nothing to query.
+- A running stack with the backend on :8125 and the frontend on :5173. See
+  `dev/README.md`.
+- Sample data in ClickHouse from the last day (`just dev-ingest-logs`). The
+  suite widens the time range to **Last 24h**.
 
 ## Run
 
@@ -66,14 +51,6 @@ BACKEND=postgres dev/e2e/run.sh
 ```
 
 Both should report `N passed, 0 failed`.
-
-## Layout
-
-- `run.sh` — entry point: preflight, `login()`, iterate scenarios, report + exit code.
-- `lib.sh` — the testing library: `agent-browser` wrappers, snapshot-driven ref
-  lookup (`ref`, `cbox_ref`), the Dex `login()` flow, `select_team_source`,
-  `set_wide_time_range`, and polling assertions (`assert_present`, `assert_control`).
-- `scenarios.sh` — one `scn_<name>` function per scenario.
 
 ## Adding a scenario
 
