@@ -18,10 +18,6 @@ and their failures say what to fix.
 
 ## Rules that no check holds
 
-- A metadata change goes to both stores, `internal/store/sqlite` and
-  `internal/store/postgres`: a migration pair, `queries.sql`, then
-  `just sqlc-generate`, and a case in `internal/store/storetest/`, which runs
-  against each store.
 - Treat migrations as forward-only. The down files are thin, and a bad
   migration on a live database means restoring a backup.
 - A LogchefQL change covers the grammar and all three generators in
