@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The default AI model is `gpt-6-luna`, which OpenAI recommends in place of
+  `gpt-4o`. OpenAI shuts `gpt-4o` down on its API on 14 January 2027. The Helm
+  chart's `ai.model` default is `gpt-6-luna` too. With a custom `base_url`, an
+  empty stored `ai.model` now asks that endpoint for `gpt-6-luna`, not `gpt-4o`.
+- A migration moves a stored `ai.model` of exactly `gpt-4o` to `gpt-6-luna`
+  when the stored `ai.base_url` is OpenAI's API: empty,
+  `https://api.openai.com/v1`, or a data residency endpoint such as
+  `https://eu.api.openai.com/v1`. It leaves a custom base URL (Azure, a proxy,
+  a local server) and every other model, such as `gpt-4o-mini`, unchanged. A
+  down migration keeps the new model.
+- If your AI model is OpenAI's `gpt-4o` or another `gpt-4o` snapshot and the
+  migration left it, change it in the AI tab of System Settings before 14
+  January 2027. Remove `ai.model = "gpt-4o"` from `config.toml`,
+  `LOGCHEF_AI__MODEL` and Helm values too: a new install stores that value at
+  first boot, after the migration has run. `ai.ask_chef_model` is read from
+  config on every start and is not migrated, so change a `gpt-4o` there as
+  well. A model served by your own endpoint does not depend on OpenAI's date.
+- The `openai` provider sends `ai.reasoning_effort` to reasoning models only:
+  names starting with `gpt-5`, `gpt-6`, `o1`, `o3` or `o4`, after any
+  `provider/` prefix such as OpenRouter's `openai/`. Any effort other than
+  `none` then drops `temperature` from the request. Other models get the same
+  request as before, with the effort ignored. With the default model on
+  OpenAI's API and no effort set, it sends `reasoning_effort = "none"`, so the
+  model answers without reasoning and keeps `temperature`. For another
+  reasoning model, such as `gpt-6-sol`, set `ai.reasoning_effort` yourself: its
+  default effort is not `none`, so it may reject `temperature`.
+
 ## [2.8.3] - 2026-11-26
 
 Read-only agent onboarding tools (alert test/backtest, dashboards, silences,

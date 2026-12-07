@@ -580,9 +580,10 @@ Configure AI-powered SQL generation through the Admin Settings UI:
 - **Region**: AWS region for the `bedrock` provider (e.g. `us-east-1`); required when `provider = "bedrock"`
 - **API Key**: OpenAI API key (marked as sensitive, hidden in UI); used by the `openai` provider
 - **Base URL**: OpenAI-compatible API endpoint (default: https://api.openai.com/v1); used by the `openai` provider
-- **Model**: Model name (e.g., "gpt-4o", "gpt-4o-mini" for OpenAI; a Bedrock model id / inference-profile ARN such as "anthropic.claude-3-5-sonnet-20241022-v2:0" for Bedrock)
+- **Model**: Model name (default for OpenAI: "gpt-6-luna"; a Bedrock model id / inference-profile ARN such as "anthropic.claude-3-5-sonnet-20241022-v2:0" for Bedrock)
 - **Max Tokens**: Maximum tokens to generate (default: 1024)
 - **Temperature**: Generation temperature 0.0-1.0 (default: 0.1)
+- **Reasoning Effort**: `none`, `low`, `medium`, `high`, `xhigh` or `max` for reasoning-capable models (default: empty)
 
 **Supported Providers:**
 - **OpenAI** (`provider = "openai"`): Use default base URL (https://api.openai.com/v1)
@@ -600,10 +601,20 @@ enabled = false
 provider = "openai"  # default when omitted
 base_url = "https://api.openai.com/v1"
 api_key = ""  # Set via Admin UI after first boot
-model = "gpt-4o"
+model = "gpt-6-luna"
 max_tokens = 1024
 temperature = 0.1
 ```
+
+OpenAI shuts `gpt-4o` down on its API on 14 January 2027. Upgrading Logchef
+moves a stored model of exactly `gpt-4o` to `gpt-6-luna` when the base URL is
+OpenAI's API, including a data residency endpoint such as
+`https://eu.api.openai.com/v1`. If you use another `gpt-4o` snapshot, such as
+`gpt-4o-mini`, or reach OpenAI's `gpt-4o` through a proxy, change the model in
+the AI tab of **Administration → System Settings** before then. Also remove
+`model = "gpt-4o"` from `config.toml`, `LOGCHEF_AI__MODEL` and Helm values: a
+new install stores it at first boot. `ask_chef_model` is read from config on
+every start, so change a `gpt-4o` there too.
 
 AWS Bedrock (credentials via the AWS chain / IAM role, no api_key):
 ```toml
@@ -616,12 +627,40 @@ max_tokens = 1024
 temperature = 0.1
 ```
 
-Reasoning-capable Bedrock models (e.g. `openai.gpt-5.6-*`) accept an optional
-`reasoning_effort`: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it
-empty (or omit it) for the model default; other models reject the parameter, so
-only set it for models that support reasoning. Reasoning tokens count against
-`max_tokens`, so raise `max_tokens` when using a higher effort — otherwise the
-model can spend its whole budget thinking and return no query.
+Reasoning-capable models (e.g. `gpt-6-luna` on OpenAI, `openai.gpt-5.6-*` on
+Bedrock) accept an optional `reasoning_effort`: `none`, `low`, `medium`, `high`,
+`xhigh` or `max`. Reasoning tokens count against `max_tokens`, so raise
+`max_tokens` when using a higher effort — otherwise the model can spend its
+whole budget thinking and return no query.
+
+The `bedrock` provider sends a set value to any model, and models without
+reasoning reject it, so only set it for models that support reasoning. The
+`openai` provider sends it only to OpenAI's reasoning models: names starting
+with `gpt-5`, `gpt-6`, `o1`, `o3` or `o4`, after any `provider/` prefix such as
+OpenRouter's `openai/`. It ignores the value for other models. Any effort other
+than `none` drops `temperature` from the request, because OpenAI's reasoning
+models do not take it.
+
+Leave `reasoning_effort` empty (or omit it) for the model default. One
+exception: with the default model on OpenAI's API (`gpt-6-luna`, with an empty
+`base_url`, `https://api.openai.com/v1` or a data residency endpoint such as
+`https://eu.api.openai.com/v1`), an empty value sends
+`reasoning_effort = "none"`. GPT-6 models reason at `medium` by default, and
+`none` keeps SQL generation fast and the `temperature` in effect. For any other
+reasoning model, such as `gpt-6-sol`, set `reasoning_effort` yourself: its
+default effort is not `none`, so it may reject `temperature`.
+
+OpenAI with reasoning:
+```toml
+[ai]
+enabled = true
+provider = "openai"
+model = "gpt-6-luna"
+reasoning_effort = "medium"
+max_tokens = 4096
+```
+
+Bedrock with reasoning:
 ```toml
 [ai]
 enabled = true
@@ -765,7 +804,7 @@ Environment variables are prefixed with `LOGCHEF_`. For nested keys in the TOML 
 - Enable AI features and set the model:
   ```bash
   export LOGCHEF_AI__ENABLED=true
-  export LOGCHEF_AI__MODEL="gpt-4o"
+  export LOGCHEF_AI__MODEL="gpt-6-luna"
   ```
 - Configure alerting:
   ```bash

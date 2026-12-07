@@ -560,7 +560,7 @@ func (a *App) seedSystemSettings(ctx context.Context) error {
 		"ai.reasoning_effort": {
 			value:       a.Config.AI.ReasoningEffort,
 			valueType:   "string",
-			description: "Reasoning effort for reasoning-capable Bedrock models: none, low, medium, high, xhigh, max (empty for model default)",
+			description: "Reasoning effort for reasoning-capable models: none, low, medium, high, xhigh, max (empty for model default)",
 			isSensitive: false,
 		},
 	}

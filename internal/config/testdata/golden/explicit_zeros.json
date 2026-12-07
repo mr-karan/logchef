@@ -75,7 +75,7 @@
     "Provider": "",
     "Region": "",
     "APIKey": "",
-    "Model": "gpt-4o",
+    "Model": "gpt-6-luna",
     "MaxTokens": 0,
     "Temperature": 0,
     "ReasoningEffort": "",
