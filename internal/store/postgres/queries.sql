@@ -138,6 +138,10 @@ DELETE FROM sessions WHERE id = $1;
 -- Delete all sessions for a user
 DELETE FROM sessions WHERE user_id = $1;
 
+-- name: DeleteUserSessionsExcept :exec
+-- Delete all sessions for a user except one (the caller's current session)
+DELETE FROM sessions WHERE user_id = $1 AND id <> $2;
+
 -- name: CountUserSessions :one
 -- Count active sessions for a user
 SELECT COUNT(*) FROM sessions WHERE user_id = $1 AND expires_at > $2;

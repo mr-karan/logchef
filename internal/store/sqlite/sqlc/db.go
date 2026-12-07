@@ -258,6 +258,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteUserSessionsStmt, err = db.PrepareContext(ctx, deleteUserSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteUserSessions: %w", err)
 	}
+	if q.deleteUserSessionsExceptStmt, err = db.PrepareContext(ctx, deleteUserSessionsExcept); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteUserSessionsExcept: %w", err)
+	}
 	if q.enqueueDeliveryStmt, err = db.PrepareContext(ctx, enqueueDelivery); err != nil {
 		return nil, fmt.Errorf("error preparing query EnqueueDelivery: %w", err)
 	}
@@ -1272,6 +1275,11 @@ func (q *Queries) Close() error {
 	if q.deleteUserSessionsStmt != nil {
 		if cerr := q.deleteUserSessionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteUserSessionsStmt: %w", cerr)
+		}
+	}
+	if q.deleteUserSessionsExceptStmt != nil {
+		if cerr := q.deleteUserSessionsExceptStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteUserSessionsExceptStmt: %w", cerr)
 		}
 	}
 	if q.enqueueDeliveryStmt != nil {
@@ -2426,6 +2434,7 @@ type Queries struct {
 	deleteTeamStmt                           *sql.Stmt
 	deleteUserStmt                           *sql.Stmt
 	deleteUserSessionsStmt                   *sql.Stmt
+	deleteUserSessionsExceptStmt             *sql.Stmt
 	enqueueDeliveryStmt                      *sql.Stmt
 	expireEmailAttemptsStmt                  *sql.Stmt
 	failExportJobStmt                        *sql.Stmt
@@ -2717,6 +2726,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteTeamStmt:                           q.deleteTeamStmt,
 		deleteUserStmt:                           q.deleteUserStmt,
 		deleteUserSessionsStmt:                   q.deleteUserSessionsStmt,
+		deleteUserSessionsExceptStmt:             q.deleteUserSessionsExceptStmt,
 		enqueueDeliveryStmt:                      q.enqueueDeliveryStmt,
 		expireEmailAttemptsStmt:                  q.expireEmailAttemptsStmt,
 		failExportJobStmt:                        q.failExportJobStmt,

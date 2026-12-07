@@ -1392,5 +1392,19 @@
   "alerts.backtestGroupMin": "न्यूनतम मान",
   "alerts.backtestGroupsOmitted": "{count} और समूह नहीं दिखाया गया | {count} और समूह नहीं दिखाए गए",
   "ui.admin": "एडमिन",
-  "routes.adminOverview": "एडमिन अवलोकन"
+  "routes.adminOverview": "एडमिन अवलोकन",
+  "settings.passwordTooShort": "कम से कम {min} अक्षर इस्तेमाल करें।",
+  "settings.passwordTooLong": "बहुत लंबा: सीमा {max} बाइट है, और गैर-लैटिन अक्षर हर एक 2 से 4 बाइट लेते हैं।",
+  "settings.passwordsDoNotMatch": "पासवर्ड मेल नहीं खाते।",
+  "settings.newPasswordMustDiffer": "अपने मौजूदा पासवर्ड से अलग पासवर्ड चुनें।",
+  "settings.changePassword": "पासवर्ड बदलें",
+  "settings.changePasswordDescription": "आपके दूसरे ब्राउज़र और डिवाइस साइन आउट हो जाएंगे। यह सत्र साइन इन रहेगा, और API टोकन काम करते रहेंगे।",
+  "settings.currentPassword": "मौजूदा पासवर्ड",
+  "settings.newPassword": "नया पासवर्ड",
+  "settings.confirmNewPassword": "नए पासवर्ड की पुष्टि करें",
+  "settings.passwordChanged": "पासवर्ड बदल दिया गया",
+  "settings.noLocalPassword": "आपके खाते में कोई पासवर्ड नहीं है। आप सिंगल साइन-ऑन से साइन इन करते हैं।",
+  "settings.passwordManagedByConfigTitle": "पासवर्ड सर्वर कॉन्फ़िग में सेट है",
+  "settings.passwordManagedByConfig": "इस खाते का पासवर्ड auth.local.admin_password से आता है और हर रीस्टार्ट पर रीसेट हो जाता है। इसे कॉन्फ़िग में बदलें।",
+  "settings.passwordUnavailable": "इस सर्वर पर पासवर्ड से साइन इन सक्षम नहीं है।"
 }

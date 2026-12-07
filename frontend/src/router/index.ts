@@ -284,6 +284,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: "routes.preferences", palette: { icon: "preferences" } },
       },
       {
+        path: "password",
+        name: "ChangePassword",
+        component: lazy("ChangePassword", () => import("@/views/settings/ChangePassword.vue")),
+        meta: { title: "routes.password" },
+      },
+      {
         path: "connected-apps",
         name: "ConnectedApps",
         component: lazy("ConnectedApps", () => import("@/views/settings/ConnectedApps.vue")),

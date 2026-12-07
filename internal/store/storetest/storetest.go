@@ -367,6 +367,36 @@ func testSessions(t *testing.T, ctx context.Context, s store.Store) {
 	if _, err := s.GetSession(ctx, expired.ID); !errors.Is(err, models.ErrNotFound) {
 		t.Errorf("expired session should be swept, got err: %v", err)
 	}
+
+	testDeleteUserSessionsExcept(t, ctx, s)
+}
+
+// testDeleteUserSessionsExcept checks that a self-service password change
+// keeps the caller's session, ends the user's other sessions, and leaves other
+// users' sessions alone.
+func testDeleteUserSessionsExcept(t *testing.T, ctx context.Context, s store.Store) {
+	u := mkUser(t, ctx, s, "sess-except@test.dev")
+	other := mkUser(t, ctx, s, "sess-except-other@test.dev")
+	keep := &models.Session{ID: "except-keep", UserID: u.ID, ExpiresAt: time.Now().Add(time.Hour)}
+	drop := &models.Session{ID: "except-drop", UserID: u.ID, ExpiresAt: time.Now().Add(time.Hour)}
+	foreign := &models.Session{ID: "except-foreign", UserID: other.ID, ExpiresAt: time.Now().Add(time.Hour)}
+	for _, sess := range []*models.Session{keep, drop, foreign} {
+		if err := s.CreateSession(ctx, sess); err != nil {
+			t.Fatalf("CreateSession(%s): %v", sess.ID, err)
+		}
+	}
+	if err := s.DeleteUserSessionsExcept(ctx, u.ID, keep.ID); err != nil {
+		t.Fatalf("DeleteUserSessionsExcept: %v", err)
+	}
+	if _, err := s.GetSession(ctx, keep.ID); err != nil {
+		t.Errorf("kept session should survive, got err: %v", err)
+	}
+	if _, err := s.GetSession(ctx, drop.ID); !errors.Is(err, models.ErrNotFound) {
+		t.Errorf("other session should be deleted, got err: %v", err)
+	}
+	if _, err := s.GetSession(ctx, foreign.ID); err != nil {
+		t.Errorf("another user's session should survive, got err: %v", err)
+	}
 }
 
 func testSettingsParsing(t *testing.T, ctx context.Context, s store.Store) {

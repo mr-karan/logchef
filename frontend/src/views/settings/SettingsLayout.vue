@@ -4,7 +4,7 @@ import { useI18n } from "vue-i18n";
 import { computed } from "vue";
 import { useRoute } from "vue-router";
 import { cn } from "@/lib/utils";
-import { PlugZap, SlidersHorizontal, UserCircle2 } from "lucide-vue-next";
+import { KeyRound, PlugZap, SlidersHorizontal, UserCircle2 } from "lucide-vue-next";
 import { useMetaStore } from "@/stores/meta";
 
 const { t } = useI18n();
@@ -25,12 +25,17 @@ const baseNavItems = [
   },
 ];
 
-// Connected apps exists only when the server runs Logchef OAuth.
-const navItems = computed(() =>
-  metaStore.oauthIssuer
-    ? [...baseNavItems, { get label() { return t("routes.connectedApps"); }, to: "/settings/connected-apps", icon: PlugZap }]
-    : baseNavItems,
-);
+// Password exists only with local auth, and Connected apps only when the
+// server runs Logchef OAuth.
+const navItems = computed(() => [
+  ...baseNavItems,
+  ...(metaStore.localAuthEnabled
+    ? [{ get label() { return t("routes.password"); }, to: "/settings/password", icon: KeyRound }]
+    : []),
+  ...(metaStore.oauthIssuer
+    ? [{ get label() { return t("routes.connectedApps"); }, to: "/settings/connected-apps", icon: PlugZap }]
+    : []),
+]);
 
 const activePath = computed(() => route.path);
 const isActive = (to: string) => activePath.value === to || activePath.value.startsWith(to + "/");

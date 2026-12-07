@@ -1392,5 +1392,19 @@
   "alerts.backtestGroupMin": "Valore minimo",
   "alerts.backtestGroupsOmitted": "{count} altro gruppo non mostrato | {count} altri gruppi non mostrati",
   "ui.admin": "Amministrazione",
-  "routes.adminOverview": "Panoramica amministrazione"
+  "routes.adminOverview": "Panoramica amministrazione",
+  "settings.passwordTooShort": "Usa almeno {min} caratteri.",
+  "settings.passwordTooLong": "Troppo lunga: il limite è di {max} byte e i caratteri non latini occupano da 2 a 4 byte ciascuno.",
+  "settings.passwordsDoNotMatch": "Le password non corrispondono.",
+  "settings.newPasswordMustDiffer": "Scegli una password diversa da quella attuale.",
+  "settings.changePassword": "Cambia password",
+  "settings.changePasswordDescription": "Gli altri browser e dispositivi verranno disconnessi. Questa sessione resta attiva e i token API continuano a funzionare.",
+  "settings.currentPassword": "Password attuale",
+  "settings.newPassword": "Nuova password",
+  "settings.confirmNewPassword": "Conferma nuova password",
+  "settings.passwordChanged": "Password cambiata",
+  "settings.noLocalPassword": "Il tuo account non ha una password. Accedi con il single sign-on.",
+  "settings.passwordManagedByConfigTitle": "Password impostata nella configurazione del server",
+  "settings.passwordManagedByConfig": "La password di questo account proviene da auth.local.admin_password e viene reimpostata a ogni riavvio. Modificala nella configurazione.",
+  "settings.passwordUnavailable": "L’accesso con password non è abilitato su questo server."
 }

@@ -88,40 +88,101 @@ func (s *Server) loadHumanUser(c fiber.Ctx) (*models.User, bool) {
 
 // handleCreateUser creates a new user in the system.
 // URL: POST /api/v1/admin/users
-// Requires: Admin privileges (requireAdmin middleware)
+// Requires: Admin privileges (requireAdmin middleware). With a password, an
+// admin browser session or an admin API token with '*' scope.
 func (s *Server) handleCreateUser(c fiber.Ctx) error {
 	var req struct {
 		Email    string `json:"email"`
 		FullName string `json:"full_name"`
 		Role     string `json:"role"`
 		Status   string `json:"status"`
+		// Password is optional and accepted only with local auth enabled.
+		Password string `json:"password"`
 	}
 
-	if err := c.Bind().Body(&req); err != nil {
+	// JSON only: a form-encoded or multipart body could come from a
+	// cross-site form riding the admin's cookie.
+	if !requireJSON(c) {
+		return nil
+	}
+	if err := c.Bind().JSON(&req); err != nil {
 		return SendError(c, fiber.StatusBadRequest, "Invalid request body")
 	}
 
 	principal := principalFromLocals(c)
+	if req.Password != "" {
+		return s.createUserWithPassword(c, principal, req.Email, req.FullName, models.UserRole(req.Role), models.UserStatus(req.Status), req.Password)
+	}
 	user, err := core.CreateUser(c.Context(), s.store, s.log, principal, req.Email, req.FullName, models.UserRole(req.Role), models.UserStatus(req.Status))
 	if err != nil {
-		if errors.Is(err, core.ErrAdminGrantForbidden) {
-			metrics.RecordAuthorizationFailure(c.Route().Path, principal.User, "admin_grant_scope")
-			s.log.Warn("admin grant denied", "user_id", principal.User.ID, "target_email", req.Email, "auth_method", c.Locals("auth_method"))
-			return SendErrorWithType(c, fiber.StatusForbidden, err.Error(), models.AuthorizationErrorType)
-		}
-		if errors.Is(err, core.ErrUserAlreadyExists) {
-			return SendError(c, fiber.StatusConflict, err.Error())
-		}
-		if valErr, ok := errors.AsType[*core.ValidationError](err); ok {
-			return SendError(c, fiber.StatusBadRequest, valErr.Error())
-		}
-
-		s.log.Error("failed to create user", "error", err)
-		return SendError(c, fiber.StatusInternalServerError, "Error creating user")
+		return s.sendCreateUserError(c, principal, req.Email, err)
 	}
 
 	auditSet(c, audit.UserTarget(user), nil, audit.UserFields(user))
 	return SendSuccess(c, fiber.StatusCreated, user)
+}
+
+// createUserWithPassword creates a user with a local password. Every cheap
+// check runs before bcrypt, and the user, the hash and the user.create event
+// are written in one transaction.
+func (s *Server) createUserWithPassword(c fiber.Ctx, principal access.Principal, email, fullName string, role models.UserRole, status models.UserStatus, password string) error {
+	if !s.config.Auth.Local.Enabled {
+		return SendErrorWithType(c, fiber.StatusBadRequest, msgLocalAuthDisabled+", so a password cannot be set", models.ValidationErrorType)
+	}
+	if err := core.AuthorizePasswordWrite(principal); err != nil {
+		_, handled := s.sendPasswordWriteError(c, principal, err)
+		return handled
+	}
+	checked, err := core.CheckNewUser(c.Context(), s.store, s.log, principal, email, fullName, role, status)
+	if err != nil {
+		return s.sendCreateUserError(c, principal, email, err)
+	}
+	if err := s.guardConfigLocalAdmin(checked); err != nil {
+		_, handled := s.sendPasswordWriteError(c, principal, err)
+		return handled
+	}
+	if !validateNewLocalPassword(c, password) {
+		return nil
+	}
+	hash, ok := s.hashLocalPassword(c, password)
+	if !ok {
+		return nil
+	}
+
+	rec := &passwordEventRecorder{s: s, c: c, status: fiber.StatusCreated}
+	user, err := core.CreateUserWithPassword(c.Context(), s.store, s.log, principal, email, fullName, role, status, hash, s.guardConfigLocalAdmin,
+		rec.record(func(created *models.User) {
+			auditSet(c, audit.UserTarget(created), nil, audit.UserFields(created))
+			auditDetail(c, "local_login", true)
+		}))
+	if err != nil {
+		if rec.failed(err) {
+			return SendError(c, fiber.StatusServiceUnavailable, "Audit log unavailable: no user was created")
+		}
+		if ok, handled := s.sendPasswordWriteError(c, principal, err); ok {
+			return handled
+		}
+		return s.sendCreateUserError(c, principal, email, err)
+	}
+	rec.publish(c.Context())
+	return SendSuccess(c, fiber.StatusCreated, user)
+}
+
+// sendCreateUserError answers a failed user create.
+func (s *Server) sendCreateUserError(c fiber.Ctx, principal access.Principal, email string, err error) error {
+	if errors.Is(err, core.ErrAdminGrantForbidden) {
+		metrics.RecordAuthorizationFailure(c.Route().Path, principal.User, "admin_grant_scope")
+		s.log.Warn("admin grant denied", "user_id", principal.User.ID, "target_email", email, "auth_method", c.Locals("auth_method"))
+		return SendErrorWithType(c, fiber.StatusForbidden, err.Error(), models.AuthorizationErrorType)
+	}
+	if errors.Is(err, core.ErrUserAlreadyExists) {
+		return SendError(c, fiber.StatusConflict, err.Error())
+	}
+	if valErr, ok := errors.AsType[*core.ValidationError](err); ok {
+		return SendError(c, fiber.StatusBadRequest, valErr.Error())
+	}
+	s.log.Error("failed to create user", "error", err)
+	return SendError(c, fiber.StatusInternalServerError, "Error creating user")
 }
 
 // handleUpdateUser updates an existing user.

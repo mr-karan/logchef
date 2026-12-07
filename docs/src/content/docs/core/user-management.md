@@ -11,6 +11,12 @@ Users sign in via **OIDC/SSO**, or via built-in **email+password** authenticatio
 if your instance has it enabled. See [Local authentication](/getting-started/configuration/#local-authentication-run-without-oidc)
 to run Logchef without an external identity provider. Both can be enabled at once.
 
+With local auth enabled, admins can set a password when they add a user, and
+reset it later from the user list. Users change their own password in
+**Settings → Password**. A reset ends all of the user's sessions; a change
+ends the user's other sessions. See
+[Passwords for other users](/getting-started/configuration/#passwords-for-other-users).
+
 By default an OIDC login only works for users that already exist in Logchef.
 With [SSO auto-provisioning](/getting-started/configuration/#sso-auto-provisioning-jit-user-creation)
 enabled, a first-time login from an allowed email domain creates the user

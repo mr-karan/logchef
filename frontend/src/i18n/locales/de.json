@@ -1392,5 +1392,19 @@
   "alerts.backtestGroupMin": "Tiefstwert",
   "alerts.backtestGroupsOmitted": "{count} weitere Gruppe nicht angezeigt | {count} weitere Gruppen nicht angezeigt",
   "ui.admin": "Admin",
-  "routes.adminOverview": "Admin-Übersicht"
+  "routes.adminOverview": "Admin-Übersicht",
+  "settings.passwordTooShort": "Verwende mindestens {min} Zeichen.",
+  "settings.passwordTooLong": "Zu lang: Das Limit liegt bei {max} Bytes, und nicht-lateinische Zeichen belegen je 2 bis 4 Bytes.",
+  "settings.passwordsDoNotMatch": "Die Passwörter stimmen nicht überein.",
+  "settings.newPasswordMustDiffer": "Wähle ein anderes Passwort als dein aktuelles.",
+  "settings.changePassword": "Passwort ändern",
+  "settings.changePasswordDescription": "Deine anderen Browser und Geräte werden abgemeldet. Dieser bleibt angemeldet, und API-Tokens funktionieren weiter.",
+  "settings.currentPassword": "Aktuelles Passwort",
+  "settings.newPassword": "Neues Passwort",
+  "settings.confirmNewPassword": "Neues Passwort bestätigen",
+  "settings.passwordChanged": "Passwort geändert",
+  "settings.noLocalPassword": "Dein Konto hat kein Passwort. Du meldest dich per Single Sign-on an.",
+  "settings.passwordManagedByConfigTitle": "Passwort in der Serverkonfiguration festgelegt",
+  "settings.passwordManagedByConfig": "Das Passwort dieses Kontos stammt aus auth.local.admin_password und wird bei jedem Neustart zurückgesetzt. Ändere es in der Konfiguration.",
+  "settings.passwordUnavailable": "Die Anmeldung per Passwort ist auf diesem Server nicht aktiviert."
 }

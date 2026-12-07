@@ -105,10 +105,16 @@ func AuthorizeAdminTransition(principal access.Principal, before, after models.U
 	if isActiveAdmin(&before) || !isActiveAdmin(&after) {
 		return nil
 	}
-	if principal.Method == access.AuthSystem || principal.Method == access.AuthSession || (principal.Method == access.AuthAPIToken && principal.Require(models.TokenScopeAll) == nil) {
+	if hasFullAuthority(principal) {
 		return nil
 	}
 	return ErrAdminGrantForbidden
+}
+
+// hasFullAuthority reports whether the credential may grant or take over
+// admin access: the system, a browser session, or an API token with '*' scope.
+func hasFullAuthority(principal access.Principal) bool {
+	return principal.Method == access.AuthSystem || principal.Method == access.AuthSession || (principal.Method == access.AuthAPIToken && principal.Require(models.TokenScopeAll) == nil)
 }
 
 // ListUsers returns all interactive users from the database.
@@ -173,6 +179,26 @@ func GetUserByEmail(ctx context.Context, db store.StoreOps, email string) (*mode
 
 // CreateUser creates a new user in the database.
 func CreateUser(ctx context.Context, db store.StoreOps, log *slog.Logger, principal access.Principal, email, fullName string, role models.UserRole, status models.UserStatus) (*models.User, error) {
+	user, err := CheckNewUser(ctx, db, log, principal, email, fullName, role, status)
+	if err != nil {
+		return nil, err
+	}
+
+	// Save to database
+	if err := db.CreateUser(ctx, user); err != nil {
+		log.Error("error creating user in db", "error", err, "email", user.Email)
+		return nil, fmt.Errorf("error creating user: %w", err)
+	}
+
+	log.Debug("user created", "user_id", user.ID, "email", user.Email)
+	// The user object now contains the ID and timestamps assigned by the DB
+	return user, nil
+}
+
+// CheckNewUser runs every check of CreateUser without writing: defaults,
+// authorization, validation and the duplicate-email check. It returns the
+// user that CreateUser would insert.
+func CheckNewUser(ctx context.Context, db store.StoreOps, log *slog.Logger, principal access.Principal, email, fullName string, role models.UserRole, status models.UserStatus) (*models.User, error) {
 	email = models.NormalizeEmail(email)
 	// Default role if empty
 	if role == "" {
@@ -208,28 +234,17 @@ func CreateUser(ctx context.Context, db store.StoreOps, log *slog.Logger, princi
 		return nil, fmt.Errorf("error checking if user exists: %w", err)
 	}
 
-	// Create new user model
-	now := time.Now().UTC() // Use UTC time
-	user := &models.User{
+	now := time.Now().UTC()
+	return &models.User{
 		Email:    email,
 		FullName: fullName,
 		Role:     role,
 		Status:   status,
 		Timestamps: models.Timestamps{
 			CreatedAt: now,
-			UpdatedAt: now, // Use UTC time
+			UpdatedAt: now,
 		},
-	}
-
-	// Save to database
-	if err := db.CreateUser(ctx, user); err != nil {
-		log.Error("error creating user in db", "error", err, "email", email)
-		return nil, fmt.Errorf("error creating user: %w", err)
-	}
-
-	log.Debug("user created", "user_id", user.ID, "email", user.Email)
-	// The user object now contains the ID and timestamps assigned by the DB
-	return user, nil
+	}, nil
 }
 
 // GetOrCreateAutoProvisionedUser gets or creates a regular (member) user for

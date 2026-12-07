@@ -1,8 +1,10 @@
 package auth
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,6 +24,35 @@ func TestHashAndVerifyLocalPassword(t *testing.T) {
 	}
 	if VerifyLocalPassword("", "anything at all") {
 		t.Error("empty hash accepted a password")
+	}
+}
+
+func TestValidateLocalPassword(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		password string
+		want     error
+	}{
+		{"exactly the minimum", "0123456789", nil},
+		{"one short", "012345678", ErrLocalPasswordTooShort},
+		{"empty", "", ErrLocalPasswordTooShort},
+		// Nine runes but 27 bytes: the minimum counts characters.
+		{"short multibyte", strings.Repeat("密", 9), ErrLocalPasswordTooShort},
+		{"exactly 72 bytes", strings.Repeat("a", 72), nil},
+		{"73 bytes", strings.Repeat("a", 73), ErrLocalPasswordTooLong},
+		// 25 runes but 75 bytes: the maximum counts bytes, as bcrypt does.
+		{"long multibyte", strings.Repeat("密", 25), ErrLocalPasswordTooLong},
+		{"invalid utf-8", "0123456789\xff", ErrLocalPasswordInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := ValidateLocalPassword(tc.password); !errors.Is(err, tc.want) {
+				t.Fatalf("ValidateLocalPassword = %v, want %v", err, tc.want)
+			}
+		})
+	}
+	// Every password the validator accepts must hash without truncation.
+	if _, err := HashLocalPassword(strings.Repeat("a", MaxLocalPasswordBytes)); err != nil {
+		t.Fatalf("hash of a %d-byte password: %v", MaxLocalPasswordBytes, err)
 	}
 }
 

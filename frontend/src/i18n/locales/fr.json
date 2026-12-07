@@ -1392,5 +1392,19 @@
   "alerts.backtestGroupMin": "Valeur minimale",
   "alerts.backtestGroupsOmitted": "{count} autre groupe non affiché | {count} autres groupes non affichés",
   "ui.admin": "Administration",
-  "routes.adminOverview": "Vue d’ensemble de l’administration"
+  "routes.adminOverview": "Vue d’ensemble de l’administration",
+  "settings.passwordTooShort": "Utilisez au moins {min} caractères.",
+  "settings.passwordTooLong": "Trop long : la limite est de {max} octets, et les caractères non latins occupent 2 à 4 octets chacun.",
+  "settings.passwordsDoNotMatch": "Les mots de passe ne correspondent pas.",
+  "settings.newPasswordMustDiffer": "Choisissez un mot de passe différent de l’actuel.",
+  "settings.changePassword": "Changer le mot de passe",
+  "settings.changePasswordDescription": "Vos autres navigateurs et appareils seront déconnectés. Cette session reste ouverte et les jetons d’API continuent de fonctionner.",
+  "settings.currentPassword": "Mot de passe actuel",
+  "settings.newPassword": "Nouveau mot de passe",
+  "settings.confirmNewPassword": "Confirmer le nouveau mot de passe",
+  "settings.passwordChanged": "Mot de passe modifié",
+  "settings.noLocalPassword": "Votre compte n’a pas de mot de passe. Vous vous connectez par authentification unique (SSO).",
+  "settings.passwordManagedByConfigTitle": "Mot de passe défini dans la configuration du serveur",
+  "settings.passwordManagedByConfig": "Le mot de passe de ce compte provient de auth.local.admin_password et est réinitialisé à chaque redémarrage. Modifiez-le dans la configuration.",
+  "settings.passwordUnavailable": "La connexion par mot de passe n’est pas activée sur ce serveur."
 }

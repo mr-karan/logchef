@@ -87,6 +87,9 @@ type Server struct {
 	updates       *updatecheck.Checker // nil when release checks are off
 
 	localLoginLimiter *auth.LoginRateLimiter
+	// passwordChangeLimiter bounds self-service password changes per client
+	// IP and per account, as localLoginLimiter bounds sign-ins.
+	passwordChangeLimiter *auth.LoginRateLimiter
 	// signInFailureAudit bounds the failed sign-in events that reach the
 	// audit table, the only events an unauthenticated caller can cause.
 	signInFailureAudit *auth.WindowLimiter
@@ -245,6 +248,7 @@ func New(opts ServerOptions) *Server {
 	s.signInFailureAudit = auth.NewGlobalWindowLimiter(time.Minute, failedSignInEventsPerMinute)
 	if opts.Config.Auth.Local.Enabled {
 		s.localLoginLimiter = auth.NewLoginRateLimiter(time.Minute, 10, 5)
+		s.passwordChangeLimiter = auth.NewLoginRateLimiter(time.Minute, 10, 5)
 	}
 
 	indexHTML, err := loadIndexHTML(opts.FS, opts.Config.Server.BasePath(), opts.Version)
@@ -359,6 +363,8 @@ func (s *Server) setupRoutes() {
 	api.Get("/me/teams", s.requireAuth, s.requireTokenScope(models.TokenScopeTeamsRead), s.handleListCurrentUserTeams)
 	api.Get("/me/preferences", s.requireAuth, s.requireTokenScope(models.TokenScopeProfileRead), s.handleGetUserPreferences)
 	api.Put("/me/preferences", s.requireAuth, s.requireTokenScope(models.TokenScopeProfileWrite), s.handleUpdateUserPreferences)
+	// Browser session only: the change keeps the calling session and ends the rest.
+	api.Put("/me/password", s.requireSession, s.requireSessionOrigin, s.handleChangeOwnPassword).Name(string(audit.UserPasswordChange))
 	api.Get("/me/query-history", s.requireAuth, s.requireTokenScope(models.TokenScopeLogsRead), s.handleListQueryHistory)
 
 	// Share links for ad hoc queries. Share payload access is still scoped by
@@ -381,10 +387,11 @@ func (s *Server) setupRoutes() {
 	admin := api.Group("/admin", s.requireAuth, s.requireAdmin)
 	// User Management
 	admin.Get("/users", s.requireTokenScope(models.TokenScopeUsersRead), s.handleListUsers)
-	admin.Post("/users", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleCreateUser).Name(string(audit.UserCreate))
+	admin.Post("/users", s.requireTokenScope(models.TokenScopeUsersWrite), s.requireSessionOrigin, s.handleCreateUser).Name(string(audit.UserCreate))
 	admin.Get("/users/:userID", s.requireTokenScope(models.TokenScopeUsersRead), s.handleGetUser)
 	admin.Put("/users/:userID", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleUpdateUser).Name(string(audit.UserUpdate))
 	admin.Delete("/users/:userID", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleDeleteUser).Name(string(audit.UserDelete))
+	admin.Post("/users/:userID/password", s.requireTokenScope(models.TokenScopeUsersWrite), s.requireSessionOrigin, s.handleSetUserPassword).Name(string(audit.UserPasswordSet))
 	admin.Get("/service-accounts", s.requireTokenScope(models.TokenScopeUsersRead), s.handleListServiceAccounts)
 	admin.Post("/service-accounts", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleCreateServiceAccount).Name(string(audit.ServiceAccountCreate))
 	admin.Delete("/service-accounts/:userID", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleDeleteServiceAccount).Name(string(audit.ServiceAccountDelete))

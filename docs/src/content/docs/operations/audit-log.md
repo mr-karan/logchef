@@ -121,7 +121,8 @@ before the change records nothing, except a failed sign-in.
 | Team | `team.create`, `team.update`, `team.delete` | A team changes |
 | Team member | `team_member.add`, `team_member.update`, `team_member.remove` | A user joins or leaves a team, or their team role changes (`team_member.update`, with a `role` diff). Adding an existing member with another role is a `team_member.add` with a `role` diff |
 | Team source | `team_source.link`, `team_source.unlink` | A source is linked to or unlinked from a team |
-| User | `user.create`, `user.update`, `user.delete` | A user changes. Role and status are in `changes` |
+| User | `user.create`, `user.update`, `user.delete` | A user changes. Role and status are in `changes`. A user created with a local password has `detail.local_login` `true` |
+| User password | `user_password.set`, `user_password.change` | An admin sets or resets a user's [local password](/getting-started/configuration/#passwords-for-other-users) (`set`; `detail.initial` is `true` when the user had none), or a user changes their own (`change`). The target is the user. `detail.sessions_revoked` is `all` for `set` and `others` for `change`. A password given at creation is in the `user.create` event instead. The event never holds the password or its hash. Both [fail closed](#when-an-audit-write-fails), as does a `user.create` with a password |
 
 ### Queries
 
@@ -369,14 +370,15 @@ A provisioning run also fails open: a failed insert does not stop startup.
 Sign-in fails open too, so a broken audit table cannot lock out the admins who
 need to repair it.
 
-Three actions **fail closed**: no credential and no log data leaves the server
-without a stored event.
+These actions **fail closed**: no credential and no log data leaves the
+server without a stored event.
 
 | Action | On a failed insert |
 |--------|--------------------|
 | `api_token.create`, personal and service account | The token is rolled back. The request answers 503 and no token exists |
 | `log_export.create`, streamed | The request answers 503 before the query runs. No log data is sent |
 | `log_export.create`, export job | The job is rolled back. The request answers 503 and no job exists |
+| `user_password.set`, `user_password.change`, and `user.create` with a password | The password, the session changes and a new user are rolled back. The request answers 503 and nothing changes |
 
 `log_export.complete` and `log_export.download` fail open, because
 `log_export.create` already recorded who made the file. `query.run` fails open

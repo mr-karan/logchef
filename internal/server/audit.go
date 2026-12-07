@@ -70,6 +70,16 @@ func clearAuditFields(c fiber.Ctx) {
 	}
 }
 
+// clearAuditStage drops the staged target, fields and detail, for a change
+// that rolled back after the handler staged its event: the failure event the
+// middleware records must not describe effects that did not happen.
+func clearAuditStage(c fiber.Ctx) {
+	clearAuditFields(c)
+	if st := stagedAudit(c); st != nil {
+		st.detail = nil
+	}
+}
+
 // auditTarget stages the target without fields.
 func auditTarget(c fiber.Ctx, target audit.Target) {
 	auditStageFor(c).target = &target

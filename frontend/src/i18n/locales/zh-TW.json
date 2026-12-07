@@ -1392,5 +1392,19 @@
   "alerts.backtestGroupMin": "最小值",
   "alerts.backtestGroupsOmitted": "還有 {count} 個群組未顯示",
   "ui.admin": "管理",
-  "routes.adminOverview": "管理概覽"
+  "routes.adminOverview": "管理概覽",
+  "settings.passwordTooShort": "請至少使用 {min} 個字元。",
+  "settings.passwordTooLong": "密碼過長：上限為 {max} 位元組，非拉丁字元每個佔 2 到 4 位元組。",
+  "settings.passwordsDoNotMatch": "兩次輸入的密碼不一致。",
+  "settings.newPasswordMustDiffer": "請選擇與目前密碼不同的密碼。",
+  "settings.changePassword": "變更密碼",
+  "settings.changePasswordDescription": "你的其他瀏覽器和裝置將被登出。目前的工作階段保持登入，API 權杖繼續有效。",
+  "settings.currentPassword": "目前密碼",
+  "settings.newPassword": "新密碼",
+  "settings.confirmNewPassword": "確認新密碼",
+  "settings.passwordChanged": "密碼已變更",
+  "settings.noLocalPassword": "你的帳戶沒有密碼，你透過單一登入 (SSO) 登入。",
+  "settings.passwordManagedByConfigTitle": "密碼由伺服器設定檔設定",
+  "settings.passwordManagedByConfig": "此帳戶的密碼來自 auth.local.admin_password，每次重新啟動都會重設。請在設定檔中變更。",
+  "settings.passwordUnavailable": "此伺服器未啟用密碼登入。"
 }

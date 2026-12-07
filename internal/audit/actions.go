@@ -93,6 +93,9 @@ const (
 	UserUpdate Action = "user.update"
 	UserDelete Action = "user.delete"
 
+	UserPasswordSet    Action = "user_password.set"
+	UserPasswordChange Action = "user_password.change"
+
 	SavedViewCreate       Action = "saved_view.create"
 	SavedViewUpdate       Action = "saved_view.update"
 	SavedViewDelete       Action = "saved_view.delete"
@@ -162,6 +165,9 @@ var registrations = []struct {
 	{TeamMemberAdd, true}, {TeamMemberUpdate, true}, {TeamMemberRemove, true},
 	{TeamSourceLink, true}, {TeamSourceUnlink, true},
 	{UserCreate, true}, {UserUpdate, true}, {UserDelete, true},
+	// A password event stores no fields: the password and its hash are
+	// secrets. Its detail says which sessions ended.
+	{UserPasswordSet, false}, {UserPasswordChange, false},
 	{SavedViewCreate, true}, {SavedViewUpdate, true}, {SavedViewDelete, true}, {SavedViewSetDefault, true}, {SavedViewClearDefault, true},
 	{ReportCreate, true}, {ReportUpdate, true}, {ReportDelete, false},
 	{ReportPause, false}, {ReportResume, false}, {ReportClaim, false},
@@ -177,6 +183,7 @@ var verbs = []string{
 	"deny", "revoke", "resolve", "test", "login", "logout", "download", "export",
 	"set_default", "clear_default",
 	"pause", "resume", "claim", "run", "complete",
+	"set", "change",
 }
 
 var resourcePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)

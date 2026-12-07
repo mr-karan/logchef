@@ -5,6 +5,7 @@ import { routePages } from '../pages'
 
 const NOT_IN_PALETTE: Record<string, string> = {
   OAuthConsent: 'opened by an OAuth client authorize redirect, never by navigation',
+  ChangePassword: 'exists only with local auth, which palette requirements cannot express; reached from Settings',
 }
 
 const hasParams = (path: string) => path.includes(':')

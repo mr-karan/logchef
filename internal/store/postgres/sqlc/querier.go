@@ -173,6 +173,8 @@ type Querier interface {
 	DeleteUser(ctx context.Context, id int64) error
 	// Delete all sessions for a user
 	DeleteUserSessions(ctx context.Context, userID int64) error
+	// Delete all sessions for a user except one (the caller's current session)
+	DeleteUserSessionsExcept(ctx context.Context, arg DeleteUserSessionsExceptParams) error
 	// Notification delivery queue (RFC 0006 unit D2). Every time comparison uses
 	// the database clock.
 	// A row whose dedup_key exists is left as it is. A row may start failed, such
