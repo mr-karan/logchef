@@ -298,3 +298,33 @@ func TestHelmValidationAndSecurityContexts(t *testing.T) {
 		}
 	}
 }
+
+func TestHelmCheckUpdates(t *testing.T) {
+	for _, tc := range []struct {
+		name, values string
+		want         bool
+	}{
+		{"default", "{}\n", true},
+		{"opt out", "logchef:\n  config:\n    server:\n      check_updates: false\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var config struct {
+				Server struct {
+					CheckUpdates *bool `toml:"check_updates"`
+				}
+			}
+			secret := find(t, render(t, "updates", tc.values), "Secret", "logchef").StringData["config.toml"]
+			if err := toml.Unmarshal([]byte(secret), &config); err != nil {
+				t.Fatal(err)
+			}
+			if config.Server.CheckUpdates == nil || *config.Server.CheckUpdates != tc.want {
+				t.Errorf("server.check_updates = %v, want %v\n%s", config.Server.CheckUpdates, tc.want, secret)
+			}
+		})
+	}
+	// Same fixture as render, so only the schema can reject the value.
+	output, err := helmCommand(t, []string{"template", "bad", ".", "--set", "logchef.auth.existingSecret=test-api-token", "--set", "dex.enabled=false", "-f", "-"}, "logchef:\n  config:\n    server:\n      check_updates: \"no\"\n")
+	if err == nil || !bytes.Contains(output, []byte("check_updates")) {
+		t.Errorf("schema did not reject a string check_updates (error %v):\n%s", err, output)
+	}
+}

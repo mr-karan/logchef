@@ -68,6 +68,10 @@ public_url = ""
 # Origin that browsers use for the OAuth sign-in pages, when it differs from
 # public_url. Optional. Same rules as public_url. Unset means public_url.
 browser_url = ""
+
+# Check for a new stable release about once a day (default: true).
+# See "Update checks and privacy" below.
+check_updates = true
 ```
 
 `public_url` is separate from `frontend_url`. `frontend_url` builds links in the UI and can include a subpath. `public_url` is the OAuth issuer. [Logchef OAuth](#logchef-oauth) does not work under a subpath.
@@ -82,6 +86,105 @@ a `0.0.0.0/0` wildcard fail startup.
 
 To run Logchef under a subpath such as `https://example.com/logchef/`, refer to
 [Reverse Proxy](/operations/reverse-proxy/#under-a-subpath).
+
+## Update checks and privacy
+
+Logchef checks for new stable releases about once a day. When a newer release
+exists, global admins see a notice on the **Admin overview** page with a link
+to its release notes. Logchef never downloads or installs anything.
+
+### What Logchef sends
+
+Logchef sends one HTTPS `GET` request, over HTTP/1.1, to:
+
+```
+https://updates.logchef.app/v1/latest.json
+```
+
+The request has these headers and no others:
+
+- `Host: updates.logchef.app`.
+- `User-Agent: Logchef/<version>`, the version that is running. For example,
+  `Logchef/2.9.0`.
+- `Accept: application/json`.
+- `Connection: close`. Each check opens a new connection.
+
+The request has no query string and no body.
+
+If you set `HTTPS_PROXY`, Logchef first sends a `CONNECT` request for
+`updates.logchef.app:443` to your proxy. Only your proxy receives this
+request. It has Go's default `User-Agent`. If the proxy URL contains a user
+name and password, it also has a `Proxy-Authorization` header with them. The
+`GET` request then goes through the encrypted tunnel with only the headers
+above.
+
+### What Logchef never sends
+
+Logchef does not send the feed an installation ID, a user ID, a hostname, an
+instance URL, the OS or CPU architecture, logs, queries, counts of users or
+sources, cookies, or credentials.
+
+### When Logchef checks
+
+- The first check happens at a random time 10 to 20 minutes after the server
+  starts to listen.
+- After that, Logchef checks every 24 hours, plus or minus up to 1 hour.
+- Logchef sends at most one request per check and does not retry a failed
+  check. It waits for the next scheduled check.
+- Each server process checks on its own. Two replicas send two requests.
+
+Only release builds check. Development builds, prereleases, snapshot builds,
+and images built without a version do not.
+
+### What happens with the answer
+
+The feed returns one JSON object, for example `{"version":"v2.9.1"}`. Logchef
+compares this version with its own version. It makes the release notes link
+to the official GitHub repository itself. The feed does not supply links or
+instructions.
+
+Logchef keeps the last answer in memory for up to 72 hours. It does not store
+the answer in the database. The admin page reads this cached answer through
+`GET /api/v1/admin/update-status`. Opening the page never sends a request to
+the feed.
+
+### Who sees the request
+
+Cloudflare serves the feed. Cloudflare sees the IP address that connects,
+which is the egress address of your server or proxy. The maintainers use
+Cloudflare's aggregate traffic statistics to gauge how many servers run
+Logchef. These statistics can include the version in the `User-Agent`.
+
+### Turn off update checks
+
+Set `check_updates = false` in the `[server]` section:
+
+```toml
+[server]
+check_updates = false
+```
+
+Or set the environment variable:
+
+```bash
+LOGCHEF_SERVER__CHECK_UPDATES=false
+```
+
+With the Helm chart, set `logchef.config.server.check_updates: false`.
+
+Logchef reads this setting only at startup. Restart Logchef after you change
+it. To make sure that a new server never sends a request, set it before the
+first start.
+
+### Network access
+
+To get release notices, Logchef needs outbound HTTPS (port 443) to
+`updates.logchef.app`. Logchef uses the `HTTPS_PROXY` and `NO_PROXY`
+environment variables. It verifies the TLS certificate and does not follow
+redirects. It reads at most 16 KiB of the answer.
+
+Air-gapped servers start and run normally. A failed check writes one debug log
+line and has no effect on the health endpoint.
 
 ## Database Configuration
 
@@ -792,6 +895,10 @@ Environment variables are prefixed with `LOGCHEF_`. For nested keys in the TOML 
 - Set OIDC provider URL:
   ```bash
   export LOGCHEF_OIDC__PROVIDER_URL="http://dex.example.com/dex"
+  ```
+- Turn off [update checks](#update-checks-and-privacy):
+  ```bash
+  export LOGCHEF_SERVER__CHECK_UPDATES=false
   ```
 - Set admin emails (comma-separated for arrays):
   ```bash

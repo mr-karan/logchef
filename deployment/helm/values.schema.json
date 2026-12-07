@@ -74,6 +74,9 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 65535
+                },
+                "check_updates": {
+                  "type": "boolean"
                 }
               }
             },

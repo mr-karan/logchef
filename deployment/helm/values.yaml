@@ -90,6 +90,10 @@ logchef:
     server:
       host: "0.0.0.0"
       port: 8125
+      # Daily check of updates.logchef.app for a new stable release, shown on
+      # the Admin overview. Each replica checks on its own. Set false to opt
+      # out. See README.md, "Update checks".
+      check_updates: true
     sqlite:
       path: /data/local.db
     oidc:

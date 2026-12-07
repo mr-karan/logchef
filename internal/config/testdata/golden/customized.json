@@ -8,7 +8,8 @@
     "TrustedProxies": null,
     "ProxyHeader": "X-Real-IP",
     "PublicURL": "",
-    "BrowserURL": ""
+    "BrowserURL": "",
+    "CheckUpdates": true
   },
   "Database": {
     "Driver": "sqlite"

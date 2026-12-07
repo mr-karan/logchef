@@ -4,6 +4,13 @@ on:
   push:
     tags:
       - "v*"
+  # Republish the update feed for an existing release, for example to seed it
+  # or to retry after the feed was set up.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable release tag to write to the update feed (vX.Y.Z)
+        required: true
 
 permissions:
   contents: write
@@ -11,6 +18,7 @@ permissions:
 
 jobs:
   goreleaser:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -58,3 +66,143 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Writes {"version":"vX.Y.Z"} to the public update feed that running servers
+  # read (internal/updatecheck). Stable, published releases only. It skips
+  # with a notice until the R2 settings below exist, so releases never depend
+  # on it.
+  update-feed:
+    needs: goreleaser
+    if: >-
+      always() && (needs.goreleaser.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && needs.goreleaser.result == 'skipped'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # One feed write at a time. queue: max keeps every pending job: with the
+    # default queue, a newer pending job (an old tag, a prerelease) would
+    # replace a pending stable one before it could validate its tag.
+    concurrency:
+      group: update-feed
+      queue: max
+      cancel-in-progress: false
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      FEED_URL: https://updates.logchef.app/v1/latest.json
+      FEED_KEY: v1/latest.json
+      R2_ACCOUNT_ID: ${{ vars.R2_UPDATES_ACCOUNT_ID }}
+      R2_BUCKET: ${{ vars.R2_UPDATES_BUCKET }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_UPDATES_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_UPDATES_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      # R2 rejects the newer default S3 checksum headers on some operations.
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check the release and settings
+        id: check
+        run: |
+          set -euo pipefail
+          skip() { echo "::notice title=Update feed skipped::$1"; echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          # Checks without network access first, so an unconfigured
+          # repository skips before any request can fail.
+          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            skip "$TAG is not a stable vX.Y.Z tag."
+          fi
+          missing=()
+          [ -n "$R2_ACCOUNT_ID" ] || missing+=("variable R2_UPDATES_ACCOUNT_ID")
+          [ -n "$R2_BUCKET" ] || missing+=("variable R2_UPDATES_BUCKET")
+          [ -n "$AWS_ACCESS_KEY_ID" ] || missing+=("secret R2_UPDATES_ACCESS_KEY_ID")
+          [ -n "$AWS_SECRET_ACCESS_KEY" ] || missing+=("secret R2_UPDATES_SECRET_ACCESS_KEY")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            skip "Not configured: $(IFS=,; echo "${missing[*]}")."
+          fi
+          release=$(gh release view "$TAG" --json isDraft,isPrerelease,tagName)
+          if [ "$(jq -r .tagName <<<"$release")" != "$TAG" ] || [ "$(jq -r .isDraft <<<"$release")" != false ] || [ "$(jq -r .isPrerelease <<<"$release")" != false ]; then
+            skip "$TAG is not a published stable GitHub release."
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Write the feed unless it holds a newer version
+        id: write
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          current="" etag=""
+          # Exit status 254 is an error answer from the service; any other
+          # failure (DNS, TLS, connection) stops the job.
+          status=0
+          aws s3api get-object --endpoint-url "$endpoint" --bucket "$R2_BUCKET" --key "$FEED_KEY" current.json \
+            > head.json 2> read-error.txt || status=$?
+          if [ "$status" -eq 0 ]; then
+            etag=$(jq -r '.ETag // empty' head.json)
+            current=$(jq -r '.version // empty' current.json)
+            if [ -z "$etag" ] || ! [[ "$current" =~ $stable ]]; then
+              echo "::error::The feed holds an invalid version ('$current') or has no ETag. Fix it by hand."
+              exit 1
+            fi
+          # AWS CLI v2 may prefix the message with "aws: [ERROR]: ".
+          elif [ "$status" -eq 254 ] && grep -qE '^(aws: \[ERROR\]: )?An error occurred \(NoSuchKey\) when calling the GetObject operation' read-error.txt; then
+            echo "The feed has no object yet."
+          else
+            echo "::error::Could not read the current feed (exit $status): $(tr '\n' ' ' < read-error.txt)"
+            exit 1
+          fi
+          # Precedence of two stable versions: sort -V orders X.Y.Z numerically.
+          highest=$(printf '%s\n%s\n' "${current:-v0.0.0}" "$TAG" | sort -V | tail -n1)
+          if [ -n "$current" ] && [ "$highest" != "$TAG" ]; then
+            echo "::notice title=Update feed kept::The feed holds $current, newer than $TAG."
+            echo "expected=$current" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$current" = "$TAG" ]; then
+            echo "The feed already holds $TAG."
+          else
+            # Write only if the object is still the one read above, so a
+            # change made after the read is never overwritten.
+            if [ -n "$etag" ]; then
+              condition=(--if-match "$etag")
+            else
+              condition=(--if-none-match '*')
+            fi
+            jq -cn --arg version "$TAG" '{version: $version}' > latest.json
+            status=0
+            aws s3api put-object --endpoint-url "$endpoint" --bucket "$R2_BUCKET" --key "$FEED_KEY" \
+              --body latest.json --content-type application/json \
+              --cache-control "public, max-age=300" "${condition[@]}" \
+              > /dev/null 2> write-error.txt || status=$?
+            if [ "$status" -ne 0 ]; then
+              if grep -q 'PreconditionFailed' write-error.txt; then
+                echo "::error::The feed changed after it was read. Rerun this job to compare against the new version."
+              else
+                echo "::error::Could not write the feed (exit $status): $(tr '\n' ' ' < write-error.txt)"
+              fi
+              exit 1
+            fi
+            echo "::notice title=Update feed written::${current:-empty} -> $TAG"
+          fi
+          echo "expected=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the public feed
+        if: steps.check.outputs.publish == 'true'
+        env:
+          EXPECTED: ${{ steps.write.outputs.expected }}
+        run: |
+          set -euo pipefail
+          expected="$EXPECTED"
+          # The edge caches the feed for up to five minutes.
+          for attempt in $(seq 1 24); do
+            got=$(curl -fsS --max-time 10 --proto '=https' "$FEED_URL" | jq -r '.version // empty' || true)
+            if [ "$got" = "$expected" ]; then
+              echo "$FEED_URL serves $expected."
+              exit 0
+            fi
+            echo "Attempt $attempt: $FEED_URL serves '${got}', want $expected."
+            sleep 30
+          done
+          echo "::error::$FEED_URL does not serve $expected after 12 minutes."
+          exit 1

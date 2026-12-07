@@ -130,6 +130,34 @@ func TestLoad_DemoReadOnlyIsOptIn(t *testing.T) {
 	}
 }
 
+func TestLoad_CheckUpdates(t *testing.T) {
+	clearLogchefEnv(t)
+	for _, tc := range []struct {
+		name, toml, env string
+		want            bool
+	}{
+		{name: "default", want: true},
+		{name: "toml false", toml: "\n[server]\ncheck_updates = false\n", want: false},
+		{name: "toml true", toml: "\n[server]\ncheck_updates = true\n", want: true},
+		{name: "env false", env: "false", want: false},
+		{name: "env false over toml true", toml: "\n[server]\ncheck_updates = true\n", env: "false", want: false},
+		{name: "env true over toml false", toml: "\n[server]\ncheck_updates = false\n", env: "true", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env != "" {
+				t.Setenv("LOGCHEF_SERVER__CHECK_UPDATES", tc.env)
+			}
+			cfg, err := Load(writeConfig(t, tc.toml))
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.Server.CheckUpdates != tc.want {
+				t.Errorf("server.check_updates = %v, want %v", cfg.Server.CheckUpdates, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoad_DemoLoginCredentialsRequireReadOnlyLocalAuth(t *testing.T) {
 	tests := []struct {
 		name  string

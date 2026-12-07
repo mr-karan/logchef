@@ -25,6 +25,7 @@ import (
 	"github.com/mr-karan/logchef/internal/metrics"
 	"github.com/mr-karan/logchef/internal/oauth"
 	"github.com/mr-karan/logchef/internal/store"
+	"github.com/mr-karan/logchef/internal/updatecheck"
 	"github.com/mr-karan/logchef/pkg/models"
 
 	"github.com/gofiber/contrib/v3/swaggo"
@@ -83,6 +84,7 @@ type Server struct {
 	askChefTurns  askChefTurns
 	audit         *audit.Recorder
 	reports       *core.ReportRunner
+	updates       *updatecheck.Checker // nil when release checks are off
 
 	localLoginLimiter *auth.LoginRateLimiter
 	// signInFailureAudit bounds the failed sign-in events that reach the
@@ -255,6 +257,7 @@ func New(opts ServerOptions) *Server {
 	// first and still records its failure.
 	app.Use(s.auditMiddleware)
 	s.askChef = s.newAskChef(opts.AskChefChat)
+	s.updates = newUpdateChecker(opts.Config, opts.Version, opts.Logger)
 	s.reports = s.newReportRunner(opts)
 
 	s.reapInterruptedExportJobs(s.exportOwner)
@@ -442,6 +445,9 @@ func (s *Server) setupRoutes() {
 	admin.Put("/settings/:key", s.requireTokenScope(models.TokenScopeSettingsWrite), s.handleUpdateSetting).Name(string(audit.SettingUpdate))
 	admin.Delete("/settings/:key", s.requireTokenScope(models.TokenScopeSettingsWrite), s.handleDeleteSetting).Name(string(audit.SettingDelete))
 	admin.Post("/settings/test-email", s.requireSession, s.requireAlertsEnabled, s.handleTestEmail).Name(string(audit.SettingTest))
+
+	// Release check: the cached result only, for the Admin overview notice.
+	admin.Get("/update-status", s.requireSession, s.handleGetUpdateStatus)
 
 	// --- Team Routes (Access controlled by team membership) ---
 	// Regular users can view teams they belong to, team admins can manage membership and linked sources
@@ -701,6 +707,7 @@ func (s *Server) Start() error {
 	}
 	s.listener = listener
 	s.backgroundMu.Unlock()
+	s.startUpdateChecker()
 	return s.app.Listener(listener, fiber.ListenConfig{DisableStartupMessage: true})
 }
 
