@@ -44,9 +44,26 @@ Configure via **Administration → System Settings → AI**:
 | API Key | Your OpenAI API key | — |
 | Base URL | API endpoint | `https://api.openai.com/v1` |
 | Region | AWS region when using Bedrock | — |
-| Model | Model name | `gpt-4o` |
+| Model | Model name | `gpt-6-luna` |
 | Max Tokens | Max tokens to generate | `1024` |
 | Temperature | Randomness (0.0–1.0) | `0.1` |
+| Reasoning Effort | `none` to `max`, for reasoning-capable models | — |
+
+With the default model on OpenAI's API and no reasoning effort set, Logchef
+asks for `reasoning_effort = "none"`, so the model answers without reasoning and
+keeps the temperature. A set effort goes only to OpenAI's reasoning models
+(`gpt-5*`, `gpt-6*`, `o1*`, `o3*`, `o4*`), and any effort other than `none`
+drops the temperature. For a reasoning model other than the default, such as
+`gpt-6-sol`, set the effort yourself. See
+[Configuration](/getting-started/configuration/#ai-sql-generation) for details.
+
+OpenAI shuts `gpt-4o` down on its API on 14 January 2027. Upgrading Logchef
+moves a stored model of exactly `gpt-4o` to `gpt-6-luna` when the base URL is
+OpenAI's API, including a data residency endpoint such as
+`https://eu.api.openai.com/v1`. If you use another `gpt-4o` snapshot, such as
+`gpt-4o-mini`, or reach OpenAI's `gpt-4o` through a proxy, change the model
+before then, and remove a `gpt-4o` pin from `LOGCHEF_AI__MODEL` or
+`config.toml`.
 
 ### Supported Providers
 
@@ -68,7 +85,7 @@ For containerized deployments, seed the initial config via env vars:
 export LOGCHEF_AI__ENABLED=true
 export LOGCHEF_AI__PROVIDER=openai
 export LOGCHEF_AI__API_KEY="sk-your-key"
-export LOGCHEF_AI__MODEL="gpt-4o"
+export LOGCHEF_AI__MODEL="gpt-6-luna"
 ```
 
 For Bedrock, set `LOGCHEF_AI__PROVIDER=bedrock`,

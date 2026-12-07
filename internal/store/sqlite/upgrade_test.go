@@ -678,3 +678,54 @@ func TestReportExternalSettingsLeaveAnEmptyTable(t *testing.T) {
 	}
 	assertRow(t, raw, `SELECT count(*) FROM system_settings`, "0")
 }
+
+// aiModelVersion moves a stored gpt-4o on OpenAI's API to gpt-6-luna.
+const aiModelVersion = 60
+
+func TestAIModelUpgrade(t *testing.T) {
+	for _, c := range storetest.AIModelUpgradeCases {
+		t.Run(c.Name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "upgrade.db")
+			raw, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatalf("open sqlite: %v", err)
+			}
+			defer raw.Close()
+			m := newMigrator(t, raw)
+			before := lastVersionBefore(t, aiModelVersion)
+			if err := m.Migrate(before); err != nil {
+				t.Fatalf("migrate to v%d: %v", before, err)
+			}
+			// Earlier migrations seed settings beside existing rows; start
+			// from only the rows of the case.
+			mustExec(t, raw, `DELETE FROM system_settings`)
+			for _, query := range c.Seed {
+				mustExec(t, raw, query)
+			}
+			if err := m.Migrate(aiModelVersion); err != nil {
+				t.Fatalf("migrate to v%d: %v", aiModelVersion, err)
+			}
+			model := `SELECT coalesce((SELECT value FROM system_settings WHERE key = 'ai.model'), '')`
+			assertRow(t, raw, model, c.WantModel)
+			// Down keeps the model: a moved row cannot be told from a chosen one.
+			if err := m.Migrate(before); err != nil {
+				t.Fatalf("migrate down to v%d: %v", before, err)
+			}
+			assertRow(t, raw, model, c.WantModel)
+			// The store runs the up migration again through the production
+			// runner, which changes nothing more.
+			if sourceErr, dbErr := m.Close(); sourceErr != nil || dbErr != nil {
+				t.Fatalf("close migrator: %v, %v", sourceErr, dbErr)
+			}
+			db, err := New(context.Background(), Options{
+				Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+				Config: config.SQLiteConfig{Path: path},
+			})
+			if err != nil {
+				t.Fatalf("open migrated store: %v", err)
+			}
+			defer db.Close()
+			storetest.CheckAIModelUpgrade(t, db, c)
+		})
+	}
+}

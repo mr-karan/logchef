@@ -325,7 +325,7 @@ func validateBoolean(value string) error {
 	return nil
 }
 
-// validateReasoningEffort accepts the Bedrock reasoning effort levels, or an
+// validateReasoningEffort accepts the reasoning effort levels, or an
 // empty value meaning "leave it to the model default".
 func validateReasoningEffort(value string) error {
 	if value == "" {

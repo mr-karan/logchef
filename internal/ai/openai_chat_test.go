@@ -536,3 +536,171 @@ func TestOpenAIHeaderTimeoutAppliesOnlyToStreaming(t *testing.T) {
 		t.Fatal("stream succeeded; want the header timeout to cut it")
 	}
 }
+
+// captureCompletions serves one completion per call and records each raw
+// request body. It returns the chat completions URL.
+func captureCompletions(t *testing.T) (url string, bodies func() []string) {
+	t.Helper()
+	var (
+		mu       sync.Mutex
+		received []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("reading request body: %v", err)
+		}
+		mu.Lock()
+		received = append(received, string(raw))
+		mu.Unlock()
+		rw.Header().Set("Content-Type", "application/json")
+		_, _ = rw.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"SELECT 1"}}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL + "/chat/completions", func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(received)
+	}
+}
+
+// The default model reasons at "medium" unless told otherwise. On OpenAI's
+// API, regional endpoints included, Logchef asks it for no reasoning and keeps
+// the temperature. A configured effort goes only to reasoning models, and an
+// effort other than "none" drops the temperature. Other models and compatible
+// endpoints get the request Logchef sent before it sent an effort.
+func TestOpenAIProviderReasoningEffort(t *testing.T) {
+	const messages = `"messages":[{"role":"system","content":"Write SQL."},{"role":"user","content":"count rows"}]`
+	for _, tc := range []struct {
+		name    string
+		baseURL string
+		model   string
+		effort  string
+		want    string
+	}{
+		{
+			name:  "default model on OpenAI, no effort",
+			model: DefaultOpenAIModel,
+			want:  `{"model":"gpt-6-luna",` + messages + `,"max_completion_tokens":1024,"temperature":0.1,"reasoning_effort":"none"}`,
+		},
+		{
+			name:    "default model on the explicit OpenAI base URL",
+			baseURL: "https://api.openai.com/v1/",
+			model:   DefaultOpenAIModel,
+			want:    `{"model":"gpt-6-luna",` + messages + `,"max_completion_tokens":1024,"temperature":0.1,"reasoning_effort":"none"}`,
+		},
+		{
+			name:    "default model on the EU data residency endpoint",
+			baseURL: "https://eu.api.openai.com/v1",
+			model:   DefaultOpenAIModel,
+			want:    `{"model":"gpt-6-luna",` + messages + `,"max_completion_tokens":1024,"temperature":0.1,"reasoning_effort":"none"}`,
+		},
+		{
+			name:   "default model with effort medium",
+			model:  DefaultOpenAIModel,
+			effort: "medium",
+			want:   `{"model":"gpt-6-luna",` + messages + `,"max_completion_tokens":1024,"reasoning_effort":"medium"}`,
+		},
+		{
+			name:   "default model with effort none",
+			model:  DefaultOpenAIModel,
+			effort: "none",
+			want:   `{"model":"gpt-6-luna",` + messages + `,"max_completion_tokens":1024,"temperature":0.1,"reasoning_effort":"none"}`,
+		},
+		{
+			name:  "other model on OpenAI, no effort",
+			model: "gpt-4o",
+			want:  `{"model":"gpt-4o",` + messages + `,"max_completion_tokens":1024,"temperature":0.1}`,
+		},
+		{
+			name:   "other model on OpenAI with effort high",
+			model:  "gpt-6-sol",
+			effort: "high",
+			want:   `{"model":"gpt-6-sol",` + messages + `,"max_completion_tokens":1024,"reasoning_effort":"high"}`,
+		},
+		{
+			name:   "non-reasoning model on OpenAI with effort high",
+			model:  "gpt-4.1",
+			effort: "high",
+			want:   `{"model":"gpt-4.1",` + messages + `,"max_completion_tokens":1024,"temperature":0.1}`,
+		},
+		{
+			name:   "o-series model with effort low",
+			model:  "o4-mini",
+			effort: "low",
+			want:   `{"model":"o4-mini",` + messages + `,"max_completion_tokens":1024,"reasoning_effort":"low"}`,
+		},
+		{
+			name:    "compatible endpoint, default model, no effort",
+			baseURL: "http://localhost:11434/v1",
+			model:   DefaultOpenAIModel,
+			want:    `{"model":"gpt-6-luna",` + messages + `,"max_completion_tokens":1024,"temperature":0.1}`,
+		},
+		{
+			name:    "compatible endpoint, other model, no effort",
+			baseURL: "http://localhost:11434/v1",
+			model:   "llama3.1",
+			want:    `{"model":"llama3.1",` + messages + `,"max_completion_tokens":1024,"temperature":0.1}`,
+		},
+		{
+			name:    "compatible endpoint, non-reasoning model with effort high",
+			baseURL: "http://localhost:11434/v1",
+			model:   "llama3.1",
+			effort:  "high",
+			want:    `{"model":"llama3.1",` + messages + `,"max_completion_tokens":1024,"temperature":0.1}`,
+		},
+		{
+			name:    "compatible endpoint, routed reasoning model with effort medium",
+			baseURL: "https://openrouter.ai/api/v1",
+			model:   "openai/gpt-6-luna",
+			effort:  "medium",
+			want:    `{"model":"openai/gpt-6-luna",` + messages + `,"max_completion_tokens":1024,"reasoning_effort":"medium"}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			url, bodies := captureCompletions(t)
+			provider, err := newOpenAIProvider(ProviderConfig{Provider: ProviderOpenAI, APIKey: "test-key", BaseURL: tc.baseURL}, testLogger())
+			if err != nil {
+				t.Fatalf("newOpenAIProvider: %v", err)
+			}
+			provider.client.url = url
+
+			text, err := provider.Complete(t.Context(), CompletionRequest{
+				System: "Write SQL.", User: "count rows", Model: tc.model,
+				MaxTokens: 1024, Temperature: 0.1, ReasoningEffort: tc.effort,
+			})
+			if err != nil || text != "SELECT 1" {
+				t.Fatalf("Complete = %q, %v", text, err)
+			}
+			if got := bodies(); len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("request bodies = %q\nwant one body %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestOpenAIAPIURL(t *testing.T) {
+	for baseURL, want := range map[string]bool{
+		"https://api.openai.com/v1":              true,
+		"https://api.openai.com/v1/":             true,
+		"https://eu.api.openai.com/v1":           true,
+		"https://eu.api.openai.com/v1/":          true,
+		"https://us.api.openai.com/v1":           true,
+		"http://api.openai.com/v1":               false,
+		"https://api.openai.com":                 false,
+		"https://api.openai.com/v1//":            false,
+		"https://api.openai.com/v2":              false,
+		"https://a.b.api.openai.com/v1":          false,
+		"https://x/.api.openai.com/v1":           false,
+		"https://user@eu.api.openai.com/v1":      false,
+		"https://EU.api.openai.com/v1":           false,
+		"https://api.openai.com:8443/v1":         false,
+		"https://api.openai.com.evil/v1":         false,
+		"https://evil.example/api.openai.com/v1": false,
+		"https://openrouter.ai/api/v1":           false,
+	} {
+		if got := openAIAPIURL.MatchString(baseURL); got != want {
+			t.Errorf("openAIAPIURL.MatchString(%q) = %v, want %v", baseURL, got, want)
+		}
+	}
+}

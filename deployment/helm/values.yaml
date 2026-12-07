@@ -122,7 +122,7 @@ logchef:
     ai:
       enabled: false
       provider: openai
-      model: gpt-4o
+      model: gpt-6-luna
       # base_url: ""       # optional override
       # region: ""         # required for bedrock
       # Do not set api_key here — use logchef.ai.existingSecret + LOGCHEF_AI__API_KEY.
