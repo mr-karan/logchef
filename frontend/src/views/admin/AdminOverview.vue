@@ -10,6 +10,7 @@ import { useUsersStore } from "@/stores/users";
 import { useTeamsStore } from "@/stores/teams";
 import { useSourcesStore } from "@/stores/sources";
 import { useServiceAccountsStore } from "@/stores/serviceAccounts";
+import UpdateNotice from "./components/UpdateNotice.vue";
 
 const { t } = useI18n();
 const usersStore = useUsersStore();
@@ -75,6 +76,8 @@ onMounted(async () => {
       :title="t('admin.overviewTitle')"
       :description="t('admin.overviewDescription')"
     />
+
+    <UpdateNotice />
 
     <LoadingState v-if="isLoading" :label="t('admin.overviewLoading')" />
 

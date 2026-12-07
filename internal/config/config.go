@@ -224,6 +224,10 @@ type ServerConfig struct {
 	// this origin; the issuer, token endpoint and resources stay on
 	// PublicURL. Optional; defaults to PublicURL.
 	BrowserURL string `koanf:"browser_url"`
+	// CheckUpdates makes a stable release build ask updates.logchef.app for
+	// the latest release about once a day and show newer ones to global
+	// admins. Read at startup. Defaults to true.
+	CheckUpdates bool `koanf:"check_updates"`
 }
 
 // IsSecureCookie returns whether cookies should have the Secure flag set.
@@ -490,6 +494,7 @@ const (
 	defaultServerHost         = "0.0.0.0"
 	defaultHTTPServerTimeout  = 15 * time.Minute
 	defaultServerSecureCookie = true
+	defaultServerCheckUpdates = true
 	defaultDatabaseDriver     = "sqlite"
 	defaultSQLitePath         = "local.db"
 	defaultLoggingLevel       = "info"
@@ -994,6 +999,7 @@ func defaultConfig() Config {
 			HTTPServerTimeout: defaultHTTPServerTimeout,
 			SecureCookie:      &secureCookie,
 			ProxyHeader:       defaultProxyHeader,
+			CheckUpdates:      defaultServerCheckUpdates,
 		},
 		OIDC:     OIDCConfig{Scopes: slices.Clone(defaultOIDCScopes)},
 		Database: DatabaseConfig{Driver: defaultDatabaseDriver},

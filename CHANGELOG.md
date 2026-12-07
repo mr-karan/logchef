@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Logchef checks for new stable releases about once a day and shows a newer
+  release on the Admin overview, with a link to its release notes. The check
+  sends one HTTPS request to `https://updates.logchef.app/v1/latest.json` with
+  `User-Agent: Logchef/<version>`. It sends no installation ID, hostname or
+  usage data. Cloudflare serves the feed, and the maintainers use its
+  aggregate traffic statistics to gauge adoption. Checks are on by default in
+  release builds. To turn them off, set `[server] check_updates = false` or
+  `LOGCHEF_SERVER__CHECK_UPDATES=false` before startup. Helm:
+  `logchef.config.server.check_updates: false`. See
+  [Update checks and privacy](https://logchef.app/getting-started/configuration/#update-checks-and-privacy).
+- `GET /api/v1/admin/update-status` returns the cached result of the release
+  check to global admins in a browser session.
+
 ### Changed
 
 - The default AI model is `gpt-6-luna`, which OpenAI recommends in place of

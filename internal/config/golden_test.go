@@ -84,6 +84,7 @@ port = 0
 host = ""
 http_server_timeout = "0s"
 secure_cookie = false
+check_updates = false
 proxy_header = "  "
 
 [sqlite]

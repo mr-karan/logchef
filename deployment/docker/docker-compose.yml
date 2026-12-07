@@ -111,6 +111,10 @@ configs:
       [server]
       port = 8125
       host = "0.0.0.0"
+      # Release builds check updates.logchef.app for a new version about once
+      # a day. Set to false to turn this off. Details:
+      # https://logchef.app/getting-started/configuration/#update-checks-and-privacy
+      check_updates = true
 
       [sqlite]
       path = "/data/local.db"

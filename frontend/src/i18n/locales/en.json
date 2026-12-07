@@ -2311,6 +2311,8 @@
   "admin.overviewSourcesUnreachable": "{count} unreachable",
   "admin.overviewSourcesAllReachable": "All sources reachable",
   "admin.overviewServiceAccountsSummary": "API tokens and automation",
+  "admin.updateAvailable": "Logchef {version} is available",
+  "admin.updateReleaseNotes": "Release notes",
   "access.peopleDescription": "Everyone who can sign in, their global role, and their teams.",
   "access.searchPeople": "Search name or email…",
   "access.filterRole": "Role",

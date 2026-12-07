@@ -2311,6 +2311,8 @@
   "admin.overviewSourcesUnreachable": "{count} 个不可达",
   "admin.overviewSourcesAllReachable": "所有数据源均可连接",
   "admin.overviewServiceAccountsSummary": "API 令牌与自动化",
+  "admin.updateAvailable": "Logchef {version} 已发布",
+  "admin.updateReleaseNotes": "发行说明",
   "access.peopleDescription": "所有可登录的成员、他们的全局角色和所属团队。",
   "access.searchPeople": "按姓名或邮箱搜索…",
   "access.filterRole": "角色",

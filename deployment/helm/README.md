@@ -75,6 +75,30 @@ permissions must make `/data` writable. Dex supports `dex.podSecurityContext`
 and `dex.securityContext` too. The bundled ClickHouse templates request extra
 capabilities and are not a restricted-profile deployment.
 
+## Update checks
+
+Release builds of Logchef check `https://updates.logchef.app/v1/latest.json`
+about once a day and show a newer release on the Admin overview. The request
+sends `User-Agent: Logchef/<version>` and nothing else that identifies the
+installation. Each replica checks on its own. Logchef needs outbound HTTPS to
+that host for the notice. Without it, Logchef runs normally.
+
+To turn checks off, set:
+
+```yaml
+logchef:
+  config:
+    server:
+      check_updates: false
+```
+
+With `logchef.existingSecret`, set `check_updates = false` under `[server]` in
+that Secret's `config.toml`, or add `LOGCHEF_SERVER__CHECK_UPDATES=false` to
+`logchef.extraEnv`. Logchef reads the setting at startup.
+
+For what is sent and who sees it, read
+[Update checks and privacy](https://logchef.app/getting-started/configuration/#update-checks-and-privacy).
+
 ## Upgrade notes
 
 - Set `logchef.auth.existingSecret` to the existing generated Secret's name when

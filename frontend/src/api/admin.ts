@@ -180,7 +180,32 @@ export const adminApi = {
     if (params.user_id) search.set("user_id", String(params.user_id));
     return apiClient.get<QueryStatsResponse>(`/admin/query-stats?${search}`, options);
   },
+  /**
+   * The cached release check. Optional for the page that shows it, so a
+   * failure raises no toast and no forbidden redirect.
+   */
+  getUpdateStatus: () =>
+    apiClient.get<UpdateStatus>("/admin/update-status", {
+      suppressErrorToast: true,
+      suppressForbiddenRedirect: true,
+    }),
 };
+
+// ---------------------------------------------------------------------------
+// Release check
+//
+// Mirrors GET /api/v1/admin/update-status. The server answers from memory and
+// never contacts the release feed for this request. available_version and
+// release_notes_url are null unless a newer stable release is known.
+// ---------------------------------------------------------------------------
+
+export interface UpdateStatus {
+  enabled: boolean;
+  current_version: string;
+  available_version: string | null;
+  release_notes_url: string | null;
+  checked_at: string | null;
+}
 
 // ---------------------------------------------------------------------------
 // Admin audit log (RFC 0009)

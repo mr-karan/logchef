@@ -249,6 +249,9 @@ If you used the OpenTelemetry Collector's default `otel_logs` schema instead, qu
 
 ## Next steps
 
+- Running Logchef itself in the cluster? The Helm chart setting
+  `logchef.config.server.check_updates` controls the daily release check. Read
+  [Update checks and privacy](/getting-started/configuration/#update-checks-and-privacy)
 - See the full `clickhouseexporter` config and schema in [OpenTelemetry Collector](/integration/otel-collector/)
 - Shipping from plain Docker hosts instead of Kubernetes? See [Docker Logs](/integration/docker/)
 - Review [Search Syntax](/guide/search-syntax/) for the full operator reference
