@@ -3,9 +3,17 @@ import { apiBaseURL } from "./config";
 import type { APIResponse } from "./types";
 import type { Session, User } from "@/types";
 
+/** The caller's local-auth password, present when local auth is enabled. */
+export interface LocalPasswordStatus {
+  set: boolean;
+  /** The config bootstrap admin, whose password startup resets from config. */
+  managed_by_config: boolean;
+}
+
 export interface SessionResponse {
   user: User;
   session: Session;
+  local_password?: LocalPasswordStatus;
 }
 
 export const authApi = {
@@ -29,6 +37,16 @@ export const authApi = {
    */
   localLogin: (email: string, password: string) =>
     apiClient.post<{ user: User }>("/auth/local/login", { email, password }),
+
+  /**
+   * Change the caller's local password. Ends the caller's other sessions and
+   * keeps this one.
+   */
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiClient.put<{ message: string }>("/me/password", {
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
 
   /**
    * Secure logout

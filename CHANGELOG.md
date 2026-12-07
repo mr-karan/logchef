@@ -21,6 +21,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Update checks and privacy](https://logchef.app/getting-started/configuration/#update-checks-and-privacy).
 - `GET /api/v1/admin/update-status` returns the cached result of the release
   check to global admins in a browser session.
+- With local authentication enabled, admins can set a password when they add
+  a user and set or reset it later from the user list, and users can change
+  their own password in Settings → Password by entering the current one. An
+  admin reset ends all of that user's sessions; a self-service change ends the
+  user's other sessions and keeps the current one. API tokens are not revoked.
+  The config bootstrap admin (`auth.local.admin_email`) is refused, because
+  startup resets its password from config. Setting a password needs an
+  admin's browser session or an admin's API token with the `*` scope;
+  `users:write` is not enough. A reset or change records `user_password.set`
+  or `user_password.change` in the audit log; a password given at creation is
+  recorded in `user.create` with `detail.local_login: true`. No event holds the
+  password or its hash, and the write fails closed if its event cannot be
+  stored. New endpoints: `POST /api/v1/admin/users/{id}/password` and
+  `PUT /api/v1/me/password`; `POST /api/v1/admin/users` accepts an optional
+  `password`. See
+  [Passwords for other users](https://logchef.app/getting-started/configuration/#passwords-for-other-users)
+  ([#383](https://github.com/mr-karan/logchef/issues/383)).
+- `POST /api/v1/admin/users` accepts only `Content-Type: application/json`, so
+  a cross-site HTML form cannot create a user with an admin's cookie.
 
 ### Changed
 
@@ -50,6 +69,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   model answers without reasoning and keeps `temperature`. For another
   reasoning model, such as `gpt-6-sol`, set `ai.reasoning_effort` yourself: its
   default effort is not `none`, so it may reject `temperature`.
+
+### Fixed
+
+- **Add User** sends the status you pick. It was dropped, so a user created as
+  Inactive came out active and, with a password, could sign in at once.
 
 ## [2.8.3] - 2026-11-26
 

@@ -1392,5 +1392,19 @@
   "alerts.backtestGroupMin": "Valor mínimo",
   "alerts.backtestGroupsOmitted": "{count} grupo más no se muestra | {count} grupos más no se muestran",
   "ui.admin": "Administración",
-  "routes.adminOverview": "Resumen de administración"
+  "routes.adminOverview": "Resumen de administración",
+  "settings.passwordTooShort": "Usa al menos {min} caracteres.",
+  "settings.passwordTooLong": "Demasiado larga: el límite es de {max} bytes y los caracteres no latinos ocupan de 2 a 4 bytes cada uno.",
+  "settings.passwordsDoNotMatch": "Las contraseñas no coinciden.",
+  "settings.newPasswordMustDiffer": "Elige una contraseña distinta de la actual.",
+  "settings.changePassword": "Cambiar contraseña",
+  "settings.changePasswordDescription": "Se cerrará la sesión en tus otros navegadores y dispositivos. Esta sesión sigue abierta y los tokens de API siguen funcionando.",
+  "settings.currentPassword": "Contraseña actual",
+  "settings.newPassword": "Nueva contraseña",
+  "settings.confirmNewPassword": "Confirmar nueva contraseña",
+  "settings.passwordChanged": "Contraseña cambiada",
+  "settings.noLocalPassword": "Tu cuenta no tiene contraseña. Inicias sesión con inicio de sesión único (SSO).",
+  "settings.passwordManagedByConfigTitle": "Contraseña definida en la configuración del servidor",
+  "settings.passwordManagedByConfig": "La contraseña de esta cuenta proviene de auth.local.admin_password y se restablece en cada reinicio. Cámbiala en la configuración.",
+  "settings.passwordUnavailable": "El inicio de sesión con contraseña no está habilitado en este servidor."
 }

@@ -1392,5 +1392,19 @@
   "alerts.backtestGroupMin": "最小値",
   "alerts.backtestGroupsOmitted": "表示されていないグループがあと {count} 件",
   "ui.admin": "管理",
-  "routes.adminOverview": "管理概要"
+  "routes.adminOverview": "管理概要",
+  "settings.passwordTooShort": "{min} 文字以上にしてください。",
+  "settings.passwordTooLong": "長すぎます。上限は {max} バイトで、ラテン文字以外は 1 文字あたり 2〜4 バイトです。",
+  "settings.passwordsDoNotMatch": "パスワードが一致しません。",
+  "settings.newPasswordMustDiffer": "現在とは異なるパスワードを選んでください。",
+  "settings.changePassword": "パスワードを変更",
+  "settings.changePasswordDescription": "他のブラウザーとデバイスはサインアウトされます。このセッションはサインインしたままで、API トークンも引き続き使えます。",
+  "settings.currentPassword": "現在のパスワード",
+  "settings.newPassword": "新しいパスワード",
+  "settings.confirmNewPassword": "新しいパスワード (確認)",
+  "settings.passwordChanged": "パスワードを変更しました",
+  "settings.noLocalPassword": "このアカウントにはパスワードがありません。シングルサインオンでサインインします。",
+  "settings.passwordManagedByConfigTitle": "サーバー設定で指定されたパスワード",
+  "settings.passwordManagedByConfig": "このアカウントのパスワードは auth.local.admin_password から設定され、再起動のたびにリセットされます。設定で変更してください。",
+  "settings.passwordUnavailable": "このサーバーではパスワードによるサインインが有効になっていません。"
 }

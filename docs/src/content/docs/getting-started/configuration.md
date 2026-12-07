@@ -385,6 +385,69 @@ also configured). The bootstrap admin is created (or its password updated)
 on every startup, so rotating the password is just a config change + restart.
 The login endpoint is rate limited per IP and per email.
 
+#### Passwords for other users
+
+With local auth enabled, a global admin can give any user a password, and
+users can change their own:
+
+- **New user:** Access → People → **Add user** has optional **Password** and
+  **Confirm password** fields. Leave them empty for a user who signs in with
+  SSO only.
+- **Existing user:** the row menu's **Set password** sets or replaces the
+  password, after a confirmation. This ends every session the user has.
+- **Your own password:** **Settings → Password** asks for the current password.
+  The change signs out your other browsers and devices and keeps the session
+  you made it from. Admins change their own password here too, not from the
+  user list. Users who have no password (SSO only) cannot set one themselves.
+
+Passwords need at least 10 characters and at most 72 bytes, the bcrypt input
+limit. Most non-Latin characters take 2 to 4 bytes. A longer password is
+rejected, never truncated. Logchef stores only the bcrypt hash and never
+returns it.
+
+Neither a reset nor a change revokes the user's API tokens. If they may be
+compromised, the user deletes them in **Settings → Profile**.
+
+The bootstrap admin from `admin_email` is the exception: startup overwrites its
+password from `admin_password` on every restart, so the UI and API refuse to
+change it. Rotate it in the config and restart.
+
+Other details:
+
+- A password lets its holder sign in as the user, so setting one, when you
+  create a user or later, needs an admin's browser session or an admin's API
+  token with the `*` scope. A `users:write` token can still create users
+  without a password.
+- The self-service change needs a browser session, so an API token cannot call
+  it. It has the same limits as sign-in, 5 attempts per account and 10 per IP
+  per minute, counted separately from sign-in attempts. A wrong current
+  password gets the same error every time.
+- The password endpoints, and user creation, accept only
+  `Content-Type: application/json`. With [Logchef OAuth](#logchef-oauth)
+  on, browser calls must also come from `server.browser_url` (or
+  `server.public_url`).
+- Each write checks the user again under a row lock. A self-service change
+  that races an admin reset or another change fails with `409` and leaves the
+  winning password in place. A sign-in that checked a password just before a
+  reset does not get a session.
+- Declarative provisioning does not manage passwords. A provisioned user can
+  be given a password in the same way.
+- With local auth off, the password fields are hidden and the password
+  endpoints answer 404.
+- Each set or change is recorded in the [audit log](/operations/audit-log/#actions)
+  as `user_password.set` or `user_password.change`. A password given when the
+  user is created is recorded in that `user.create` event, with
+  `detail.local_login` set to `true`. No event holds the password or its hash.
+  The event is stored in the same transaction as the password, so if it
+  cannot be stored the password does not change and the request answers
+  `503`.
+
+| Endpoint | Body | Who |
+|----------|------|-----|
+| `POST /api/v1/admin/users` | optional `password` | Global admin; with a password, a browser session or a `*` token |
+| `POST /api/v1/admin/users/{id}/password` | `password` | Global admin with a browser session or a `*` token, not for their own account |
+| `PUT /api/v1/me/password` | `current_password`, `new_password` | The signed-in user, browser session only |
+
 ### SSO auto-provisioning (JIT user creation)
 
 By default, an OIDC login from a user who doesn't already exist in Logchef is
