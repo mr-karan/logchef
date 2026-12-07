@@ -190,7 +190,9 @@ Tables support up to twenty rules on selected columns. Rules can highlight
 a cell or its entire row using numeric comparisons, text containment, or empty
 value checks. The first matching rule for each scope wins. Row rules can use
 columns hidden from the table. Select visible columns and individual column
-formats in the panel builder. Number formats preserve exact values. Time formats
+formats in the panel builder. The table shows the columns in the order of
+their chips: drag a chip, or use its left and right arrow buttons, to move
+it. Number formats preserve exact values. Time formats
 choose ISO or localized dates and minutes, seconds, or milliseconds. Timestamps
 use the viewer’s timezone; calendar dates never shift.
 

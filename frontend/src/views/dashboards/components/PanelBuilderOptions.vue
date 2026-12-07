@@ -4,8 +4,8 @@ import PanelResultOptions from "./PanelResultOptions.vue";
 import type { PanelFrame } from "@/utils/panelFrame";
 import { useI18n } from "vue-i18n";
 
-import { computed, ref } from "vue";
-import { X } from "lucide-vue-next";
+import { computed, ref, watch } from "vue";
+import { ChevronLeft, ChevronRight, GripVertical, X } from "lucide-vue-next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -125,6 +125,67 @@ function addColumn() {
 function removeColumn(name: string) {
   setColumns(visibleColumns.value.filter((c) => c !== name));
 }
+
+// The table renders visible_columns in array order, so reordering the chips
+// reorders the panel's columns.
+function moveColumn(from: number, to: number) {
+  const columns = [...visibleColumns.value];
+  if (from === to || to < 0 || to >= columns.length || from < 0 || from >= columns.length) return;
+  const [column] = columns.splice(from, 1);
+  columns.splice(to, 0, column);
+  setColumns(columns);
+}
+
+// Re-rendering the chips in their new order moves the focused arrow out from
+// under the keyboard, so put focus back on it once the new order is on screen.
+// At either end that arrow is disabled, so the chip's other arrow takes focus.
+const columnChips = ref<HTMLElement | null>(null);
+let pendingFocus: { column: string; direction: "left" | "right" } | null = null;
+
+function moveColumnBy(index: number, direction: "left" | "right") {
+  const column = visibleColumns.value[index];
+  const to = direction === "left" ? index - 1 : index + 1;
+  if (column === undefined || to < 0 || to >= visibleColumns.value.length) return;
+  pendingFocus = { column, direction };
+  moveColumn(index, to);
+}
+
+watch(visibleColumns, () => {
+  const target = pendingFocus;
+  pendingFocus = null;
+  if (!target) return;
+  const chip = [...(columnChips.value?.querySelectorAll<HTMLElement>("[data-column]") ?? [])].find((el) => el.dataset.column === target.column);
+  const other = target.direction === "left" ? "right" : "left";
+  const button = [target.direction, other]
+    .map((direction) => chip?.querySelector<HTMLButtonElement>(`button[data-move="${direction}"]`))
+    .find((el) => el && !el.disabled);
+  button?.focus();
+}, { flush: "post" });
+
+const dragIndex = ref<number | null>(null);
+const dropIndex = ref<number | null>(null);
+
+function onChipDragStart(event: DragEvent, index: number) {
+  dragIndex.value = index;
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", visibleColumns.value[index] ?? "");
+  }
+}
+
+function onChipDragOver(index: number) {
+  if (dragIndex.value !== null) dropIndex.value = index;
+}
+
+function onChipDrop(index: number) {
+  if (dragIndex.value !== null) moveColumn(dragIndex.value, index);
+  onChipDragEnd();
+}
+
+function onChipDragEnd() {
+  dragIndex.value = null;
+  dropIndex.value = null;
+}
 </script>
 
 <template>
@@ -221,18 +282,55 @@ function removeColumn(name: string) {
     </div>
     <div class="space-y-1.5">
       <Label for="panel-columns">{{ t('ui.columns') }} <span class='text-muted-foreground'>{{ t('ui.optionalAllIfEmpty') }}</span></Label>
-      <div class="flex flex-wrap gap-1.5">
+      <div ref="columnChips" class="flex flex-wrap gap-1.5">
         <span
-          v-for="col in visibleColumns"
+          v-for="(col, i) in visibleColumns"
           :key="col"
-          class="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs"
+          :data-column="col"
+          draggable="true"
+          :title="t('ui.dragToReorderColumn')"
+          class="inline-flex cursor-grab items-center gap-0.5 rounded bg-muted py-0.5 pl-1 pr-2 text-xs"
+          :class="{ 'opacity-50': dragIndex === i, 'ring-1 ring-primary': dropIndex === i && dragIndex !== i }"
+          @dragstart="onChipDragStart($event, i)"
+          @dragover.prevent="onChipDragOver(i)"
+          @drop.prevent="onChipDrop(i)"
+          @dragend="onChipDragEnd"
         >
-          {{ col }}
-          <button type="button" class="text-muted-foreground hover:text-foreground" @click="removeColumn(col)">
+          <GripVertical class="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+          <button
+            v-if="visibleColumns.length > 1"
+            type="button"
+            class="text-muted-foreground hover:text-foreground disabled:opacity-30"
+            data-move="left"
+            :disabled="i === 0"
+            :aria-label="t('dashboardBuilder.moveColumnLeft', { name: col })"
+            @click="moveColumnBy(i, 'left')"
+          >
+            <ChevronLeft class="h-3 w-3" />
+          </button>
+          <span class="px-0.5">{{ col }}</span>
+          <button
+            v-if="visibleColumns.length > 1"
+            type="button"
+            class="text-muted-foreground hover:text-foreground disabled:opacity-30"
+            data-move="right"
+            :disabled="i === visibleColumns.length - 1"
+            :aria-label="t('dashboardBuilder.moveColumnRight', { name: col })"
+            @click="moveColumnBy(i, 'right')"
+          >
+            <ChevronRight class="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            class="ml-0.5 text-muted-foreground hover:text-foreground"
+            :aria-label="t('dashboardBuilder.RemoveName', { name: col })"
+            @click="removeColumn(col)"
+          >
             <X class="h-3 w-3" />
           </button>
         </span>
       </div>
+      <p v-if="visibleColumns.length > 1" class="text-xs text-muted-foreground">{{ t('dashboardBuilder.columnOrderHint') }}</p>
       <Input
         id="panel-columns"
         v-model="columnInput"

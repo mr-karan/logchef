@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#383](https://github.com/mr-karan/logchef/issues/383)).
 - `POST /api/v1/admin/users` accepts only `Content-Type: application/json`, so
   a cross-site HTML form cannot create a user with an admin's cookie.
+- In the dashboard panel builder, table panel columns can be reordered by
+  dragging their chips or with each chip's left and right arrow buttons. The
+  order is stored in `visible_columns`, so existing panels are unchanged.
 
 ### Changed
 
