@@ -15,9 +15,7 @@ import (
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
 
-	"github.com/mr-karan/logchef/internal/clickhouse"
 	"github.com/mr-karan/logchef/internal/core/access"
-	"github.com/mr-karan/logchef/internal/datasource"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -60,24 +58,8 @@ func TestRealBackendsThroughHTTPHandler(t *testing.T) {
 		if chAddr == "" {
 			t.Skip("set LOGCHEF_TEST_CLICKHOUSE_ADDR to run against ClickHouse")
 		}
-		table := seedClickHouseRows(t, chAddr, rows)
 		w := newWorld(t)
-		log := discardLogger()
-		source := &models.Source{
-			Name: "mcp-http", SourceType: models.SourceTypeClickHouse, MetaTSField: "timestamp",
-			Connection: models.ConnectionInfo{Host: chAddr, Username: "default", Database: "default", TableName: table},
-		}
-		if err := w.db.CreateSource(t.Context(), source); err != nil {
-			t.Fatalf("CreateSource: %v", err)
-		}
-		w.link(t, w.team, source.ID)
-		manager := clickhouse.NewManager(log)
-		t.Cleanup(func() { _ = manager.Close() })
-		if err := manager.AddSource(t.Context(), source); err != nil {
-			t.Fatalf("AddSource: %v", err)
-		}
-		w.ds = datasource.NewService(w.db, log)
-		w.ds.Register(datasource.NewClickHouseProvider(manager, log))
+		source, table := addClickHouseSource(t, w, chAddr, rows)
 		c := newMCPClient(t, w)
 
 		c.runBackendChecks(t, source, now, string(models.QueryLanguageClickHouseSQL), "SELECT * FROM default."+table+" ORDER BY timestamp DESC LIMIT 3")
@@ -117,27 +99,70 @@ func TestRealBackendsThroughHTTPHandler(t *testing.T) {
 		if vlURL == "" {
 			t.Skip("set LOGCHEF_TEST_VICTORIALOGS_URL to run against VictoriaLogs")
 		}
-		runID := fmt.Sprintf("mcp_backends_%d", time.Now().UnixNano())
-		seedVictoriaLogsRows(t, vlURL, runID, rows)
 		w := newWorld(t)
-		conn, err := json.Marshal(models.VictoriaLogsConnectionInfo{BaseURL: vlURL, Scope: models.VictoriaLogsScope{Query: fmt.Sprintf("test_run:=%q", runID)}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		source := &models.Source{Name: "vl", SourceType: models.SourceTypeVictoriaLogs, MetaTSField: "_time", ConnectionConfig: conn}
-		if err := w.db.CreateSource(t.Context(), source); err != nil {
-			t.Fatalf("CreateSource: %v", err)
-		}
-		w.link(t, w.team, source.ID)
-		if err := w.ds.InitializeSource(t.Context(), source); err != nil {
-			t.Fatalf("InitializeSource: %v", err)
-		}
+		source := addVictoriaLogsSource(t, w, vlURL, rows)
 		c := newMCPClient(t, w)
 		c.waitForRows(t, source, now, len(rows))
 
 		c.runBackendChecks(t, source, now, string(models.QueryLanguageLogsQL), "* | limit 3")
 		c.checkAdmissions(t)
 	})
+
+	// One world with both backends: a single get_sources answer lists both
+	// sources as connected.
+	t.Run("both backends", func(t *testing.T) {
+		if chAddr == "" || vlURL == "" {
+			t.Skip("set both LOGCHEF_TEST_CLICKHOUSE_ADDR and LOGCHEF_TEST_VICTORIALOGS_URL")
+		}
+		w := newWorld(t)
+		chSource, _ := addClickHouseSource(t, w, chAddr, rows)
+		vlSource := addVictoriaLogsSource(t, w, vlURL, rows)
+		c := newMCPClient(t, w)
+		c.waitForRows(t, vlSource, now, len(rows))
+		connected := c.connectedSources(t)
+		if !connected[int(chSource.ID)] || !connected[int(vlSource.ID)] {
+			t.Fatalf("connected sources = %v, want ClickHouse %d and VictoriaLogs %d", connected, chSource.ID, vlSource.ID)
+		}
+	})
+}
+
+// addClickHouseSource seeds rows into a new ClickHouse table and links a
+// source over it to the world's team.
+func addClickHouseSource(t *testing.T, w *world, addr string, rows []backendRow) (source *models.Source, table string) {
+	t.Helper()
+	table = seedClickHouseRows(t, addr, rows)
+	source = &models.Source{
+		Name: "mcp-http", SourceType: models.SourceTypeClickHouse, MetaTSField: "timestamp",
+		Connection: models.ConnectionInfo{Host: addr, Username: "default", Database: "default", TableName: table},
+	}
+	addSource(t, w, source)
+	return source, table
+}
+
+// addVictoriaLogsSource seeds rows tagged with a run id and links a source
+// scoped to that id to the world's team.
+func addVictoriaLogsSource(t *testing.T, w *world, baseURL string, rows []backendRow) *models.Source {
+	t.Helper()
+	runID := fmt.Sprintf("mcp_backends_%d", time.Now().UnixNano())
+	seedVictoriaLogsRows(t, baseURL, runID, rows)
+	conn, err := json.Marshal(models.VictoriaLogsConnectionInfo{BaseURL: baseURL, Scope: models.VictoriaLogsScope{Query: fmt.Sprintf("test_run:=%q", runID)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := &models.Source{Name: "vl", SourceType: models.SourceTypeVictoriaLogs, MetaTSField: "_time", ConnectionConfig: conn}
+	addSource(t, w, source)
+	return source
+}
+
+func addSource(t *testing.T, w *world, source *models.Source) {
+	t.Helper()
+	if err := w.db.CreateSource(t.Context(), source); err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	w.link(t, w.team, source.ID)
+	if err := w.ds.InitializeSource(t.Context(), source); err != nil {
+		t.Fatalf("InitializeSource: %v", err)
+	}
 }
 
 // isoWindow is the hour before now, split at its middle, in the form the
@@ -350,19 +375,27 @@ func (c *mcpClient) runBackendChecks(t *testing.T, source *models.Source, now ti
 		t.Fatalf("field dimensions = %s", result.text())
 	}
 
-	result = c.post(t, "get_sources", map[string]any{})
+	if connected := c.connectedSources(t); !connected[int(source.ID)] {
+		t.Fatalf("source %d is not connected: %v", source.ID, connected)
+	}
+}
+
+// connectedSources asks get_sources once and returns the IDs it lists as
+// connected.
+func (c *mcpClient) connectedSources(t *testing.T) map[int]bool {
+	t.Helper()
+	result := c.post(t, "get_sources", map[string]any{})
 	var sources SourcesAggregateResult
 	if err := json.Unmarshal(result.StructuredContent, &sources); err != nil {
 		t.Fatal(err)
 	}
-	connected := false
+	connected := map[int]bool{}
 	for i := range sources.Sources {
-		s := &sources.Sources[i]
-		connected = connected || s.ID == int(source.ID) && s.IsConnected
+		if s := &sources.Sources[i]; s.IsConnected {
+			connected[s.ID] = true
+		}
 	}
-	if !connected {
-		t.Fatalf("source %d is not connected: %+v", source.ID, sources.Sources)
-	}
+	return connected
 }
 
 func (c *mcpClient) checkAdmissions(t *testing.T) {
