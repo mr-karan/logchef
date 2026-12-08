@@ -12,6 +12,7 @@ import ErrorAlert from "@/components/ui/ErrorAlert.vue";
 import { EmptyState, LoadingState, PageHeader, RowActionsMenu, SearchInput, SortHeader } from "@/components/layout";
 import AlertsTabs from "@/components/alerts/AlertsTabs.vue";
 import DestinationForm from "@/components/alerts/DestinationForm.vue";
+import DestinationLastDelivery from "@/components/alerts/DestinationLastDelivery.vue";
 import { useAuthStore } from "@/stores/auth";
 import { useContextStore } from "@/stores/context";
 import { useMetaStore } from "@/stores/meta";
@@ -228,6 +229,7 @@ onMounted(initializeContext);
                 <TableCell class="py-3 text-sm text-muted-foreground">{{ target(d) }}</TableCell>
                 <TableCell class="py-3">
                   <Badge :variant="d.is_active ? 'secondary' : 'outline'">{{ d.is_active ? t('ui.active') : t('ui.disabled') }}</Badge>
+                  <DestinationLastDelivery :delivery="d.last_delivery" />
                 </TableCell>
                 <TableCell class="py-3 text-right">
                   <div class="inline-flex items-center gap-0.5">

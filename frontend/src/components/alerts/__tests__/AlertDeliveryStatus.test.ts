@@ -64,6 +64,15 @@ describe("alert history delivery status", () => {
       expect(element.textContent).not.toContain("Done");
     });
   });
+  it("shows a sent delivery that some receivers refused, with the URLs that failed", () => {
+    const text = render([delivery({
+      status: "sent", destination_name: "Alertmanager pair", destination_type: "alertmanager",
+      last_error: "alertmanager delivery failed at 1 of 2 URLs: am-1.example.com: status 503",
+    })]);
+    expect(text).toContain("Alertmanager pair");
+    expect(text).toContain("Sent, some receivers failed");
+    expect(text).toContain("am-1.example.com: status 503");
+  });
   it("keeps the line breaks of an error", () => {
     render([delivery({ status: "failed", last_error: "first\nsecond" })], (element) => {
       expect(element.querySelector("p")?.classList.contains("whitespace-pre-line")).toBe(true);
