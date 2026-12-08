@@ -103,24 +103,25 @@ func TestEveryStoreOpsMethodIsCoveredInStoretest(t *testing.T) {
 	}
 }
 
-// storetestInvokedStoreOpsMethods type-checks the non-test files of package
-// storetest and collects StoreOps methods that are actually invoked (either
-// directly called on a store interface receiver or passed as a method value to
-// a helper that calls that parameter) within functions reachable from exported
+// storetestInvokedStoreOpsMethods type-checks the build-matched non-test files
+// of package storetest (from `go list`, honouring build tags and platform
+// suffixes) and collects StoreOps methods that are actually invoked on a store
+// interface receiver within functions/methods/tables reachable from exported
 // Run*/Check* conformance entry points.
 func storetestInvokedStoreOpsMethods(t *testing.T, opsMethods map[string]bool) map[string]bool {
 	t.Helper()
 
-	fset, files := parseStoretestPackageFiles(t)
+	fset := token.NewFileSet()
+	goFiles, imp := loadPackageBuildInfo(t, fset)
+	files := parsePackageFiles(t, fset, goFiles)
+
 	info := &types.Info{
 		Types:      make(map[ast.Expr]types.TypeAndValue),
 		Defs:       make(map[*ast.Ident]types.Object),
 		Uses:       make(map[*ast.Ident]types.Object),
 		Selections: make(map[*ast.SelectorExpr]*types.Selection),
 	}
-	conf := types.Config{
-		Importer: newGoListExportImporter(t, fset),
-	}
+	conf := types.Config{Importer: imp}
 	pkg, err := conf.Check("storetest", fset, files, info)
 	if err != nil {
 		t.Fatalf("type-check internal/store/storetest: %v", err)
@@ -200,60 +201,237 @@ func storetestInvokedStoreOpsMethods(t *testing.T, opsMethods map[string]bool) m
 		})
 	}
 
+	// Collect all struct fields, variables, and container variables whose
+	// function values are actually invoked in reachable code.
+	targets := collectInvokedFuncTargets(reachable, info)
+
 	invoked := make(map[string]bool)
 	for node := range reachable {
-		// Record local closure variables (e.g. `deleted := func(...) { ... }`)
-		// so method values passed to them can be verified as actually invoked.
 		localClosures := collectLocalClosures(node, info)
+		collectInvokedStoreMethods(node, info, opsMethods, funcDecls, localClosures, targets, invoked)
+	}
+	return invoked
+}
 
+type invokedFuncTargets struct {
+	structFields map[types.Object]bool
+	vars         map[types.Object]bool
+	containers   map[types.Object]bool
+}
+
+func collectInvokedFuncTargets(reachable map[ast.Node]bool, info *types.Info) invokedFuncTargets {
+	t := invokedFuncTargets{
+		structFields: make(map[types.Object]bool),
+		vars:         make(map[types.Object]bool),
+		containers:   make(map[types.Object]bool),
+	}
+
+	// Pass 1: record directly invoked variables (`fn(...)`), struct fields
+	// (`tc.run(...)`), and indexed containers (`fns[i](...)`).
+	for node := range reachable {
 		ast.Inspect(node, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
-			// Direct invocation: s.Method(...)
-			if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-				if isStoreOpsMethodVal(sel, info, opsMethods) {
-					invoked[sel.Sel.Name] = true
+			switch fun := call.Fun.(type) {
+			case *ast.Ident:
+				if obj := info.Uses[fun]; obj != nil {
+					t.vars[obj] = true
 				}
-			}
-			// Method value passed as an argument to a helper that calls that parameter.
-			for argIdx, arg := range call.Args {
-				sel, ok := arg.(*ast.SelectorExpr)
-				if !ok || !isStoreOpsMethodVal(sel, info, opsMethods) {
-					continue
+			case *ast.SelectorExpr:
+				if sel, ok := info.Selections[fun]; ok && sel.Kind() == types.FieldVal {
+					t.structFields[sel.Obj()] = true
 				}
-				if calleeCallsParam(call.Fun, argIdx, info, funcDecls, localClosures) {
-					invoked[sel.Sel.Name] = true
+			case *ast.IndexExpr:
+				if id, ok := fun.X.(*ast.Ident); ok {
+					if obj := info.Uses[id]; obj != nil {
+						t.containers[obj] = true
+					}
 				}
 			}
 			return true
 		})
 	}
-	return invoked
+
+	// Pass 2: if a range loop's value variable is invoked (`for _, fn := range fns { fn(...) }`),
+	// mark the ranged container as invoked.
+	for node := range reachable {
+		ast.Inspect(node, func(n ast.Node) bool {
+			rng, ok := n.(*ast.RangeStmt)
+			if !ok || rng.Value == nil {
+				return true
+			}
+			valID, ok := rng.Value.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			valObj := info.Defs[valID]
+			if valObj == nil {
+				valObj = info.Uses[valID]
+			}
+			if valObj == nil || !t.vars[valObj] {
+				return true
+			}
+			if xID, ok := rng.X.(*ast.Ident); ok {
+				if obj := info.Uses[xID]; obj != nil {
+					t.containers[obj] = true
+				}
+			}
+			return true
+		})
+	}
+
+	return t
 }
 
-func parseStoretestPackageFiles(t *testing.T) (*token.FileSet, []*ast.File) {
-	t.Helper()
+func collectInvokedStoreMethods(
+	root ast.Node,
+	info *types.Info,
+	opsMethods map[string]bool,
+	funcDecls map[types.Object]*ast.FuncDecl,
+	localClosures map[types.Object]*ast.FuncLit,
+	targets invokedFuncTargets,
+	invoked map[string]bool,
+) {
+	ast.Inspect(root, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.CallExpr:
+			// Case 1: direct invocation s.Method(...)
+			if sel, ok := node.Fun.(*ast.SelectorExpr); ok && isStoreOpsMethodVal(sel, info, opsMethods) {
+				invoked[sel.Sel.Name] = true
+			}
+			// Case 2: method value passed to a helper that calls that parameter
+			for argIdx, arg := range node.Args {
+				sel, ok := arg.(*ast.SelectorExpr)
+				if !ok || !isStoreOpsMethodVal(sel, info, opsMethods) {
+					continue
+				}
+				if calleeCallsParam(node.Fun, argIdx, info, funcDecls, localClosures) {
+					invoked[sel.Sel.Name] = true
+				}
+			}
 
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read storetest dir: %v", err)
-	}
-	fset := token.NewFileSet()
-	var files []*ast.File
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
+		case *ast.CompositeLit:
+			// Case 3: method value stored in a struct field that is invoked (`tc.run(...)`).
+			typ := info.Types[node].Type
+			if typ == nil {
+				return true
+			}
+			if ptr, ok := types.Unalias(typ).(*types.Pointer); ok {
+				typ = ptr.Elem()
+			}
+			st, isStruct := typ.Underlying().(*types.Struct)
+			if !isStruct {
+				return true
+			}
+			for i, elt := range node.Elts {
+				if kv, ok := elt.(*ast.KeyValueExpr); ok {
+					sel, ok := kv.Value.(*ast.SelectorExpr)
+					if !ok || !isStoreOpsMethodVal(sel, info, opsMethods) {
+						continue
+					}
+					if keyID, ok := kv.Key.(*ast.Ident); ok {
+						if obj := info.Uses[keyID]; obj != nil && targets.structFields[obj] {
+							invoked[sel.Sel.Name] = true
+						}
+					}
+				} else if i < st.NumFields() {
+					sel, ok := elt.(*ast.SelectorExpr)
+					if ok && isStoreOpsMethodVal(sel, info, opsMethods) && targets.structFields[st.Field(i)] {
+						invoked[sel.Sel.Name] = true
+					}
+				}
+			}
+
+		case *ast.AssignStmt:
+			if len(node.Lhs) != len(node.Rhs) {
+				return true
+			}
+			for i := range node.Lhs {
+				recordAssignedMethodValue(node.Lhs[i], node.Rhs[i], info, opsMethods, targets, invoked)
+			}
+
+		case *ast.ValueSpec:
+			if len(node.Names) != len(node.Values) {
+				return true
+			}
+			for i := range node.Names {
+				recordAssignedMethodValue(node.Names[i], node.Values[i], info, opsMethods, targets, invoked)
+			}
 		}
+		return true
+	})
+}
+
+func recordAssignedMethodValue(
+	lhs, rhs ast.Expr,
+	info *types.Info,
+	opsMethods map[string]bool,
+	targets invokedFuncTargets,
+	invoked map[string]bool,
+) {
+	// Direct method value assignment: `fn := s.Method` or `tc.run = s.Method`.
+	if sel, ok := rhs.(*ast.SelectorExpr); ok && isStoreOpsMethodVal(sel, info, opsMethods) {
+		switch target := lhs.(type) {
+		case *ast.Ident:
+			if target.Name == "_" {
+				return
+			}
+			obj := info.Defs[target]
+			if obj == nil {
+				obj = info.Uses[target]
+			}
+			if obj != nil && targets.vars[obj] {
+				invoked[sel.Sel.Name] = true
+			}
+		case *ast.SelectorExpr:
+			if lhsSel, ok := info.Selections[target]; ok && lhsSel.Kind() == types.FieldVal && targets.structFields[lhsSel.Obj()] {
+				invoked[sel.Sel.Name] = true
+			}
+		}
+		return
+	}
+
+	// Slice/array/map literal of bound store methods assigned to an invoked container:
+	// e.g. `fns := []func(...){s.Method}; for _, fn := range fns { fn(...) }`.
+	lit, ok := rhs.(*ast.CompositeLit)
+	if !ok {
+		return
+	}
+	id, ok := lhs.(*ast.Ident)
+	if !ok || id.Name == "_" {
+		return
+	}
+	obj := info.Defs[id]
+	if obj == nil {
+		obj = info.Uses[id]
+	}
+	if obj == nil || !targets.containers[obj] {
+		return
+	}
+	for _, elt := range lit.Elts {
+		val := elt
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			val = kv.Value
+		}
+		if sel, ok := val.(*ast.SelectorExpr); ok && isStoreOpsMethodVal(sel, info, opsMethods) {
+			invoked[sel.Sel.Name] = true
+		}
+	}
+}
+
+func parsePackageFiles(t *testing.T, fset *token.FileSet, goFiles []string) []*ast.File {
+	t.Helper()
+	files := make([]*ast.File, 0, len(goFiles))
+	for _, name := range goFiles {
 		file, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
 			t.Fatalf("parse %s: %v", name, err)
 		}
 		files = append(files, file)
 	}
-	return fset, files
+	return files
 }
 
 func isStoreOpsMethodVal(sel *ast.SelectorExpr, info *types.Info, opsMethods map[string]bool) bool {
@@ -373,22 +551,31 @@ func nthParamObject(params *ast.FieldList, targetIdx int, info *types.Info) type
 	return nil
 }
 
-// newGoListExportImporter resolves compiled package export data for `go/types`
-// using `go list -export -json -deps .` without requiring external dependencies.
-func newGoListExportImporter(t *testing.T, fset *token.FileSet) types.Importer {
+// loadPackageBuildInfo runs `go list -export -json -deps .` to obtain both the
+// current build's GoFiles (respecting build tags and platform suffixes) and
+// compiled export data for `go/types` without adding external dependencies.
+func loadPackageBuildInfo(t *testing.T, fset *token.FileSet) ([]string, types.Importer) {
 	t.Helper()
 
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
 	cmd := exec.Command("go", "list", "-export", "-json", "-deps", ".")
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go list -export -json -deps .: %v", err)
 	}
+
+	var goFiles []string
 	exportFiles := make(map[string]string)
 	dec := json.NewDecoder(bytes.NewReader(out))
 	for {
 		var pkg struct {
-			ImportPath string `json:"ImportPath"`
-			Export     string `json:"Export"`
+			Dir        string   `json:"Dir"`
+			ImportPath string   `json:"ImportPath"`
+			Export     string   `json:"Export"`
+			GoFiles    []string `json:"GoFiles"`
 		}
 		if err := dec.Decode(&pkg); err != nil {
 			if err == io.EOF {
@@ -396,9 +583,15 @@ func newGoListExportImporter(t *testing.T, fset *token.FileSet) types.Importer {
 			}
 			t.Fatalf("decode go list output: %v", err)
 		}
+		if pkg.Dir == wd {
+			goFiles = pkg.GoFiles
+		}
 		if pkg.ImportPath != "" && pkg.Export != "" {
 			exportFiles[pkg.ImportPath] = pkg.Export
 		}
+	}
+	if len(goFiles) == 0 {
+		t.Fatal("go list returned no GoFiles for internal/store/storetest")
 	}
 
 	lookup := func(path string) (io.ReadCloser, error) {
@@ -408,5 +601,5 @@ func newGoListExportImporter(t *testing.T, fset *token.FileSet) types.Importer {
 		}
 		return os.Open(exportPath)
 	}
-	return importer.ForCompiler(fset, "gc", lookup)
+	return goFiles, importer.ForCompiler(fset, "gc", lookup)
 }
