@@ -390,6 +390,12 @@ Prometheus Alertmanager, which then routes, groups, inhibits and silences it.
 | `config.labels` | Up to 20 labels added to every alert. A rule label with the same name wins. Names starting with `logchef_` are Logchef's. |
 | `config.auth` | Empty, `bearer` or `basic`. The secret is the token, or `user:password`. |
 
+:::caution
+With `bearer` or `basic` auth, a credential sent to an `http://` URL crosses
+the network unencrypted. Logchef saves such a destination and warns in the
+form; use `https://` URLs where possible.
+:::
+
 **Labels** are the destination's labels, then the rule's labels, the group
 values, `severity` and `alertname` (the rule name), each overriding the one
 before. A group column name that is not a valid label name has each other

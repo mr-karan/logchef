@@ -1285,6 +1285,7 @@
   "destinations.authBasic": "Autenticação básica",
   "destinations.credential": "Credencial",
   "destinations.keepCredential": "Deixe em branco para manter a credencial salva",
+  "destinations.insecureCredential": "As credenciais serão enviadas sem criptografia via http://. Use https:// sempre que possível.",
   "destinations.update": "Salvar destino",
   "advisor.title": "Consultor de esquema",
   "advisor.generatedAt": "Analisado {time}",

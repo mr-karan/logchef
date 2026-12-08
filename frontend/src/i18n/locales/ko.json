@@ -1285,6 +1285,7 @@
   "destinations.authBasic": "Basic 인증",
   "destinations.credential": "자격 증명",
   "destinations.keepCredential": "비워 두면 저장된 자격 증명을 유지합니다",
+  "destinations.insecureCredential": "자격 증명이 http://를 통해 암호화되지 않은 채로 전송됩니다. 가능하면 https://를 사용하세요.",
   "destinations.update": "대상 저장",
   "advisor.title": "스키마 어드바이저",
   "advisor.generatedAt": "{time} 분석됨",

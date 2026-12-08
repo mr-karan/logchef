@@ -1285,6 +1285,7 @@
   "destinations.authBasic": "Basic Auth",
   "destinations.credential": "Zugangsdaten",
   "destinations.keepCredential": "Leer lassen, um die gespeicherten Zugangsdaten zu behalten",
+  "destinations.insecureCredential": "Zugangsdaten werden über http:// unverschlüsselt gesendet. Verwenden Sie nach Möglichkeit https://.",
   "destinations.update": "Ziel speichern",
   "advisor.title": "Schema-Berater",
   "advisor.generatedAt": "Analysiert {time}",

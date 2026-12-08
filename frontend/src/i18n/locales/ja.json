@@ -1285,6 +1285,7 @@
   "destinations.authBasic": "Basic 認証",
   "destinations.credential": "認証情報",
   "destinations.keepCredential": "空欄のままにすると保存済みの認証情報を保持します",
+  "destinations.insecureCredential": "認証情報は http:// で暗号化されずに送信されます。可能な限り https:// を使用してください。",
   "destinations.update": "送信先を保存",
   "advisor.title": "スキーマアドバイザー",
   "advisor.generatedAt": "{time} に分析",

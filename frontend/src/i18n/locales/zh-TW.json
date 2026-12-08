@@ -1285,6 +1285,7 @@
   "destinations.authBasic": "Basic 驗證",
   "destinations.credential": "憑證",
   "destinations.keepCredential": "留空以保留已儲存的憑證",
+  "destinations.insecureCredential": "憑證將透過 http:// 以未加密方式傳送。請盡可能使用 https://。",
   "destinations.update": "儲存通知目標",
   "advisor.title": "資料表結構建議",
   "advisor.generatedAt": "分析於 {time}",

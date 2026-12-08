@@ -1285,6 +1285,7 @@
   "destinations.authBasic": "Authentification basique",
   "destinations.credential": "Identifiant",
   "destinations.keepCredential": "Laisser vide pour conserver l'identifiant enregistré",
+  "destinations.insecureCredential": "Les identifiants seront envoyés en clair via http://. Utilisez https:// dans la mesure du possible.",
   "destinations.update": "Enregistrer la destination",
   "advisor.title": "Conseiller de schéma",
   "advisor.generatedAt": "Analysé {time}",
