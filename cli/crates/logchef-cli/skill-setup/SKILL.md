@@ -476,9 +476,9 @@ Ask, briefly and in one message:
 1. **Items**: which to create, all or by number.
 2. **Destination**: reuse one from `logchef destinations list`, or create one.
    Types are email, webhook (payload version 2), Slack (only
-   `hooks.slack.com` incoming webhooks) and PagerDuty. Another chat tool or an
-   incident service goes through a webhook destination whose receiver accepts
-   Logchef's version 2 JSON. Private or internal hosts are refused unless a
+   `hooks.slack.com` incoming webhooks), PagerDuty and Alertmanager. Another
+   chat tool or an incident service goes through a webhook destination whose
+   receiver accepts Logchef's version 2 JSON. Private or internal hosts are refused unless a
    Logchef admin allows them. A team destination needs a team owner, admin or
    editor.
 3. **Tuning**: threshold and severity changes.

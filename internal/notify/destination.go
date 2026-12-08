@@ -66,6 +66,80 @@ func ValidatePagerDutyRoutingKey(key string) error {
 	return nil
 }
 
+// Bounds of one Alertmanager destination.
+const (
+	MaxAlertmanagerURLs   = 5
+	MaxAlertmanagerLabels = 20
+)
+
+// labelNamePattern matches a Prometheus label name.
+var labelNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+// NormalizeAlertmanagerConfig trims and checks the URLs, labels and auth of
+// an Alertmanager destination. A URL is a base URL: the sender appends
+// /api/v2/alerts. Credentials go in the secret, never in a URL.
+func NormalizeAlertmanagerConfig(config models.DestinationConfig) (models.DestinationConfig, error) {
+	out := models.DestinationConfig{Auth: config.Auth}
+	for i, raw := range config.URLs {
+		u := strings.TrimRight(strings.TrimSpace(raw), "/")
+		if u == "" {
+			continue
+		}
+		parsed, err := url.Parse(u)
+		switch {
+		case err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https"):
+			return out, fmt.Errorf("urls[%d] must be an absolute http or https URL with a host", i)
+		case parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "":
+			return out, fmt.Errorf("urls[%d] must have no user info, query or fragment; credentials go in the secret", i)
+		}
+		if !slices.Contains(out.URLs, u) {
+			out.URLs = append(out.URLs, u)
+		}
+	}
+	switch n := len(out.URLs); {
+	case n == 0:
+		return out, errors.New("an Alertmanager destination needs at least one URL")
+	case n > MaxAlertmanagerURLs:
+		return out, fmt.Errorf("an Alertmanager destination has at most %d URLs", MaxAlertmanagerURLs)
+	}
+	if len(config.Labels) > MaxAlertmanagerLabels {
+		return out, fmt.Errorf("an Alertmanager destination has at most %d labels", MaxAlertmanagerLabels)
+	}
+	for name, value := range config.Labels {
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if !labelNamePattern.MatchString(name) {
+			return out, fmt.Errorf("invalid label name %q", name)
+		}
+		if value == "" {
+			return out, fmt.Errorf("label %q has no value", name)
+		}
+		if out.Labels == nil {
+			out.Labels = make(map[string]string, len(config.Labels))
+		}
+		out.Labels[name] = value
+	}
+	switch config.Auth {
+	case models.AlertmanagerAuthNone, models.AlertmanagerAuthBearer, models.AlertmanagerAuthBasic:
+	default:
+		return out, errors.New("auth must be empty, bearer or basic")
+	}
+	return out, nil
+}
+
+// ValidateAlertmanagerSecret checks the credential of an Alertmanager
+// destination: a bearer token, or user:password for basic auth.
+func ValidateAlertmanagerSecret(auth, secret string) error {
+	if strings.ContainsFunc(secret, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+		return errors.New("the credential has a control character")
+	}
+	if auth == models.AlertmanagerAuthBasic {
+		if user, _, ok := strings.Cut(secret, ":"); !ok || user == "" {
+			return errors.New("basic auth takes user:password")
+		}
+	}
+	return nil
+}
+
 // NormalizeEmailConfig trims, deduplicates and checks the recipients of an
 // email destination. It does not check that the users exist.
 func NormalizeEmailConfig(config models.DestinationConfig) (models.DestinationConfig, error) {

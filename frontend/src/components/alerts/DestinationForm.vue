@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/select";
 import type { TeamMember } from "@/api/teams";
 import type {
+  AlertmanagerAuth,
   DestinationRequest,
   DestinationScope,
   DestinationTestRequest,
@@ -58,6 +59,11 @@ const form = reactive({
   routingKey: "",
   // A new webhook gets version 2; a saved one keeps its version until changed here.
   payloadVersion: String(base?.config.payload_version ?? 2),
+  // Alertmanager: one base URL and one name=value label per line.
+  alertmanagerURLs: (base?.config.urls ?? []).join("\n"),
+  labels: Object.entries(base?.config.labels ?? {}).map(([name, value]) => `${name}=${value}`).join("\n"),
+  auth: (base?.config.auth || "none") as AlertmanagerAuth | "none",
+  credential: "",
   isActive: base?.is_active ?? true,
 });
 const error = ref<string | null>(null);
@@ -91,7 +97,20 @@ function request(): DestinationRequest {
   }
   if (form.type === "slack") return { ...base, config: {}, secret: form.url.trim() };
   if (form.type === "pagerduty") return { ...base, config: {}, secret: form.routingKey.trim() };
+  if (form.type === "alertmanager") {
+    const urls = lines(form.alertmanagerURLs);
+    const labels = Object.fromEntries(lines(form.labels).map((line) => {
+      const at = line.indexOf("=");
+      return at < 0 ? [line, ""] : [line.slice(0, at).trim(), line.slice(at + 1).trim()];
+    }));
+    const auth = form.auth === "none" ? "" : form.auth;
+    return { ...base, config: { urls, labels, auth }, secret: auth ? form.credential.trim() : "" };
+  }
   return { ...base, config: { payload_version: Number(form.payloadVersion) }, secret: form.url.trim() };
+}
+
+function lines(text: string): string[] {
+  return text.split("\n").map((line) => line.trim()).filter(Boolean);
 }
 
 // Webhook and Slack destinations send to a URL; email ones to recipients.
@@ -101,10 +120,21 @@ const urlPlaceholder = computed(() =>
 );
 
 // The secret the form holds for its type; email destinations have none.
-const typedSecret = computed(() => (form.type === "pagerduty" ? form.routingKey : form.url).trim());
+const typedSecret = computed(() => {
+  if (form.type === "pagerduty") return form.routingKey.trim();
+  if (form.type === "alertmanager") return form.credential.trim();
+  return form.url.trim();
+});
+
+// A saved Alertmanager credential is kept while the auth stays the same.
+const keepsCredential = computed(() => !!editing.value?.has_secret && editing.value.config.auth === form.auth);
 
 const canSubmit = computed(() => {
   if (!form.name.trim()) return false;
+  if (form.type === "alertmanager") {
+    if (lines(form.alertmanagerURLs).length === 0) return false;
+    return form.auth === "none" || typedSecret.value !== "" || keepsCredential.value;
+  }
   if (form.type !== "email") return !!editing.value || typedSecret.value !== "";
   return form.userIds.length > 0 || form.addresses.trim() !== "";
 });
@@ -122,6 +152,8 @@ function toggleUser(userId: number, checked: boolean) {
 function testPayload(): DestinationTestRequest {
   const saved = editing.value;
   if (!saved || form.type === "email" || typedSecret.value) return request();
+  // Without auth nothing is stored that the form lacks, so the form's URLs and labels are tested.
+  if (form.type === "alertmanager" && form.auth === "none") return request();
   const version = Number(form.payloadVersion);
   if (form.type === "webhook" && version !== saved.config.payload_version) return { id: saved.id, config: { payload_version: version } };
   return { id: saved.id };
@@ -165,6 +197,7 @@ async function save() {
             <SelectItem value="webhook">{{ t("destinations.typeWebhook") }}</SelectItem>
             <SelectItem value="slack">{{ t("destinations.typeSlack") }}</SelectItem>
             <SelectItem value="pagerduty">{{ t("destinations.typePagerDuty") }}</SelectItem>
+            <SelectItem value="alertmanager">{{ t("destinations.typeAlertmanager") }}</SelectItem>
             <SelectItem value="email">{{ t("destinations.typeEmail") }}</SelectItem>
           </SelectContent>
         </Select>
@@ -201,6 +234,40 @@ async function save() {
         autocomplete="off"
       />
     </div>
+
+    <template v-else-if="form.type === 'alertmanager'">
+      <div class="space-y-2">
+        <Label for="destination-alertmanager-urls">{{ t("destinations.alertmanagerURLs") }}</Label>
+        <Textarea id="destination-alertmanager-urls" v-model="form.alertmanagerURLs" rows="2" placeholder="http://alertmanager-0:9093&#10;http://alertmanager-1:9093" />
+      </div>
+      <div class="space-y-2">
+        <Label for="destination-labels">{{ t("destinations.labels") }}</Label>
+        <Textarea id="destination-labels" v-model="form.labels" rows="2" placeholder="team=payments" />
+      </div>
+      <div class="grid gap-4 md:grid-cols-2">
+        <div class="space-y-2">
+          <Label>{{ t("destinations.auth") }}</Label>
+          <Select v-model="form.auth">
+            <SelectTrigger class="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">{{ t("destinations.authNone") }}</SelectItem>
+              <SelectItem value="bearer">{{ t("destinations.authBearer") }}</SelectItem>
+              <SelectItem value="basic">{{ t("destinations.authBasic") }}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div v-if="form.auth !== 'none'" class="space-y-2">
+          <Label for="destination-credential">{{ t("destinations.credential") }}</Label>
+          <Input
+            id="destination-credential"
+            v-model="form.credential"
+            type="password"
+            :placeholder="keepsCredential ? t('destinations.keepCredential') : form.auth === 'basic' ? 'user:password' : ''"
+            autocomplete="off"
+          />
+        </div>
+      </div>
+    </template>
 
     <template v-else>
       <div class="space-y-2">

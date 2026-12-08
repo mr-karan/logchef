@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -125,7 +126,11 @@ func (s *WebhookSender) Send(ctx context.Context, dest *models.NotificationDesti
 	if err != nil {
 		return Permanent(fmt.Errorf("webhook delivery failed: %w", err))
 	}
-	answer, err := s.post(ctx, dest.Name, dest.Secret, deliveryID, body)
+	var header http.Header
+	if deliveryID > 0 {
+		header = http.Header{"Logchef-Delivery-Id": {strconv.FormatInt(deliveryID, 10)}}
+	}
+	answer, err := s.post(ctx, dest.Name, dest.Secret, header, body)
 	if err == nil && !answer.ok() {
 		// The response body is not logged: a receiver may echo the URL,
 		// which carries the destination's token.
@@ -138,10 +143,11 @@ func (s *WebhookSender) Send(ctx context.Context, dest *models.NotificationDesti
 	return nil
 }
 
-// httpPoster is the outbound HTTP client that the webhook, Slack and
-// PagerDuty senders share, with its address policy, timeout and body cap.
+// httpPoster is the outbound HTTP client that the webhook, Slack, PagerDuty
+// and Alertmanager senders share, with its address policy, timeout and body
+// cap.
 type httpPoster interface {
-	post(ctx context.Context, name, target string, deliveryID int64, body []byte) (*httpAnswer, error)
+	post(ctx context.Context, name, target string, header http.Header, body []byte) (*httpAnswer, error)
 }
 
 // httpAnswer is a receiver's answer: its status, its headers and an excerpt
@@ -179,10 +185,10 @@ func (a *httpAnswer) err(detail string) error {
 	}
 }
 
-// post sends body to target through the shared client and returns the
-// receiver's answer. The error is a transport failure, classified and
-// stripped of the URL.
-func (s *WebhookSender) post(ctx context.Context, name, target string, deliveryID int64, body []byte) (*httpAnswer, error) {
+// post sends body to target through the shared client, with header added,
+// and returns the receiver's answer. The error is a transport failure,
+// classified and stripped of the URL.
+func (s *WebhookSender) post(ctx context.Context, name, target string, header http.Header, body []byte) (*httpAnswer, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -193,10 +199,8 @@ func (s *WebhookSender) post(ctx context.Context, name, target string, deliveryI
 	if request.URL.Scheme != "http" && request.URL.Scheme != "https" {
 		return nil, Permanent(errors.New("only http and https URLs are allowed"))
 	}
+	maps.Copy(request.Header, header)
 	request.Header.Set("Content-Type", "application/json")
-	if deliveryID > 0 {
-		request.Header.Set("Logchef-Delivery-Id", strconv.FormatInt(deliveryID, 10))
-	}
 	response, err := s.client.Do(request)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -286,8 +290,8 @@ func (d *DynamicWebhookSender) Send(ctx context.Context, dest *models.Notificati
 	return d.current(ctx).Send(ctx, dest, recipient, deliveryID, msg)
 }
 
-func (d *DynamicWebhookSender) post(ctx context.Context, name, target string, deliveryID int64, body []byte) (*httpAnswer, error) {
-	return d.current(ctx).post(ctx, name, target, deliveryID, body)
+func (d *DynamicWebhookSender) post(ctx context.Context, name, target string, header http.Header, body []byte) (*httpAnswer, error) {
+	return d.current(ctx).post(ctx, name, target, header, body)
 }
 
 func (d *DynamicWebhookSender) current(ctx context.Context) *WebhookSender {

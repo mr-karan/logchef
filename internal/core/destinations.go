@@ -192,9 +192,41 @@ func applyDestinationConfig(ctx context.Context, db store.StoreOps, user *models
 		}
 		d.Config = models.DestinationConfig{}
 		return applyDestinationSecret(d, req, "PagerDuty routing key", notify.ValidatePagerDutyRoutingKey)
+	case models.DestinationTypeAlertmanager:
+		return applyAlertmanagerConfig(d, req, existing)
 	default:
-		return invalidDestination("type must be email, webhook, slack or pagerduty")
+		return invalidDestination("type must be email, webhook, slack, pagerduty or alertmanager")
 	}
+}
+
+// applyAlertmanagerConfig sets the URLs, labels and auth of an Alertmanager
+// destination. Its secret is the credential: none without auth, and on update
+// a blank one keeps the stored credential while the auth stays the same.
+func applyAlertmanagerConfig(d *models.NotificationDestination, req *models.DestinationRequest, existing *models.NotificationDestination) error {
+	if len(req.Config.UserIDs) > 0 || len(req.Config.Addresses) > 0 || req.Config.PayloadVersion != 0 {
+		return invalidDestination("config: an Alertmanager destination has no recipients or payload version")
+	}
+	config, err := notify.NormalizeAlertmanagerConfig(req.Config)
+	if err != nil {
+		return invalidDestination("config: %v", err)
+	}
+	d.Config = config
+	secret := strings.TrimSpace(req.Secret)
+	switch {
+	case config.Auth == models.AlertmanagerAuthNone:
+		if secret != "" {
+			return invalidDestination("secret: set config.auth to bearer or basic to send a credential")
+		}
+		d.Secret = ""
+	case secret != "":
+		if err := notify.ValidateAlertmanagerSecret(config.Auth, secret); err != nil {
+			return invalidDestination("secret: %v", err)
+		}
+		d.Secret = secret
+	case existing == nil || existing.Config.Auth != config.Auth || existing.Secret == "":
+		return invalidDestination("secret: the %s credential is required", config.Auth)
+	}
+	return nil
 }
 
 func applyEmailConfig(ctx context.Context, db store.StoreOps, user *models.User, d *models.NotificationDestination, req *models.DestinationRequest, existing *models.NotificationDestination) error {

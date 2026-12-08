@@ -248,10 +248,11 @@ func (a *App) initAlerts() {
 	// The senders read their settings from the database at each send.
 	web := notify.NewDynamicWebhookSender(a.SQLite, notify.WebhookSenderOptions{Logger: a.Logger, AllowedHosts: a.Config.Alerts.WebhookAllowlist})
 	a.senders = map[models.DestinationType]notify.Sender{
-		models.DestinationTypeEmail:     notify.NewEmailSender(a.SQLite),
-		models.DestinationTypeWebhook:   web,
-		models.DestinationTypeSlack:     notify.NewSlackSender(web, a.Logger),
-		models.DestinationTypePagerDuty: notify.NewPagerDutySender(web, a.Logger),
+		models.DestinationTypeEmail:        notify.NewEmailSender(a.SQLite),
+		models.DestinationTypeWebhook:      web,
+		models.DestinationTypeSlack:        notify.NewSlackSender(web, a.Logger),
+		models.DestinationTypePagerDuty:    notify.NewPagerDutySender(web, a.Logger),
+		models.DestinationTypeAlertmanager: notify.NewAlertmanagerSender(web, a.Logger),
 	}
 	alertOpts := alerts.Options{
 		Config:      a.Config.Alerts,
@@ -280,7 +281,8 @@ func (a *App) startJobs(ctx context.Context) error {
 			return fmt.Errorf("failed to store the delivery drain job: %w", err)
 		}
 		a.Jobs.Register(a.Alerts.EvaluationKind())
-		drainer := notify.NewDrainer(notify.DrainerOptions{Store: a.SQLite, Senders: a.senders, Hold: a.Alerts.HoldDelivery, Logger: a.Logger})
+		drainer := notify.NewDrainer(notify.DrainerOptions{Store: a.SQLite, Senders: a.senders, Hold: a.Alerts.HoldDelivery,
+			Keep: map[string]time.Duration{alerts.ResendProducer: alerts.KeepResends}, Logger: a.Logger})
 		metrics.RegisterNotificationDeliveriesPending(drainer.Pending)
 		a.Jobs.Register(drainer.Kind())
 	}

@@ -125,11 +125,13 @@ func Enqueue(ctx context.Context, tx store.DeliveryStore, deliveries []Delivery)
 type HoldFunc func(ctx context.Context, row *models.NotificationDelivery) (wait time.Duration, err error)
 
 // DrainerOptions configures a Drainer. Senders maps each destination type to
-// its sender; a type without one fails its rows. Hold is optional.
+// its sender; a type without one fails its rows. Hold is optional. Keep
+// shortens, per producer, how long finished rows are kept.
 type DrainerOptions struct {
 	Store   store.Store
 	Senders map[models.DestinationType]Sender
 	Hold    HoldFunc
+	Keep    map[string]time.Duration
 	Logger  *slog.Logger
 }
 
@@ -140,6 +142,7 @@ type Drainer struct {
 	db      store.Store
 	senders map[models.DestinationType]Sender
 	hold    HoldFunc
+	keep    map[string]time.Duration
 	log     *slog.Logger
 	owner   string
 	// lease and sendTimeout are the reservation and per-send deadline; tests
@@ -154,6 +157,7 @@ func NewDrainer(opts DrainerOptions) *Drainer {
 		db:          opts.Store,
 		senders:     opts.Senders,
 		hold:        opts.Hold,
+		keep:        opts.Keep,
 		log:         opts.Logger.With("component", "notify_drain", "owner", owner),
 		owner:       owner,
 		lease:       reservationLease,
@@ -199,6 +203,11 @@ func (d *Drainer) Drain(ctx context.Context) error {
 	}
 	if _, err := d.db.PruneDeliveries(ctx, keepFinished); err != nil {
 		d.log.Warn("failed to prune finished deliveries", "error", err)
+	}
+	for producer, age := range d.keep {
+		if _, err := d.db.PruneProducerDeliveries(ctx, producer, age); err != nil {
+			d.log.Warn("failed to prune finished deliveries", "producer", producer, "error", err)
+		}
 	}
 	destinations := newDestinationCache(d.db)
 	for ctx.Err() == nil {

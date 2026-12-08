@@ -11,14 +11,19 @@ import (
 // One view per audited object, sorted by object. A view names every field it
 // records and marks every credential with Secret.
 
-// NotificationDestinationFields records a destination. The webhook URL or
-// routing key and the external addresses of an email destination are
-// secrets.
+// NotificationDestinationFields records a destination. The webhook URL,
+// routing key or Alertmanager credential and the external addresses of an
+// email destination are secrets.
 func NotificationDestinationFields(d *models.NotificationDestination) *Fields {
 	userIDs := make([]string, len(d.Config.UserIDs))
 	for i, id := range d.Config.UserIDs {
 		userIDs[i] = strconv.FormatInt(int64(id), 10)
 	}
+	labels := make([]string, 0, len(d.Config.Labels))
+	for name, value := range d.Config.Labels {
+		labels = append(labels, name+"="+value)
+	}
+	sort.Strings(labels)
 	return NewFields().
 		Set("name", d.Name).
 		Set("type", d.Type).
@@ -27,6 +32,9 @@ func NotificationDestinationFields(d *models.NotificationDestination) *Fields {
 		Set("is_active", d.IsActive).
 		Set("config.payload_version", d.Config.PayloadVersion).
 		Set("config.user_ids", userIDs).
+		Set("config.urls", d.Config.URLs).
+		Set("config.labels", labels).
+		Set("config.auth", d.Config.Auth).
 		Secret("config.addresses", strings.Join(d.Config.Addresses, "\n")).
 		Secret("secret", d.Secret)
 }

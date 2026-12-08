@@ -43,7 +43,7 @@ func (s *SlackSender) Send(ctx context.Context, dest *models.NotificationDestina
 	if err != nil {
 		return Permanent(fmt.Errorf("slack delivery failed: %w", err))
 	}
-	answer, err := s.http.post(ctx, dest.Name, dest.Secret, 0, body)
+	answer, err := s.http.post(ctx, dest.Name, dest.Secret, nil, body)
 	if err == nil {
 		err = s.check(dest.Name, answer)
 	}
