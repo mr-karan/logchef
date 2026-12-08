@@ -20,7 +20,7 @@ CREATE TABLE sources_old (
     updated_at DATETIME NOT NULL DEFAULT (datetime('now')),
     managed INTEGER NOT NULL DEFAULT 0 CHECK (managed IN (0, 1)),
     secret_ref TEXT,
-    tls_enable INTEGER NOT NULL DEFAULT 0 CHECK (tls_enable IN (0, 1)),
+    tls_enable INTEGER NOT NULL DEFAULT 0,
     UNIQUE(database, table_name)
 );
 
@@ -77,6 +77,8 @@ DROP TABLE sources;
 ALTER TABLE sources_old RENAME TO sources;
 
 CREATE INDEX idx_sources_created_at ON sources(created_at);
+CREATE INDEX idx_sources_database_table ON sources(database, table_name);
+CREATE INDEX idx_sources_name ON sources(name);
 
 PRAGMA foreign_keys=on;
 PRAGMA foreign_key_check;

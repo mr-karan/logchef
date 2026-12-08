@@ -1,2 +1,2 @@
 -- Drop system_settings table
-DROP TABLE IF NOT EXISTS system_settings;
+DROP TABLE IF EXISTS system_settings;
