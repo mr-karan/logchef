@@ -14,6 +14,9 @@ ALTER TABLE alerts DROP COLUMN query_language, DROP COLUMN editor_mode;
 ALTER TABLE saved_queries ADD COLUMN query_type TEXT NOT NULL DEFAULT 'sql';
 UPDATE saved_queries
 SET query_type = CASE WHEN query_language = 'logchefql' THEN 'logchefql' ELSE 'sql' END;
+-- 000001 declared it without a default; the default above only fills the
+-- existing rows.
+ALTER TABLE saved_queries ALTER COLUMN query_type DROP DEFAULT;
 DROP INDEX IF EXISTS idx_saved_queries_query_language;
 ALTER TABLE saved_queries DROP COLUMN query_language, DROP COLUMN editor_mode;
 

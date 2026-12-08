@@ -144,7 +144,7 @@ SELECT
     ej.created_by, ej.status, ej.format, ej.request_json, ej.file_name, ej.file_path,
     ej.error_message, ej.rows_exported, ej.bytes_written, ej.expires_at, ej.completed_at,
     ej.created_at, ej.updated_at
-FROM export_jobs;
+FROM export_jobs ej;
 
 DROP TABLE export_jobs;
 ALTER TABLE export_jobs_old RENAME TO export_jobs;

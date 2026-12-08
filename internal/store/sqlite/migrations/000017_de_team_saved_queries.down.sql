@@ -41,5 +41,11 @@ FROM saved_queries sq;
 
 DROP TABLE saved_queries;
 
+CREATE INDEX IF NOT EXISTS idx_team_queries_team_id ON team_queries(team_id);
+CREATE INDEX IF NOT EXISTS idx_team_queries_source_id ON team_queries(source_id);
+CREATE INDEX IF NOT EXISTS idx_team_queries_name ON team_queries(name);
+CREATE INDEX IF NOT EXISTS idx_team_queries_created_at ON team_queries(created_at);
+CREATE INDEX IF NOT EXISTS idx_team_queries_source_team ON team_queries(source_id, team_id);
+CREATE INDEX IF NOT EXISTS idx_team_queries_query_type ON team_queries(query_type);
 CREATE INDEX IF NOT EXISTS idx_team_queries_bookmarked
     ON team_queries(team_id, source_id, is_bookmarked, updated_at);
