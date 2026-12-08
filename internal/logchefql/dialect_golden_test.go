@@ -103,6 +103,8 @@ func dialectGoldenInputCases() []struct {
 		{name: "select_pipe_only", query: `| service status`},
 		{name: "agg_count_only", query: `level="error" | count()`, allowAggregation: true},
 		{name: "agg_avg_metric", query: `service="api" | avg(latency)`, allowAggregation: true},
+		{name: "agg_grouped_time_sort", query: `level="error" | count() as errors, sum(bytes) as total_bytes by service, time(5m) | sort errors desc`, allowAggregation: true},
+		{name: "agg_grouped_field_sort_limit", query: `level="error" | count() as errors, sum(bytes) as total_bytes by service | sort errors desc | limit 20`, allowAggregation: true},
 		{name: "agg_grouped_time_sort_limit", query: `level="error" | count() as errors, sum(bytes) as total_bytes by service, time(5m) | sort errors desc | limit 20`, allowAggregation: true},
 		{name: "agg_request_interval_time", query: `status>=500 | count() by time`, allowAggregation: true},
 		{name: "agg_rejected_when_disallowed", query: `level="error" | count()`, allowAggregation: false},
@@ -181,6 +183,14 @@ func TestDialectDifferentialAndGolden(t *testing.T) {
 			}
 			if !reflect.DeepEqual(chRes.Conditions, lokiRes.Conditions) {
 				t.Errorf("[%s] Conditions mismatch SQL vs LogQL: %+v vs %+v", tc.name, chRes.Conditions, lokiRes.Conditions)
+			}
+		}
+		if vlRes.Valid && lokiRes.Valid {
+			if !slices.Equal(vlRes.FieldsUsed, lokiRes.FieldsUsed) {
+				t.Errorf("[%s] FieldsUsed mismatch LogsQL vs LogQL: %v vs %v", tc.name, vlRes.FieldsUsed, lokiRes.FieldsUsed)
+			}
+			if !reflect.DeepEqual(vlRes.Conditions, lokiRes.Conditions) {
+				t.Errorf("[%s] Conditions mismatch LogsQL vs LogQL: %+v vs %+v", tc.name, vlRes.Conditions, lokiRes.Conditions)
 			}
 		}
 
