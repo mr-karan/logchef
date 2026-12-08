@@ -239,8 +239,11 @@ email address that does not belong to a Logchef user.
 
 **Secrets never leave the server.** The API returns `has_secret` and a
 `secret_hint`: the host of a URL, or the last four characters of a routing
-key. An Alertmanager credential has no hint. On update, a blank `secret` keeps the stored one, except for an Alertmanager destination whose URLs or auth type changed, which needs the credential again. Delivery errors and log
+key. An Alertmanager credential has no hint. On update, a blank `secret` keeps the stored one, except for an Alertmanager destination whose auth type changed or that gained a URL on a new scheme and host, which needs the credential again. Delivery errors and log
 lines never carry a URL, a routing key or a response body.
+
+Each destination also returns `last_delivery`: the time, status and error
+of its latest delivery, absent before the first.
 
 **Send test** sends a `test` message now and shows the result. A saved destination
 is tested by id, so the stored secret is used. A PagerDuty test opens a real
@@ -384,16 +387,22 @@ Prometheus Alertmanager, which then routes, groups, inhibits and silences it.
 | Setting | Value |
 |---------|-------|
 | `config.urls` | Up to 5 base URLs, such as both members of an HA pair. Logchef posts to `<url>/api/v2/alerts` on each one. No user info, query or fragment. |
-| `config.labels` | Up to 20 labels added to every alert. A rule label with the same name wins. |
+| `config.labels` | Up to 20 labels added to every alert. A rule label with the same name wins. Names starting with `logchef_` are Logchef's. |
 | `config.auth` | Empty, `bearer` or `basic`. The secret is the token, or `user:password`. |
 
 **Labels** are the destination's labels, then the rule's labels, the group
 values, `severity` and `alertname` (the rule name), each overriding the one
 before. A group column name that is not a valid label name has each other
-character replaced by `_`: `service.name` becomes `service_name`.
-**Annotations** are `summary` (rule, group, value and threshold),
+character replaced by `_`: `service.name` becomes `service_name`. Last come
+`logchef_rule_id`, the rule's ID, and for a grouped rule `logchef_group`, a
+hash of the group values, so Alertmanager keeps apart two rules with the same
+name, and two groups whose values differ only in a label that another one
+overrides, such as a group by `severity`. Nothing else can set a `logchef_`
+label. **Annotations** are `summary` (rule, group, value and threshold),
 `description`, `value`, `threshold` and `source`, then the rule's own
-annotations, which win. `generatorURL` links to the rule in Logchef when
+annotations, which win. Annotation names are made valid label names the same
+way, as Alertmanager requires outside UTF-8 mode: `runbook.url` becomes
+`runbook_url`, and an annotation already named `runbook_url` wins. `generatorURL` links to the rule in Logchef when
 `alerts.frontend_url` is set to an absolute `http` or `https` URL.
 
 **Lifecycle.** The first firing or no-data notification goes through the
@@ -405,15 +414,31 @@ resolve, Logchef sends it once more with `endsAt` set to the resolve time.
 The resolve goes to Alertmanager even when the rule does not notify on
 resolve. A Logchef silence over a firing alert stops the resends, so the
 alert expires in Alertmanager, which shows it resolved, and fires there again
-when the silence ends.
+when the silence ends. Under the `keep` no-data policy a resend reports the
+last value read.
 
-A send succeeds when one Alertmanager accepts it, as Prometheus counts it;
-the other URLs' failures are logged. When none accepts, the delivery fails
-at once and is not retried: the next evaluation sends a firing alert again,
-and an alert whose resolve failed ends at its own `endsAt`. A firing alert
-whose `endsAt` passed while it waited is not sent. Resends are not listed in
-the history and are deleted an hour after they finish. **Send test** posts a
-`Test Alert` that ends after four minutes and fails if any URL fails.
+Alertmanager tells alerts apart by their labels, so renaming a firing rule, or
+changing its severity or labels, makes a new alert there. The edit resolves
+the alert under the old labels, and the next evaluation fires it under the
+new ones.
+
+Logchef posts to the URLs in parallel, so a slow Alertmanager delays a send
+by one request timeout. A send succeeds when one Alertmanager accepts it, as
+Prometheus counts it; the URLs that failed are logged and recorded as the
+error of the sent delivery and of the destination's `last_delivery`. When none
+accepts a firing alert, the delivery fails at once and is not retried: the
+next evaluation sends it again. A resolve that none accepts, for a reason a
+retry can fix, is retried every minute for up to five minutes after the
+resolve; after that the alert ends at its own `endsAt`. A firing alert whose
+`endsAt` passed while it waited is not sent. A resend replaces the group's
+resend that still waits in the queue. Resends are not listed in the history
+and are deleted an hour after they finish. The error of a destination with a
+credential has the status only, never the response body.
+
+**Send test** posts a `Test Alert` labelled `logchef_test="true"` with
+`startsAt` and `endsAt` both now: Alertmanager accepts and routes it, but it
+is already resolved, so no receiver is notified. The test fails if any URL
+fails.
 
 With `config.labels` set to `{"origin": "logchef"}`, this route sends
 Logchef alerts to their own receiver and pages on the critical ones:
@@ -447,7 +472,7 @@ the commit loses nothing, and a crash before it changes nothing.
 - Rows for the same destination, recipient and group go out in order, so a
   resolved never overtakes its firing.
 - A network error, a timeout, `408`, `429` or `5xx` retries, except to
-  Alertmanager, after 30 seconds,
+  Alertmanager (see above), after 30 seconds,
   2 minutes, 10 minutes and 30 minutes. A `Retry-After` header replaces the
   delay, up to 10 minutes. After five attempts the delivery is `failed`.
 - Any other `4xx`, an inactive destination or a recipient who no longer
