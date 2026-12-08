@@ -968,6 +968,8 @@
   "explore.filterContains": "Contém “{term}”",
   "explore.filterNotContains": "Não contém “{term}”",
   "explore.addAsColumn": "Adicionar como coluna",
+  "explore.hideColumn": "Ocultar coluna",
+  "explore.fieldNotInResults": "{field} não está nos resultados atuais",
   "explore.detailFields": "Campos",
   "explore.detailJson": "JSON",
   "explore.tooManyValues": "Valores distintos demais para listar. Filtre com contém (~).",

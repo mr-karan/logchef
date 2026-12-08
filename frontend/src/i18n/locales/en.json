@@ -1780,6 +1780,8 @@
   "explore.filterContains": "Contains “{term}”",
   "explore.filterNotContains": "Does not contain “{term}”",
   "explore.addAsColumn": "Add as column",
+  "explore.hideColumn": "Hide column",
+  "explore.fieldNotInResults": "{field} is not in the current results",
   "explore.detailFields": "Fields",
   "explore.detailJson": "JSON",
   "explore.tooManyValues": "Too many distinct values to list. Filter with contains (~) instead.",

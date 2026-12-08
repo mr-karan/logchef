@@ -968,6 +968,8 @@
   "explore.filterContains": "「{term}」を含む",
   "explore.filterNotContains": "「{term}」を含まない",
   "explore.addAsColumn": "列として追加",
+  "explore.hideColumn": "列を非表示",
+  "explore.fieldNotInResults": "{field} は現在の結果にありません",
   "explore.detailFields": "フィールド",
   "explore.detailJson": "JSON",
   "explore.tooManyValues": "異なる値が多すぎて一覧にできません。代わりに含む (~) でフィルターしてください。",

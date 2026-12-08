@@ -968,6 +968,8 @@
   "explore.filterContains": "“{term}” शामिल है",
   "explore.filterNotContains": "“{term}” शामिल नहीं है",
   "explore.addAsColumn": "कॉलम के रूप में जोड़ें",
+  "explore.hideColumn": "कॉलम छिपाएँ",
+  "explore.fieldNotInResults": "{field} वर्तमान परिणामों में नहीं है",
   "explore.detailFields": "फ़ील्ड",
   "explore.detailJson": "JSON",
   "explore.tooManyValues": "सूची के लिए बहुत अधिक अलग-अलग मान हैं। इसके बजाय शामिल है (~) से फ़िल्टर करें।",

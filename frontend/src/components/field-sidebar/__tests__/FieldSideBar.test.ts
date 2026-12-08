@@ -218,3 +218,58 @@ it('preloads Loki stream label values in one request and loads a label it skips 
     app.unmount()
   }
 })
+
+it('toggles a field between adding its column and hiding it', async () => {
+  vi.spyOn(sourcesApi, 'getFieldValues').mockImplementation(async (_team, _source, fieldName, fieldType) => ({
+    status: 'success',
+    data: { field_name: fieldName, field_type: fieldType, is_low_cardinality: false, values: [], total_distinct: 0 },
+  }))
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const added: string[] = []
+  const removed: string[] = []
+  const state = reactive({ shownColumns: ['level'] as string[] })
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const app = createApp({
+    render: () => h(FieldSideBar, {
+      fields: [{ name: 'level', type: 'String' }, { name: 'service', type: 'String' }, { name: 'tags', type: 'Array(String)' }],
+      expanded: true,
+      sourceId: 1,
+      teamId: 1,
+      shownColumns: state.shownColumns,
+      onAddColumn: (field: string) => added.push(field),
+      onRemoveColumn: (field: string) => removed.push(field),
+    }),
+  })
+  app.use(pinia)
+  app.use(i18n)
+  const toggle = (field: string) => {
+    const button = host.querySelector<HTMLButtonElement>(`[data-column-toggle][aria-label$=": ${field}"]`)
+    if (!button) throw new Error(`Column toggle for ${field} was not rendered`)
+    return button
+  }
+  try {
+    app.mount(host)
+    await flush()
+    expect(toggle('level').getAttribute('aria-pressed')).toBe('true')
+    expect(toggle('level').getAttribute('aria-label')).toBe('Hide column: level')
+    expect(toggle('service').getAttribute('aria-pressed')).toBe('false')
+    expect(toggle('service').getAttribute('aria-label')).toBe('Add as column: service')
+
+    toggle('level').click()
+    toggle('service').click()
+    // Fields without value lookups get the toggle too.
+    toggle('tags').click()
+    expect(removed).toEqual(['level'])
+    expect(added).toEqual(['service', 'tags'])
+
+    state.shownColumns = ['service']
+    await flush()
+    expect(toggle('level').getAttribute('aria-pressed')).toBe('false')
+    expect(toggle('service').getAttribute('aria-pressed')).toBe('true')
+  } finally {
+    app.unmount()
+    host.remove()
+  }
+})
