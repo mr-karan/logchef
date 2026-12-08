@@ -94,6 +94,46 @@ linters:
               desc: "RFC 0008: Logchef ships as one Go binary and runs no browser. Reports render HTML on the server."
             - pkg: github.com/playwright-community/playwright-go
               desc: "RFC 0008: Logchef ships as one Go binary and runs no browser. Reports render HTML on the server."
+        # Concrete metadata store implementations are wired only in internal/app.
+        # Every other production package depends on internal/store interfaces.
+        concrete-stores:
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/internal/app/**"
+            - "!**/internal/store/sqlite/**"
+            - "!**/internal/store/postgres/**"
+          deny:
+            - pkg: github.com/mr-karan/logchef/internal/store/sqlite
+              desc: depend on internal/store interfaces; only internal/app wires concrete stores
+            - pkg: github.com/mr-karan/logchef/internal/store/postgres
+              desc: depend on internal/store interfaces; only internal/app wires concrete stores
+        # Lower layers must never reach upward into HTTP handlers.
+        no-upward-server:
+          files:
+            - "**/internal/store/**"
+            - "**/internal/core/**"
+            - "**/internal/alerts/**"
+            - "**/internal/jobs/**"
+            - "**/internal/notify/**"
+            - "**/internal/reports/**"
+            - "**/internal/audit/**"
+            - "**/internal/datasource/**"
+            - "**/internal/logchefql/**"
+          deny:
+            - pkg: github.com/mr-karan/logchef/internal/server
+              desc: lower layers must not depend on internal/server
+        # HTTP handlers should reach log backends through datasource.Service;
+        # do not add direct VictoriaLogs or Loki coupling in internal/server.
+        server-no-new-backends:
+          files:
+            - "**/internal/server/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/mr-karan/logchef/internal/victorialogs
+              desc: call datasource.Service instead of coupling internal/server to VictoriaLogs
+            - pkg: github.com/mr-karan/logchef/internal/loki
+              desc: call datasource.Service instead of coupling internal/server to Loki
     exhaustive:
       # A default case handles the remaining values on purpose.
       default-signifies-exhaustive: true
