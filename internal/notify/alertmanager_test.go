@@ -331,6 +331,8 @@ func TestNormalizeAlertmanagerConfig(t *testing.T) {
 		"ftp URL":        {URLs: []string{"ftp://am-0"}},
 		"credentials":    {URLs: []string{"http://user:pass@am-0:9093"}},
 		"query":          {URLs: []string{"http://am-0:9093?x=1"}},
+		"empty query":    {URLs: []string{"http://am-0:9093?"}},
+		"empty fragment": {URLs: []string{"http://am-0:9093#"}},
 		"bad label name": {URLs: []string{"http://am-0:9093"}, Labels: map[string]string{"service.name": "x"}},
 		"empty label":    {URLs: []string{"http://am-0:9093"}, Labels: map[string]string{"team": " "}},
 		"unknown auth":   {URLs: []string{"http://am-0:9093"}, Auth: "digest"},
