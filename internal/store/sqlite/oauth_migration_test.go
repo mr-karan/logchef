@@ -3,8 +3,6 @@ package sqlite
 import (
 	"database/sql"
 	"errors"
-	"io"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -31,35 +29,6 @@ func TestOAuthMigrationUpDown(t *testing.T) {
 	}
 	defer db.Close()
 	assertOAuthMigrationRoundTrip(t, db)
-}
-
-// TestOAuthMigrationOnDevDBCopy applies and reverts 000033 on a copy of a
-// populated local database. Set LOGCHEF_TEST_SQLITE_DB to its path; the
-// original file is only read.
-func TestOAuthMigrationOnDevDBCopy(t *testing.T) {
-	src := os.Getenv("LOGCHEF_TEST_SQLITE_DB")
-	if src == "" {
-		t.Skip("LOGCHEF_TEST_SQLITE_DB not set; skipping populated-DB migration check")
-	}
-	dst := filepath.Join(t.TempDir(), "dev-copy.db")
-	copyFile(t, src, dst)
-	if _, err := os.Stat(src + "-wal"); err == nil {
-		copyFile(t, src+"-wal", dst+"-wal")
-	}
-
-	db, err := sql.Open("sqlite", dst)
-	if err != nil {
-		t.Fatalf("open copy: %v", err)
-	}
-	defer db.Close()
-	users, sources := countRows(t, db, "users"), countRows(t, db, "sources")
-	assertOAuthMigrationRoundTrip(t, db)
-	if got := countRows(t, db, "users"); got != users {
-		t.Errorf("users = %d after round trip, want %d", got, users)
-	}
-	if got := countRows(t, db, "sources"); got != sources {
-		t.Errorf("sources = %d after round trip, want %d", got, sources)
-	}
 }
 
 func assertOAuthMigrationRoundTrip(t *testing.T, db *sql.DB) {
@@ -148,22 +117,5 @@ func assertSchemaObject(t *testing.T, db *sql.DB, kind, name string, want bool) 
 	}
 	if (n == 1) != want {
 		t.Fatalf("%s %s present = %v, want %v", kind, name, n == 1, want)
-	}
-}
-
-func copyFile(t *testing.T, src, dst string) {
-	t.Helper()
-	in, err := os.Open(src)
-	if err != nil {
-		t.Fatalf("open %s: %v", src, err)
-	}
-	defer in.Close()
-	out, err := os.Create(dst)
-	if err != nil {
-		t.Fatalf("create %s: %v", dst, err)
-	}
-	defer out.Close()
-	if _, err := io.Copy(out, in); err != nil {
-		t.Fatalf("copy %s: %v", src, err)
 	}
 }

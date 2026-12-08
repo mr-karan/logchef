@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -36,120 +33,6 @@ func dashboardClient(t *testing.T, schema, features string) models.DashboardClie
 
 func schema2Client(t *testing.T) models.DashboardClient { return dashboardClient(t, "2", "") }
 func schema1Client(t *testing.T) models.DashboardClient { return dashboardClient(t, "", "") }
-
-// TestSeedLiveDashboardFixture is a live-proof helper, not a unit test. It is
-// skipped in normal runs and only executes when LOGCHEF_SEED_DB is set. It
-// seeds a SQLite DB (at that path) with two members in separate teams, a
-// dashboard owned by userA on teamA, and scope:* API tokens, printing the
-// tokens + ids so a running server (using the same api_token_secret) can be
-// curl-tested for the B1/B2/A3 authz behavior.
-func TestSeedLiveDashboardFixture(t *testing.T) {
-	dbPath := os.Getenv("LOGCHEF_SEED_DB")
-	if dbPath == "" {
-		t.Skip("set LOGCHEF_SEED_DB to seed a live fixture")
-	}
-	secret := os.Getenv("LOGCHEF_SEED_SECRET")
-	ctx := context.Background()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	db, err := sqlite.New(ctx, sqlite.Options{
-		Logger: log,
-		Config: config.SQLiteConfig{Path: dbPath},
-	})
-	if err != nil {
-		t.Fatalf("sqlite.New: %v", err)
-	}
-	defer db.Close()
-
-	mk := func(email string, role models.UserRole) *models.User {
-		u := &models.User{Email: email, FullName: email, Role: role, Status: models.UserStatusActive}
-		if err := db.CreateUser(ctx, u); err != nil {
-			t.Fatalf("CreateUser(%s): %v", email, err)
-		}
-		return u
-	}
-	userA := mk("a@logchef.internal", models.UserRoleMember)
-	userB := mk("b@logchef.internal", models.UserRoleMember)
-
-	teamA, srcA := seedTeamWithSource(t, db, "team-a", userA)
-	seedTeamWithSource(t, db, "team-b", userB)
-
-	dash, err := CreateDashboard(ctx, db, log, userA, &models.CreateDashboardRequest{Name: "A's dashboard", Panels: panelBlob(teamA.ID, srcA.ID)})
-	if err != nil {
-		t.Fatalf("CreateDashboard: %v", err)
-	}
-
-	authCfg := &config.AuthConfig{APITokenSecret: secret}
-	tok := func(u *models.User) string {
-		resp, err := CreateAPIToken(ctx, db, log, authCfg, u.ID, "live", nil, []models.TokenScope{models.TokenScopeAll})
-		if err != nil {
-			t.Fatalf("CreateAPIToken(%s): %v", u.Email, err)
-		}
-		return resp.Token
-	}
-	fmt.Printf("SEED_DASHBOARD_ID=%d\n", dash.ID)
-	fmt.Printf("SEED_TOKEN_A=%s\n", tok(userA))
-	fmt.Printf("SEED_TOKEN_B=%s\n", tok(userB))
-}
-
-// TestSeedRedactionFixture is a live-proof helper for the B1 per-panel
-// redaction delta (not a unit test). Gated on LOGCHEF_SEED_DB like the fixture
-// above. It seeds a creator who belongs to BOTH team-a and team-b, a "partial"
-// viewer who belongs to team-a only, and one dashboard whose panel p1 targets
-// team-a/src-a and panel p2 targets team-b/src-b. It prints the dashboard id
-// plus scope:* tokens so a running server can be curled: the creator's GET
-// returns both panels' query text; the partial viewer's GET returns p2 blanked
-// and locked while p1 stays intact.
-func TestSeedRedactionFixture(t *testing.T) {
-	dbPath := os.Getenv("LOGCHEF_SEED_DB")
-	if dbPath == "" {
-		t.Skip("set LOGCHEF_SEED_DB to seed a live fixture")
-	}
-	secret := os.Getenv("LOGCHEF_SEED_SECRET")
-	ctx := context.Background()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	db, err := sqlite.New(ctx, sqlite.Options{Logger: log, Config: config.SQLiteConfig{Path: dbPath}})
-	if err != nil {
-		t.Fatalf("sqlite.New: %v", err)
-	}
-	defer db.Close()
-
-	mk := func(email string) *models.User {
-		u := &models.User{Email: email, FullName: email, Role: models.UserRoleMember, Status: models.UserStatusActive}
-		if err := db.CreateUser(ctx, u); err != nil {
-			t.Fatalf("CreateUser(%s): %v", email, err)
-		}
-		return u
-	}
-	creator := mk("creator@logchef.internal")
-	partial := mk("partial@logchef.internal")
-
-	// creator is in both teams (so CreateDashboard's B2 check passes); partial
-	// is in team-a only.
-	teamA, srcA := seedTeamWithSource(t, db, "team-a", creator, partial)
-	teamB, srcB := seedTeamWithSource(t, db, "team-b", creator)
-
-	dash, err := CreateDashboard(ctx, db, log, creator, &models.CreateDashboardRequest{
-		Name:   "Cross-team dashboard",
-		Panels: twoPanelBlob(teamA.ID, srcA.ID, teamB.ID, srcB.ID),
-	})
-	if err != nil {
-		t.Fatalf("CreateDashboard: %v", err)
-	}
-
-	authCfg := &config.AuthConfig{APITokenSecret: secret}
-	tok := func(u *models.User) string {
-		resp, err := CreateAPIToken(ctx, db, log, authCfg, u.ID, "live", nil, []models.TokenScope{models.TokenScopeAll})
-		if err != nil {
-			t.Fatalf("CreateAPIToken(%s): %v", u.Email, err)
-		}
-		return resp.Token
-	}
-	fmt.Printf("SEED_DASHBOARD_ID=%d\n", dash.ID)
-	fmt.Printf("SEED_TOKEN_CREATOR=%s\n", tok(creator))
-	fmt.Printf("SEED_TOKEN_PARTIAL=%s\n", tok(partial))
-}
 
 // panelBlob builds a single-panel dashboard blob targeting the given team/source.
 func panelBlob(teamID models.TeamID, sourceID models.SourceID) json.RawMessage {
