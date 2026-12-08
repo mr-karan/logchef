@@ -325,7 +325,7 @@ func TestCreateSavedQueryRejectsLanguageMismatch(t *testing.T) {
 	// rejects it, so the create path returns the 400 sentinel.
 	mismatch := `{"version":1,"limit":100,"content":"SELECT * FROM x WHERE a=1"}`
 	_, err := CreateSavedQuery(context.Background(), db, nil, log, src.ID, nil, "bad", "",
-		mismatch, models.QueryLanguageLogchefQL, models.SavedQueryEditorModeBuilder, user.ID)
+		mismatch, models.QueryLanguageLogchefQL, models.SavedQueryEditorModeBuilder, user.ID, nil)
 	if !errors.Is(err, ErrInvalidQueryContent) {
 		t.Fatalf("CreateSavedQuery(mismatch) err = %v, want ErrInvalidQueryContent (HTTP 400)", err)
 	}
@@ -333,7 +333,7 @@ func TestCreateSavedQueryRejectsLanguageMismatch(t *testing.T) {
 	// Matching pair: valid LogchefQL declared as logchefql.
 	match := `{"version":1,"limit":100,"content":"level=\"error\""}`
 	created, err := CreateSavedQuery(context.Background(), db, nil, log, src.ID, nil, "good", "",
-		match, models.QueryLanguageLogchefQL, models.SavedQueryEditorModeBuilder, user.ID)
+		match, models.QueryLanguageLogchefQL, models.SavedQueryEditorModeBuilder, user.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateSavedQuery(match) unexpected err: %v", err)
 	}
@@ -449,7 +449,7 @@ func TestSavedQueryVariableNamesReserveTheMacroPrefix(t *testing.T) {
 	}
 	create := func(variables ...string) error {
 		_, err := CreateSavedQuery(ctx, db, nil, log, src.ID, nil, "q", "", content(variables...),
-			models.QueryLanguageClickHouseSQL, models.SavedQueryEditorModeNative, user.ID)
+			models.QueryLanguageClickHouseSQL, models.SavedQueryEditorModeNative, user.ID, nil)
 		return err
 	}
 

@@ -3,16 +3,22 @@ package server
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/core/access"
+	"github.com/mr-karan/logchef/internal/store/postgres"
+	"github.com/mr-karan/logchef/internal/store/postgres/postgrestest"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -512,4 +518,42 @@ var configCases = []txAuditCase{
 func TestConfigRoutesRollBackWithTheirAuditEvent(t *testing.T) {
 	t.Parallel()
 	runTxAuditCases(t, configCases)
+}
+
+// A busy database under the audit insert answers the audit 503 without the
+// Retry-After that collections send for a busy database.
+func TestAuditBusyDropsRetryAfterOnCollections(t *testing.T) {
+	t.Parallel()
+	e, faults := newFaultyAuditEnv(t, newServerTestDB(t))
+	faults.arm(auditFault{tx: true, err: fmt.Errorf("insert audit event: %w: database is locked", models.ErrDatabaseBusy)})
+	resp := e.do(http.MethodPost, "/api/v1/collections", `{"name":"busy"}`, e.cookie)
+	if resp.status != http.StatusServiceUnavailable || !strings.Contains(string(resp.body), msgAuditUnavailable) || resp.header.Get(fiber.HeaderRetryAfter) != "" {
+		t.Errorf("collection create with a busy audit insert: %d %s Retry-After %q, want the audit 503 without Retry-After", resp.status, resp.body, resp.header.Get(fiber.HeaderRetryAfter))
+	}
+}
+
+// Saved query create checks the query against the source's provider, which
+// reads the source on its own connection, before its transaction takes one.
+// With a pool of one connection, a check inside the transaction waits for
+// itself.
+func TestSavedQueryCreateDoesNotHoldAConnectionAcrossTheProviderCheck(t *testing.T) {
+	t.Parallel()
+	dsn := postgrestest.DSN(t)
+	db, err := postgres.New(context.Background(), postgres.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Config: config.PostgresConfig{DSN: dsn, MaxOpenConns: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	e := newAuditRouteEnvOn(t, db)
+	f := mkConfigFixture(t, e)
+	content := fmt.Sprintf(`{"version":1,"sourceId":%d,"timeRange":{"relative":"15m"},"limit":100,"content":"SELECT 1","variables":[]}`, f.source.ID)
+	body := fmt.Sprintf(`{"name":"one-conn","source_id":%d,"query_language":"clickhouse-sql","editor_mode":"native","query_content":%q}`, f.source.ID, content)
+	done := make(chan auditResp, 1)
+	go func() { done <- e.do(http.MethodPost, "/api/v1/saved-queries", body, e.cookie) }()
+	select {
+	case resp := <-done:
+		wantStatus(t, resp, http.StatusCreated)
+	case <-time.After(15 * time.Second):
+		t.Fatal("saved query create did not finish with one database connection")
+	}
 }

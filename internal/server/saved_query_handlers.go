@@ -162,17 +162,13 @@ func (s *Server) handleCreateSavedQuery(c fiber.Ctx) error {
 		}
 	}
 
-	var created *models.SavedQuery
-	err = s.auditedTx(c, fiber.StatusCreated, func(tx store.StoreOps) error {
-		var err error
-		created, err = core.CreateSavedQuery(c.Context(), tx, s.datasources, s.log, req.SourceID, req.CreatedFromTeamID, req.Name, req.Description, req.QueryContent, req.QueryLanguage, req.EditorMode, user.ID)
-		if err != nil {
-			return err
-		}
-		auditSet(c, audit.SavedQueryTarget(created), nil, audit.SavedQueryFields(created))
-		return nil
-	})
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusCreated)
+	created, err := core.CreateSavedQuery(c.Context(), s.store, s.datasources, s.log, req.SourceID, req.CreatedFromTeamID, req.Name, req.Description, req.QueryContent, req.QueryLanguage, req.EditorMode, user.ID,
+		func(tx store.StoreOps, created *models.SavedQuery) error {
+			auditSet(c, audit.SavedQueryTarget(created), nil, audit.SavedQueryFields(created))
+			return w.record(tx)
+		})
+	if err := w.done(err); err != nil {
 		if errors.Is(err, core.ErrQueryLanguageRequired) || errors.Is(err, core.ErrInvalidQueryDefinition) || errors.Is(err, core.ErrUnsupportedSavedQueryDefinition) || errors.Is(err, core.ErrInvalidQueryContent) {
 			return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 		}
