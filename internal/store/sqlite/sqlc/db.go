@@ -657,6 +657,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.pruneExpiredQuerySharesStmt, err = db.PrepareContext(ctx, pruneExpiredQueryShares); err != nil {
 		return nil, fmt.Errorf("error preparing query PruneExpiredQueryShares: %w", err)
 	}
+	if q.pruneProducerDeliveriesStmt, err = db.PrepareContext(ctx, pruneProducerDeliveries); err != nil {
+		return nil, fmt.Errorf("error preparing query PruneProducerDeliveries: %w", err)
+	}
 	if q.pruneQueryHistoryForUserStmt, err = db.PrepareContext(ctx, pruneQueryHistoryForUser); err != nil {
 		return nil, fmt.Errorf("error preparing query PruneQueryHistoryForUser: %w", err)
 	}
@@ -1942,6 +1945,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing pruneExpiredQuerySharesStmt: %w", cerr)
 		}
 	}
+	if q.pruneProducerDeliveriesStmt != nil {
+		if cerr := q.pruneProducerDeliveriesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing pruneProducerDeliveriesStmt: %w", cerr)
+		}
+	}
 	if q.pruneQueryHistoryForUserStmt != nil {
 		if cerr := q.pruneQueryHistoryForUserStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing pruneQueryHistoryForUserStmt: %w", cerr)
@@ -2567,6 +2575,7 @@ type Queries struct {
 	pruneAuditEventsStmt                     *sql.Stmt
 	pruneDeliveriesStmt                      *sql.Stmt
 	pruneExpiredQuerySharesStmt              *sql.Stmt
+	pruneProducerDeliveriesStmt              *sql.Stmt
 	pruneQueryHistoryForUserStmt             *sql.Stmt
 	pruneQueryShapeStatsStmt                 *sql.Stmt
 	pruneReportRunsStmt                      *sql.Stmt
@@ -2859,6 +2868,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		pruneAuditEventsStmt:                     q.pruneAuditEventsStmt,
 		pruneDeliveriesStmt:                      q.pruneDeliveriesStmt,
 		pruneExpiredQuerySharesStmt:              q.pruneExpiredQuerySharesStmt,
+		pruneProducerDeliveriesStmt:              q.pruneProducerDeliveriesStmt,
 		pruneQueryHistoryForUserStmt:             q.pruneQueryHistoryForUserStmt,
 		pruneQueryShapeStatsStmt:                 q.pruneQueryShapeStatsStmt,
 		pruneReportRunsStmt:                      q.pruneReportRunsStmt,

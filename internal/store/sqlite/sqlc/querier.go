@@ -428,6 +428,7 @@ type Querier interface {
 	PruneDeliveries(ctx context.Context, ageModifier string) (int64, error)
 	// Delete expired query shares
 	PruneExpiredQueryShares(ctx context.Context, expiresAt time.Time) error
+	PruneProducerDeliveries(ctx context.Context, arg PruneProducerDeliveriesParams) (int64, error)
 	// Delete a user's history rows beyond the newest `offset` (the per-user cap),
 	// keeping history bounded on every insert.
 	PruneQueryHistoryForUser(ctx context.Context, arg PruneQueryHistoryForUserParams) error

@@ -2548,6 +2548,12 @@ DELETE FROM notification_deliveries
 WHERE status IN ('sent', 'failed', 'unknown')
   AND created_at < now() - make_interval(secs => sqlc.arg(age_seconds)::double precision);
 
+-- name: PruneProducerDeliveries :execrows
+DELETE FROM notification_deliveries
+WHERE producer = sqlc.arg(producer)
+  AND status IN ('sent', 'failed', 'unknown')
+  AND created_at < now() - make_interval(secs => sqlc.arg(age_seconds)::double precision);
+
 -- name: RecordDestinationDelivery :exec
 UPDATE notification_destinations
 SET last_delivery_at = now(),

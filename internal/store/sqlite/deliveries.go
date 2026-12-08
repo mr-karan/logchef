@@ -114,6 +114,14 @@ func (db *DB) PruneDeliveries(ctx context.Context, age time.Duration) (int64, er
 	return n, nil
 }
 
+func (db *DB) PruneProducerDeliveries(ctx context.Context, producer string, age time.Duration) (int64, error) {
+	n, err := db.writeQueries.PruneProducerDeliveries(ctx, sqlc.PruneProducerDeliveriesParams{Producer: producer, AgeModifier: fmt.Sprintf("-%.3f seconds", age.Seconds())})
+	if err != nil {
+		return 0, fmt.Errorf("error pruning %s deliveries: %w", producer, translateBusy(err))
+	}
+	return n, nil
+}
+
 func (db *DB) RecordDestinationDelivery(ctx context.Context, id models.DestinationID, status models.DeliveryStatus, errText string) error {
 	err := db.writeQueries.RecordDestinationDelivery(ctx, sqlc.RecordDestinationDeliveryParams{
 		Status:    nullString(string(status)),

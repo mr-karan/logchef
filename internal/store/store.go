@@ -319,6 +319,9 @@ type DeliveryStore interface {
 	FinishDelivery(ctx context.Context, id, token int64, out models.DeliveryOutcome) (bool, error)
 	// PruneDeliveries deletes finished rows created more than age ago.
 	PruneDeliveries(ctx context.Context, age time.Duration) (int64, error)
+	// PruneProducerDeliveries deletes producer's finished rows created more
+	// than age ago.
+	PruneProducerDeliveries(ctx context.Context, producer string, age time.Duration) (int64, error)
 	// RecordDestinationDelivery writes the destination's last delivery.
 	RecordDestinationDelivery(ctx context.Context, id models.DestinationID, status models.DeliveryStatus, errText string) error
 	GetDelivery(ctx context.Context, id int64) (*models.NotificationDelivery, error)
