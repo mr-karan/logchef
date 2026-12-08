@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -12,222 +13,361 @@ import (
 	"testing"
 	"time"
 
+	ch "github.com/ClickHouse/clickhouse-go/v2"
+
 	"github.com/mr-karan/logchef/internal/clickhouse"
 	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/datasource"
-	"github.com/mr-karan/logchef/internal/victorialogs"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
+// backendRow is one seeded log line. The rows span the hour before the test
+// starts, so both halves of the window hold several rows.
+type backendRow struct {
+	at     time.Time
+	method string
+	level  string
+	status int
+}
+
+func backendRows(now time.Time) []backendRow {
+	rows := make([]backendRow, 12)
+	for i := range rows {
+		rows[i] = backendRow{at: now.Add(-58*time.Minute + time.Duration(i)*5*time.Minute), method: "GET", level: "info", status: 200}
+		if i%2 == 1 {
+			rows[i].method = "POST"
+		}
+		if i%3 == 0 {
+			rows[i].level, rows[i].status = "error", 500
+		}
+	}
+	return rows
+}
+
 // T-MCP-8: real ClickHouse and VictoriaLogs queries through the HTTP handler
-// that NewServer returns. The dev compose environment provides the data
-// (`just dev-setup`): default.http in ClickHouse and the local-plugin rows in
-// VictoriaLogs, all on 2026-10-01 between 09:43 and 11:44 UTC.
+// that NewServer returns. Each backend runs when its address is set, and seeds
+// its own rows in the hour before the test starts.
 func TestRealBackendsThroughHTTPHandler(t *testing.T) {
 	chAddr := os.Getenv("LOGCHEF_TEST_CLICKHOUSE_ADDR")
-	vlURL := os.Getenv("LOGCHEF_TEST_VICTORIALOGS_URL")
-	if chAddr == "" || vlURL == "" {
-		t.Skip("set LOGCHEF_TEST_CLICKHOUSE_ADDR and LOGCHEF_TEST_VICTORIALOGS_URL to run against the dev backends")
+	vlURL := strings.TrimRight(os.Getenv("LOGCHEF_TEST_VICTORIALOGS_URL"), "/")
+	if chAddr == "" && vlURL == "" {
+		t.Skip("set LOGCHEF_TEST_CLICKHOUSE_ADDR or LOGCHEF_TEST_VICTORIALOGS_URL to run against a real backend")
 	}
-	ctx := context.Background()
-	w := newWorld(t)
-	log := discardLogger()
+	now := time.Now().UTC()
+	rows := backendRows(now)
 
-	chSource := &models.Source{
-		Name: "dev-http", SourceType: models.SourceTypeClickHouse, MetaTSField: "timestamp",
-		Connection: models.ConnectionInfo{Host: chAddr, Username: "default", Database: "default", TableName: "http"},
-	}
-	if err := w.db.CreateSource(ctx, chSource); err != nil {
-		t.Fatalf("CreateSource: %v", err)
-	}
-	w.link(t, w.team, chSource.ID)
-	manager := clickhouse.NewManager(log)
-	t.Cleanup(func() { _ = manager.Close() })
-	if err := manager.AddSource(ctx, chSource); err != nil {
-		t.Fatalf("AddSource: %v", err)
-	}
-	w.ds = datasource.NewService(w.db, log)
-	w.ds.Register(datasource.NewClickHouseProvider(manager, log))
-	w.ds.Register(victorialogs.NewProvider(log))
-	vlSource := w.victoriaLogsSource(t, vlURL)
+	t.Run("clickhouse", func(t *testing.T) {
+		if chAddr == "" {
+			t.Skip("set LOGCHEF_TEST_CLICKHOUSE_ADDR to run against ClickHouse")
+		}
+		table := seedClickHouseRows(t, chAddr, rows)
+		w := newWorld(t)
+		log := discardLogger()
+		source := &models.Source{
+			Name: "mcp-http", SourceType: models.SourceTypeClickHouse, MetaTSField: "timestamp",
+			Connection: models.ConnectionInfo{Host: chAddr, Username: "default", Database: "default", TableName: table},
+		}
+		if err := w.db.CreateSource(t.Context(), source); err != nil {
+			t.Fatalf("CreateSource: %v", err)
+		}
+		w.link(t, w.team, source.ID)
+		manager := clickhouse.NewManager(log)
+		t.Cleanup(func() { _ = manager.Close() })
+		if err := manager.AddSource(t.Context(), source); err != nil {
+			t.Fatalf("AddSource: %v", err)
+		}
+		w.ds = datasource.NewService(w.db, log)
+		w.ds.Register(datasource.NewClickHouseProvider(manager, log))
+		c := newMCPClient(t, w)
 
-	handler := NewServer(w.deps())
-	member := access.APITokenPrincipal(w.member, &models.APIToken{Scopes: []models.TokenScope{
-		models.TokenScopeTeamsRead, models.TokenScopeSourcesRead, models.TokenScopeLogsRead,
-	}})
-	postResult := func(t *testing.T, name string, args map[string]any) toolResult {
-		t.Helper()
-		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+		c.runBackendChecks(t, source, now, string(models.QueryLanguageClickHouseSQL), "SELECT * FROM default."+table+" ORDER BY timestamp DESC LIMIT 3")
+
+		// Backend diagnostics stay visible so the model can fix its query.
+		diagnostic := c.postResult(t, "query_logs", map[string]any{"team_id": w.team, "source_id": source.ID,
+			"raw_sql": "SELECT no_such_column FROM default." + table + " LIMIT 1"})
+		if !diagnostic.IsError || !strings.Contains(diagnostic.text(), "no_such_column") || strings.Contains(diagnostic.text(), "internal error") {
+			t.Fatalf("query_logs with a bad column = %q, want the ClickHouse diagnostic", diagnostic.text())
+		}
+
+		start, _, end := isoWindow(now)
+		result := c.post(t, "top_values", map[string]any{"team_id": w.team, "source_id": source.ID, "fields": []string{"method", "missing_field"},
+			"start_time": start, "end_time": end, "limit": 3})
+		var top TopValuesResult
+		if err := json.Unmarshal(result.StructuredContent, &top); err != nil {
+			t.Fatal(err)
+		}
+		if len(top.Fields) != 2 || len(top.Fields[0].Values) != 2 || top.Fields[1].Values != nil {
+			t.Fatalf("top values = %+v, want GET and POST for method and nothing for missing_field", top)
+		}
+
+		var first QueryResult
+		result = c.post(t, "query_logchefql", map[string]any{"team_id": w.team, "source_id": source.ID, "query": "", "start_time": start, "end_time": end, "limit": 1})
+		if err := json.Unmarshal(result.StructuredContent, &first); err != nil || len(first.Logs) != 1 {
+			t.Fatalf("first row = %+v, %v", first, err)
+		}
+		result = c.post(t, "get_log_context", map[string]any{"team_id": w.team, "source_id": source.ID,
+			"timestamp": timestampMillis(t, first.Logs[0]["timestamp"]), "before_limit": 2, "after_limit": 2})
+		if !strings.Contains(result.text(), "target_logs") {
+			t.Fatalf("log context = %s", result.text())
+		}
+		c.checkAdmissions(t)
+	})
+
+	t.Run("victorialogs", func(t *testing.T) {
+		if vlURL == "" {
+			t.Skip("set LOGCHEF_TEST_VICTORIALOGS_URL to run against VictoriaLogs")
+		}
+		runID := fmt.Sprintf("mcp_backends_%d", time.Now().UnixNano())
+		seedVictoriaLogsRows(t, vlURL, runID, rows)
+		w := newWorld(t)
+		conn, err := json.Marshal(models.VictoriaLogsConnectionInfo{BaseURL: vlURL, Scope: models.VictoriaLogsScope{Query: fmt.Sprintf("test_run:=%q", runID)}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequestWithContext(WithPrincipal(t.Context(), member), http.MethodPost, "/mcp", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
-			t.Fatalf("%s: status %d, content type %q: %s", name, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+		source := &models.Source{Name: "vl", SourceType: models.SourceTypeVictoriaLogs, MetaTSField: "_time", ConnectionConfig: conn}
+		if err := w.db.CreateSource(t.Context(), source); err != nil {
+			t.Fatalf("CreateSource: %v", err)
 		}
-		var envelope struct {
-			Result toolResult      `json:"result"`
-			Error  json.RawMessage `json:"error"`
+		w.link(t, w.team, source.ID)
+		if err := w.ds.InitializeSource(t.Context(), source); err != nil {
+			t.Fatalf("InitializeSource: %v", err)
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
-			t.Fatalf("%s: %v: %s", name, err, rec.Body.String())
-		}
-		if len(envelope.Error) != 0 {
-			t.Fatalf("%s: JSON-RPC error %s", name, envelope.Error)
-		}
-		return envelope.Result
-	}
-	post := func(t *testing.T, name string, args map[string]any) toolResult {
-		t.Helper()
-		result := postResult(t, name, args)
-		if result.IsError {
-			t.Fatalf("%s: %s", name, result.text())
-		}
-		return result
-	}
+		c := newMCPClient(t, w)
+		c.waitForRows(t, source, now, len(rows))
 
-	get := httptest.NewRequestWithContext(WithPrincipal(t.Context(), member), http.MethodGet, "/mcp", http.NoBody)
+		c.runBackendChecks(t, source, now, string(models.QueryLanguageLogsQL), "* | limit 3")
+		c.checkAdmissions(t)
+	})
+}
+
+// isoWindow is the hour before now, split at its middle, in the form the
+// investigation panel sends (Date.toISOString()).
+func isoWindow(now time.Time) (start, mid, end string) {
+	const iso = "2006-01-02T15:04:05.000Z"
+	return now.Add(-time.Hour).Format(iso), now.Add(-30 * time.Minute).Format(iso), now.Add(time.Minute).Format(iso)
+}
+
+func seedClickHouseRows(t *testing.T, addr string, rows []backendRow) string {
+	t.Helper()
+	conn, err := ch.Open(&ch.Options{Addr: []string{addr}, Protocol: ch.Native})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	table := fmt.Sprintf("mcp_backends_%d", time.Now().UnixNano())
+	if err := conn.Exec(t.Context(), "CREATE TABLE default."+table+" (timestamp DateTime64(3, 'UTC'), method String, level String, status UInt16) ENGINE = MergeTree ORDER BY timestamp"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Exec(context.Background(), "DROP TABLE default."+table) })
+	batch, err := conn.PrepareBatch(t.Context(), "INSERT INTO default."+table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if err := batch.Append(row.at, row.method, row.level, uint16(row.status)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := batch.Send(); err != nil {
+		t.Fatal(err)
+	}
+	return table
+}
+
+func seedVictoriaLogsRows(t *testing.T, baseURL, runID string, rows []backendRow) {
+	t.Helper()
+	var body bytes.Buffer
+	encoder := json.NewEncoder(&body)
+	for _, row := range rows {
+		record := map[string]any{"_time": row.at.Format(time.RFC3339Nano), "_msg": row.method + " request", "test_run": runID,
+			"method": row.method, "level": row.level, "status": fmt.Sprint(row.status)}
+		if err := encoder.Encode(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resp, err := http.Post(baseURL+"/insert/jsonline?_time_field=_time&_msg_field=_msg", "application/stream+json", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("ingest status %d", resp.StatusCode)
+	}
+}
+
+// mcpClient calls tools through the handler that NewServer returns, as a team
+// member with a read-only token.
+type mcpClient struct {
+	w       *world
+	handler http.Handler
+	member  access.Principal
+}
+
+func newMCPClient(t *testing.T, w *world) *mcpClient {
+	t.Helper()
+	c := &mcpClient{w: w, handler: NewServer(w.deps()), member: access.APITokenPrincipal(w.member, &models.APIToken{Scopes: []models.TokenScope{
+		models.TokenScopeTeamsRead, models.TokenScopeSourcesRead, models.TokenScopeLogsRead,
+	}})}
+	get := httptest.NewRequestWithContext(WithPrincipal(t.Context(), c.member), http.MethodGet, "/mcp", http.NoBody)
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, get)
+	c.handler.ServeHTTP(rec, get)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("GET /mcp = %d, want 405", rec.Code)
 	}
+	return c
+}
 
-	// The investigation panel sends Date.toISOString() values.
-	const start, mid, end = "2026-10-01T09:00:00.000Z", "2026-10-01T11:00:00.000Z", "2026-10-01T12:00:00.000Z"
-	for _, backend := range []struct {
-		name     string
-		source   *models.Source
-		language string
-		filter   string
-	}{
-		{"clickhouse", chSource, string(models.QueryLanguageClickHouseSQL), "method=GET"},
-		{"victorialogs", vlSource, string(models.QueryLanguageLogsQL), "level=error"},
-	} {
-		t.Run(backend.name, func(t *testing.T) {
-			ids := map[string]any{"team_id": w.team, "source_id": backend.source.ID}
-			with := func(extra map[string]any) map[string]any {
-				args := maps.Clone(ids)
-				maps.Copy(args, extra)
-				return args
-			}
+func (c *mcpClient) postResult(t *testing.T, name string, args map[string]any) toolResult {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(WithPrincipal(t.Context(), c.member), http.MethodPost, "/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	rec := httptest.NewRecorder()
+	c.handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("%s: status %d, content type %q: %s", name, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	var envelope struct {
+		Result toolResult      `json:"result"`
+		Error  json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("%s: %v: %s", name, err, rec.Body.String())
+	}
+	if len(envelope.Error) != 0 {
+		t.Fatalf("%s: JSON-RPC error %s", name, envelope.Error)
+	}
+	return envelope.Result
+}
 
-			// Ported from logchef-mcp TestQueryLogchefQLStructuredEvidence.
-			result := post(t, "query_logchefql", with(map[string]any{"query": backend.filter, "start_time": start, "end_time": end, "limit": 5}))
-			var evidence QueryResult
-			if err := json.Unmarshal(result.StructuredContent, &evidence); err != nil {
-				t.Fatal(err)
-			}
-			if evidence.GeneratedQueryLanguage != backend.language || evidence.TeamID != int(w.team) || evidence.RowCount == 0 ||
-				evidence.RowCount != len(evidence.Logs) || evidence.QueryID != "q-test" {
-				t.Fatalf("lost evidence: %+v", evidence)
-			}
-			if result.text() == "" {
-				t.Fatal("missing text fallback")
-			}
+func (c *mcpClient) post(t *testing.T, name string, args map[string]any) toolResult {
+	t.Helper()
+	result := c.postResult(t, name, args)
+	if result.IsError {
+		t.Fatalf("%s: %s", name, result.text())
+	}
+	return result
+}
 
-			// The investigation panel's histogram flow: translate, then histogram.
-			// No timezone: the tool documents "default UTC", and ClickHouse
-			// builds full_sql only with one.
-			result = post(t, "translate_logchefql", with(map[string]any{"query": backend.filter, "start_time": start, "end_time": end}))
-			var translated TranslateResult
-			if err := json.Unmarshal(result.StructuredContent, &translated); err != nil || !translated.Valid {
-				t.Fatalf("translate = %+v, %v", translated, err)
-			}
-			native := translated.GeneratedQuery
-			if backend.language == string(models.QueryLanguageClickHouseSQL) {
-				native = translated.FullSQL
-			}
-			if native == "" {
-				t.Fatalf("translate returned no executable query: %+v", translated)
-			}
-			result = post(t, "get_log_histogram", with(map[string]any{"raw_sql": native, "start_time": start, "end_time": end, "window": "10m"}))
-			var histogram HistogramResult
-			if err := json.Unmarshal(result.StructuredContent, &histogram); err != nil || len(histogram.Data) == 0 {
-				t.Fatalf("histogram = %+v, %v", histogram, err)
-			}
+// waitForRows polls until the source returns every seeded row. VictoriaLogs
+// makes ingested rows searchable after a short delay.
+func (c *mcpClient) waitForRows(t *testing.T, source *models.Source, now time.Time, want int) {
+	t.Helper()
+	start, _, end := isoWindow(now)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		result := c.post(t, "query_logchefql", map[string]any{"team_id": c.w.team, "source_id": source.ID, "query": "", "start_time": start, "end_time": end, "limit": 100})
+		var rows QueryResult
+		if err := json.Unmarshal(result.StructuredContent, &rows); err != nil {
+			t.Fatal(err)
+		}
+		if rows.RowCount == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("source returns %d rows, want %d", rows.RowCount, want)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
 
-			// Ported from logchef-mcp TestCompareWindowsDoesNotReportSampleAsRate.
-			result = post(t, "compare_windows", with(map[string]any{"query": "", "window1_start": start, "window1_end": mid,
-				"window2_start": mid, "window2_end": end, "limit": 1}))
-			var comparison CompareWindowsResult
-			if err := json.Unmarshal(result.StructuredContent, &comparison); err != nil {
-				t.Fatal(err)
-			}
-			if comparison.Delta.RowCountPercent != nil || !comparison.Window1.Truncated {
-				t.Fatalf("sample reported as complete comparison: %+v", comparison)
-			}
-
-			result = post(t, "get_source_schema", ids)
-			var schema []SchemaColumnResult
-			if err := json.Unmarshal(result.StructuredContent, &schema); err != nil || len(schema) == 0 {
-				t.Fatalf("schema = %+v, %v", schema, err)
-			}
-
-			nativeQuery := "* | limit 3"
-			if backend.language == string(models.QueryLanguageClickHouseSQL) {
-				nativeQuery = "SELECT * FROM default.http ORDER BY timestamp DESC LIMIT 3"
-			}
-			result = post(t, "query_logs", with(map[string]any{"raw_sql": nativeQuery, "start_time": start, "end_time": end}))
-			if err := json.Unmarshal(result.StructuredContent, &evidence); err != nil || evidence.RowCount == 0 {
-				t.Fatalf("query_logs = %+v, %v", evidence, err)
-			}
-
-			result = post(t, "get_all_field_dimensions", with(map[string]any{"start_time": start, "end_time": end}))
-			if !strings.Contains(result.text(), "values") {
-				t.Fatalf("field dimensions = %s", result.text())
-			}
-		})
+// runBackendChecks runs the investigation panel's tool flow against one
+// source over the seeded hour.
+func (c *mcpClient) runBackendChecks(t *testing.T, source *models.Source, now time.Time, language, nativeQuery string) {
+	t.Helper()
+	start, mid, end := isoWindow(now)
+	ids := map[string]any{"team_id": c.w.team, "source_id": source.ID}
+	with := func(extra map[string]any) map[string]any {
+		args := maps.Clone(ids)
+		maps.Copy(args, extra)
+		return args
 	}
 
-	// Backend diagnostics stay visible so the model can fix its query.
-	diagnostic := postResult(t, "query_logs", map[string]any{"team_id": w.team, "source_id": chSource.ID,
-		"raw_sql": "SELECT no_such_column FROM default.http LIMIT 1"})
-	if !diagnostic.IsError || !strings.Contains(diagnostic.text(), "no_such_column") || strings.Contains(diagnostic.text(), "internal error") {
-		t.Fatalf("query_logs with a bad column = %q, want the ClickHouse diagnostic", diagnostic.text())
+	// Ported from logchef-mcp TestQueryLogchefQLStructuredEvidence. Four of
+	// the twelve rows are errors.
+	result := c.post(t, "query_logchefql", with(map[string]any{"query": "level=error", "start_time": start, "end_time": end, "limit": 5}))
+	var evidence QueryResult
+	if err := json.Unmarshal(result.StructuredContent, &evidence); err != nil {
+		t.Fatal(err)
+	}
+	if evidence.GeneratedQueryLanguage != language || evidence.TeamID != int(c.w.team) || evidence.RowCount != 4 ||
+		evidence.RowCount != len(evidence.Logs) || evidence.QueryID != "q-test" {
+		t.Fatalf("lost evidence: %+v", evidence)
+	}
+	if result.text() == "" {
+		t.Fatal("missing text fallback")
 	}
 
-	result := post(t, "get_sources", map[string]any{})
+	// The investigation panel's histogram flow: translate, then histogram.
+	// No timezone: the tool documents "default UTC", and ClickHouse builds
+	// full_sql only with one.
+	result = c.post(t, "translate_logchefql", with(map[string]any{"query": "level=error", "start_time": start, "end_time": end}))
+	var translated TranslateResult
+	if err := json.Unmarshal(result.StructuredContent, &translated); err != nil || !translated.Valid {
+		t.Fatalf("translate = %+v, %v", translated, err)
+	}
+	native := translated.GeneratedQuery
+	if language == string(models.QueryLanguageClickHouseSQL) {
+		native = translated.FullSQL
+	}
+	if native == "" {
+		t.Fatalf("translate returned no executable query: %+v", translated)
+	}
+	result = c.post(t, "get_log_histogram", with(map[string]any{"raw_sql": native, "start_time": start, "end_time": end, "window": "10m"}))
+	var histogram HistogramResult
+	if err := json.Unmarshal(result.StructuredContent, &histogram); err != nil || len(histogram.Data) == 0 {
+		t.Fatalf("histogram = %+v, %v", histogram, err)
+	}
+
+	// Ported from logchef-mcp TestCompareWindowsDoesNotReportSampleAsRate.
+	result = c.post(t, "compare_windows", with(map[string]any{"query": "", "window1_start": start, "window1_end": mid,
+		"window2_start": mid, "window2_end": end, "limit": 1}))
+	var comparison CompareWindowsResult
+	if err := json.Unmarshal(result.StructuredContent, &comparison); err != nil {
+		t.Fatal(err)
+	}
+	if comparison.Delta.RowCountPercent != nil || !comparison.Window1.Truncated {
+		t.Fatalf("sample reported as complete comparison: %+v", comparison)
+	}
+
+	result = c.post(t, "get_source_schema", ids)
+	var schema []SchemaColumnResult
+	if err := json.Unmarshal(result.StructuredContent, &schema); err != nil || len(schema) == 0 {
+		t.Fatalf("schema = %+v, %v", schema, err)
+	}
+
+	result = c.post(t, "query_logs", with(map[string]any{"raw_sql": nativeQuery, "start_time": start, "end_time": end}))
+	if err := json.Unmarshal(result.StructuredContent, &evidence); err != nil || evidence.RowCount != 3 {
+		t.Fatalf("query_logs = %+v, %v", evidence, err)
+	}
+
+	result = c.post(t, "get_all_field_dimensions", with(map[string]any{"start_time": start, "end_time": end}))
+	if !strings.Contains(result.text(), "values") {
+		t.Fatalf("field dimensions = %s", result.text())
+	}
+
+	result = c.post(t, "get_sources", map[string]any{})
 	var sources SourcesAggregateResult
 	if err := json.Unmarshal(result.StructuredContent, &sources); err != nil {
 		t.Fatal(err)
 	}
-	connected := 0
-	for _, s := range sources.Sources {
-		if s.IsConnected {
-			connected++
-		}
+	connected := false
+	for i := range sources.Sources {
+		s := &sources.Sources[i]
+		connected = connected || s.ID == int(source.ID) && s.IsConnected
 	}
-	if connected != 2 {
-		t.Fatalf("connected sources = %d, want 2: %+v", connected, sources.Sources)
+	if !connected {
+		t.Fatalf("source %d is not connected: %+v", source.ID, sources.Sources)
 	}
+}
 
-	result = post(t, "top_values", map[string]any{"team_id": w.team, "source_id": chSource.ID, "fields": []string{"method", "missing_field"},
-		"start_time": start, "end_time": end, "limit": 3})
-	var top TopValuesResult
-	if err := json.Unmarshal(result.StructuredContent, &top); err != nil {
-		t.Fatal(err)
-	}
-	if len(top.Fields) != 2 || len(top.Fields[0].Values) == 0 || top.Fields[1].Values != nil {
-		t.Fatalf("top values = %+v", top)
-	}
-
-	var first QueryResult
-	result = post(t, "query_logchefql", map[string]any{"team_id": w.team, "source_id": chSource.ID, "query": "", "start_time": start, "end_time": end, "limit": 1})
-	if err := json.Unmarshal(result.StructuredContent, &first); err != nil || len(first.Logs) != 1 {
-		t.Fatalf("first row = %+v, %v", first, err)
-	}
-	result = post(t, "get_log_context", map[string]any{"team_id": w.team, "source_id": chSource.ID,
-		"timestamp": timestampMillis(t, first.Logs[0]["timestamp"]), "before_limit": 2, "after_limit": 2})
-	if !strings.Contains(result.text(), "target_logs") {
-		t.Fatalf("log context = %s", result.text())
-	}
-
-	if active, admitted := w.admits.counts(); active != 0 || admitted == 0 {
+func (c *mcpClient) checkAdmissions(t *testing.T) {
+	t.Helper()
+	if active, admitted := c.w.admits.counts(); active != 0 || admitted == 0 {
 		t.Fatalf("admission active=%d admitted=%d", active, admitted)
 	}
 }

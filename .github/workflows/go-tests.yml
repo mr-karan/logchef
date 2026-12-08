@@ -107,6 +107,8 @@ jobs:
         run: >-
           go test -race -gcflags='modernc.org/...=-d=checkptr=0' ./internal/logchefql ./internal/core ./internal/server -count=1 -v
           -run '^(TestLogchefQLIdentifiersAndValuesRoundTripVictoriaLogs|TestPreparedQueriesRoundTripVictoriaLogs|TestVictoriaLogsQueryFailureResponse)$'
+      - name: MCP tools against VictoriaLogs
+        run: go test ./internal/mcp/ -run '^TestRealBackendsThroughHTTPHandler$' -count=1 -v
 
   # The Loki provider integration tests (RFC 0011) run against the dev stack's
   # config (auth_enabled, filesystem storage). The image is distroless, so the
@@ -228,6 +230,8 @@ jobs:
         run: >-
           go test -race -gcflags='modernc.org/...=-d=checkptr=0' ./internal/server -count=1 -v
           -run '^(TestClickHouseQueryFailureResponses|TestClickHouseResourceFailureResponses|TestClickHousePreviewClientDisconnect|TestClickHousePreviewContextCancellation|TestExportQueriesClickHouse|TestExportJobCancelledAtShutdown|TestViewActivityCapResponseClickHouse|TestClickHouseFieldValuesWithoutQueryLanguage|TestAuditExportCompleteCountsRows)$'
+      - name: MCP tools against ClickHouse
+        run: go test ./internal/mcp/ -run '^TestRealBackendsThroughHTTPHandler$' -count=1 -v
 
   lint:
     runs-on: ubuntu-latest
