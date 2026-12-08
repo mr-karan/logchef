@@ -96,33 +96,38 @@ func (s *Service) UpdateSource(ctx context.Context, sourceID models.SourceID, re
 		if !result.Changed {
 			// Nothing is written: before and after are one read.
 			after = cloneSource(before)
-		} else {
-			if after, err = writeSourceUpdate(ctx, tx, before, result.Source); err != nil {
-				return err
-			}
-			seq = s.published.take(sourceID, reinit)
+		} else if after, err = writeSourceUpdate(ctx, tx, before, result.Source); err != nil {
+			return err
 		}
+		// Every update takes a number, so its reading of the details below
+		// is ordered against a delete too.
+		seq = s.published.take(sourceID, reinit)
 		if record != nil {
 			return record(tx, before, after)
 		}
 		return nil
 	})
 	if err != nil {
+		s.published.cancel(sourceID, seq)
 		return nil, nil, err
 	}
 
 	if result.Changed {
-		action := keepEntry
-		if reinit {
-			action = reinitEntry
-		}
-		s.publishSource(ctx, provider, cloneSource(after), seq, action)
 		s.invalidateInspectionCache(sourceID)
 	}
-	// Enrichment after the commit cannot undo it, so it only logs.
-	if err := s.populateSource(ctx, provider, after); err != nil {
-		s.log.Warn("failed to read the details of an updated source", "source_id", sourceID, "error", err)
+	action := keepEntry
+	if reinit {
+		action = reinitEntry
 	}
+	// Reading the details goes through the provider entry, which a
+	// provider may fill from the row it is given, so it runs in order with
+	// the publication and is skipped once a newer write, such as a delete,
+	// was applied. It cannot undo the commit, so a failure only logs.
+	s.publishSource(ctx, provider, cloneSource(after), seq, action, func() {
+		if err := s.populateSource(ctx, provider, after); err != nil {
+			s.log.Warn("failed to read the details of an updated source", "source_id", sourceID, "error", err)
+		}
+	})
 	return before, after, nil
 }
 
@@ -183,10 +188,11 @@ func (s *Service) DeleteSource(ctx context.Context, sourceID models.SourceID, re
 		}
 		return nil
 	}); err != nil {
+		s.published.cancel(sourceID, seq)
 		return nil, fmt.Errorf("delete source from database: %w", err)
 	}
 
-	s.publishSource(ctx, provider, deleted, seq, evictEntry)
+	s.publishSource(ctx, provider, deleted, seq, evictEntry, nil)
 	s.invalidateInspectionCache(sourceID)
 	return deleted, nil
 }
