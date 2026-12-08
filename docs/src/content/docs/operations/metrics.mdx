@@ -126,12 +126,14 @@ per-user or per-source labels.
 
 | Metric | Description | Type | Labels |
 |--------|-------------|------|--------|
-| `logchef_audit_events_total` | Audit events by result: `stored` (inserted), `failed` (the insert failed; the `audit` log line has the event), `limited` (the failed sign-in bound kept it out of the table) or `dropped` (a full query queue lost a `query.run` event) | Counter | `result` |
+| `logchef_audit_events_total` | Audit events by result: `stored` (inserted), `failed` (the event could not be stored: an event recorded after its change is still in the `audit` log line, and a change that stores its event in its own transaction rolled back), `limited` (the failed sign-in bound kept it out of the table) or `dropped` (a full query queue lost a `query.run` event) | Counter | `result` |
 | `logchef_audit_redactions_total` | Values the audit serializer replaced with `[redacted]` | Counter | - |
 | `logchef_audit_unstaged_total` | Events whose handler staged no target or no fields. Above zero means a route is missing its audit fields | Counter | - |
+| `logchef_audit_invariant_violations_total` | Changes on a fail-closed route that succeeded without storing their event in the change's transaction. Above zero is a bug; the server logs each one | Counter | - |
 
 **Key Use Cases:**
-- Alert on `increase(logchef_audit_events_total{result="failed"}[5m]) > 0`: events are reaching only the log line
+- Alert on `increase(logchef_audit_events_total{result="failed"}[5m]) > 0`: the audit table is refusing events, so configuration changes are failing with 503 and other events reach only the log line
+- Alert on `increase(logchef_audit_invariant_violations_total[5m]) > 0`: a configuration change succeeded without its event
 - A rising `limited` count is a burst of failed sign-ins, such as credential stuffing
 - Alert on `increase(logchef_audit_events_total{result="dropped"}[5m]) > 0`: the query queue is full and `query.run` events are lost
 
