@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,8 +16,10 @@ import (
 	"time"
 
 	"github.com/mr-karan/logchef/internal/advisor"
+	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/datasource"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -457,72 +460,129 @@ func TestSchemaFindingDismissals(t *testing.T) {
 	}
 }
 
-// TestSchemaFindingDismissalSnapshots dismisses one finding from concurrent
-// requests. Each event's previous reason must be the reason that the write
-// replaced, so in a serial history every reason but the last is replaced
-// exactly once and only the first write replaces nothing.
+// TestSchemaFindingDismissalSnapshots dismisses one finding from 24
+// concurrent requests, twice. Each event's previous reason must be the reason
+// that the write replaced, so in a serial history every committed reason but
+// the last is replaced exactly once.
+//
+// The first round fails nine root-store audit inserts. Before the event moved
+// into the write's transaction, that lost nine events of 24 committed writes
+// (the 24 writes and 15 events once seen under load). Now the root store
+// holds no success event, so all 24 writes commit with 24 events. The second
+// round fails nine inserts inside the transaction: nine writes roll back with
+// 503, and the 15 that commit have exactly 15 events.
 func TestSchemaFindingDismissalSnapshots(t *testing.T) {
 	t.Parallel()
-	e := newOAuthEnvWithConfig(t, testOAuthConfig(), models.UserRoleAdmin)
-	ctx := context.Background()
-	_, src := mkTestTeam(t, e.db, "snapshots", e.user)
-	const finding = "0123456789abcdef"
-	if err := e.db.UpsertSchemaAdvisorReport(ctx, &models.StoredSchemaAdvisorReport{
-		SourceID: src.ID, GeneratedAt: time.Now().UTC(), WindowDays: 30,
-		Report: models.SchemaAdvisorReport{Status: models.AdvisorStatusOK, Inputs: []models.AdvisorInput{}, Findings: []models.SchemaFinding{{ID: finding, Rule: "skip_index_bloom", Evidence: []models.AdvisorEvidence{}, DDL: []string{}}}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	path := advisorPath(src.ID, "/findings/"+finding+"/dismissal")
+	forEachBackend(t, func(t *testing.T, _ string, db store.Store, _ *sql.DB) {
+		e, faults := newFaultyAuditEnv(t, db)
+		ctx := context.Background()
+		src := mkAdvisorSource(t, e)
+		path := adminPath("/sources/%d/advisor/findings/%s/dismissal", src.ID, advisorFinding)
+		const writes, failures = 24, 9
+		action := string(audit.SchemaAdvisorDismissalCreate)
 
-	const writes = 24
-	var wg sync.WaitGroup
-	for i := range writes {
-		wg.Go(func() {
-			resp := e.consentRequest(http.MethodPut, path, e.session, fmt.Sprintf(`{"reason":"r%02d"}`, i), sameOriginJSON)
-			if resp.StatusCode != http.StatusOK {
-				t.Errorf("PUT %d: status %d", i, resp.StatusCode)
+		// round dismisses the finding with one reason per request and
+		// returns the reasons whose request succeeded.
+		round := func(prefix string, wantFailed int) []string {
+			t.Helper()
+			e.reset()
+			var (
+				mu sync.Mutex
+				ok []string
+				wg sync.WaitGroup
+			)
+			failed := 0
+			for i := range writes {
+				reason := fmt.Sprintf("%s%02d", prefix, i)
+				wg.Go(func() {
+					resp := e.do(http.MethodPut, path, fmt.Sprintf(`{"reason":%q}`, reason), e.cookie)
+					mu.Lock()
+					defer mu.Unlock()
+					switch resp.status {
+					case http.StatusOK:
+						ok = append(ok, reason)
+					case http.StatusServiceUnavailable:
+						failed++
+					default:
+						t.Errorf("PUT %s: status %d %s", reason, resp.status, resp.body)
+					}
+				})
 			}
-		})
-	}
-	wg.Wait()
+			wg.Wait()
+			if failed != wantFailed || len(ok) != writes-wantFailed {
+				t.Fatalf("round %s: %d succeeded, %d answered 503; want %d and %d", prefix, len(ok), failed, writes-wantFailed, wantFailed)
+			}
+			return ok
+		}
+		// checkChain checks the success events against the committed
+		// writes, given the reason stored before the round.
+		checkChain := func(committed []string, previous string) string {
+			t.Helper()
+			final, err := e.db.GetSchemaAdvisorDismissal(ctx, src.ID, advisorFinding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(committed, final.Reason) {
+				t.Fatalf("stored reason %q is not one that a successful request wrote", final.Reason)
+			}
+			events, err := e.db.ListAuditEvents(ctx, models.AuditFilter{Ascending: true, Limit: 1000})
+			if err != nil {
+				t.Fatal(err)
+			}
+			replaced := map[string]int{}
+			successes := 0
+			for _, ev := range events {
+				if ev.Action != action || ev.Outcome != models.AuditOutcomeSuccess {
+					continue
+				}
+				successes++
+				var changes struct {
+					Reason struct {
+						From *string `json:"from"`
+					} `json:"reason"`
+				}
+				if err := json.Unmarshal(ev.Changes, &changes); err != nil {
+					t.Fatal(err)
+				}
+				from := "<none>"
+				if changes.Reason.From != nil {
+					from = *changes.Reason.From
+				}
+				replaced[from]++
+			}
+			if successes != len(committed) {
+				t.Fatalf("%d success events for %d committed writes", successes, len(committed))
+			}
+			want := map[string]int{previous: 1}
+			for _, reason := range committed {
+				if reason != final.Reason {
+					want[reason] = 1
+				}
+			}
+			if fmt.Sprint(replaced) != fmt.Sprint(want) {
+				t.Fatalf("previous reasons across events = %v\nwant each replaced reason once: %v", replaced, want)
+			}
+			return final.Reason
+		}
 
-	final, err := e.db.GetSchemaAdvisorDismissal(ctx, src.ID, finding)
-	if err != nil {
-		t.Fatal(err)
-	}
-	events, err := e.db.ListAuditEvents(ctx, models.AuditFilter{Ascending: true, Limit: 100})
-	if err != nil {
-		t.Fatal(err)
-	}
-	replaced := map[string]int{}
-	for _, ev := range events {
-		if ev.Action != "schema_advisor_dismissal.create" {
-			continue
+		faults.arm(auditFault{root: true, action: action, n: failures})
+		final := checkChain(round("a", 0), "<none>")
+		if n := faults.failed(); n != 0 {
+			t.Errorf("round a: %d root inserts of %s ran, want none", n, action)
 		}
-		var changes struct {
-			Reason struct {
-				From *string `json:"from"`
-			} `json:"reason"`
+
+		faults.arm(auditFault{tx: true, action: action, n: failures})
+		checkChain(round("b", failures), final)
+		failureEvents := 0
+		for _, ev := range e.events() {
+			if ev.Action == action && ev.Outcome == models.AuditOutcomeFailure {
+				failureEvents++
+			}
 		}
-		if err := json.Unmarshal(ev.Changes, &changes); err != nil {
-			t.Fatal(err)
+		if failureEvents != failures {
+			t.Errorf("round b stored %d failure events, want %d", failureEvents, failures)
 		}
-		from := "<none>"
-		if changes.Reason.From != nil {
-			from = *changes.Reason.From
-		}
-		replaced[from]++
-	}
-	want := map[string]int{"<none>": 1}
-	for i := range writes {
-		if reason := fmt.Sprintf("r%02d", i); reason != final.Reason {
-			want[reason] = 1
-		}
-	}
-	if fmt.Sprint(replaced) != fmt.Sprint(want) {
-		t.Fatalf("previous reasons across events = %v\nwant each replaced reason once: %v", replaced, want)
-	}
+	})
 }
 
 // TestSchemaAdviceSchedule turns a source's weekly refresh on and off. GET

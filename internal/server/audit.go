@@ -39,6 +39,13 @@ type auditStage struct {
 	skip bool
 	// signInFailure puts the event under failedSignInEventsPerMinute.
 	signInFailure bool
+	// write is set while an auditedWrite runs, so a panic drops what the
+	// rolled-back write staged.
+	write bool
+	// auditErr is the audit failure that rolled the change back; the
+	// middleware answers 503 unless auditAnswered says the handler did.
+	auditErr      error
+	auditAnswered bool
 }
 
 func stagedAudit(c fiber.Ctx) *auditStage {
@@ -231,12 +238,19 @@ func responseStatus(c fiber.Ctx, chainErr error) int {
 // auditMiddleware records one event for each request to a route whose name
 // is a registered action. It records from a deferred function so that a
 // panicking handler still records one failure before recoverMiddleware
-// answers.
+// answers. A change that rolled back for its audit event answers 503.
 func (s *Server) auditMiddleware(c fiber.Ctx) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
+			if st := stagedAudit(c); st != nil && st.write {
+				clearAuditStage(c)
+				st.skip = false
+			}
 			s.recordRouteEvent(c, fiber.StatusInternalServerError)
 			panic(p)
+		}
+		if answerAuditFailure(c, stagedAudit(c)) {
+			err = nil
 		}
 		s.recordRouteEvent(c, responseStatus(c, err))
 	}()
@@ -253,6 +267,10 @@ func (s *Server) recordRouteEvent(c fiber.Ctx, status int) {
 	}
 	ev, ok := s.routeEvent(c, st, status)
 	if !ok {
+		return
+	}
+	if ev.Outcome == models.AuditOutcomeSuccess && mandatoryAuditRoute(c.Method(), c.Route().Path) {
+		s.reportMissingAuditEvent(c, status)
 		return
 	}
 	if st.signInFailure && !s.signInFailureAudit.Allow("sign_in") {

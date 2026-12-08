@@ -19,7 +19,6 @@ import (
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/oauth"
 	"github.com/mr-karan/logchef/internal/store"
-	"github.com/mr-karan/logchef/internal/store/sqlite"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -504,7 +503,7 @@ func TestChangeOwnPasswordRateLimit(t *testing.T) {
 func TestPasswordWritesFailClosedWithoutAudit(t *testing.T) {
 	t.Parallel()
 	e, _ := newPasswordEnv(t,
-		withAuditStore(func(db *sqlite.DB) store.Store { return auditDownStore{Store: db} }),
+		withAuditStore(func(db store.Store) store.Store { return auditDownStore{Store: db} }),
 		withAuditLogLines(),
 	)
 	member := mkLocalUser(t, e, "member@example.com", models.UserRoleMember, "current-password-1")
@@ -596,7 +595,7 @@ func (s *resetBeforeTxStore) WithTx(ctx context.Context, fn func(store.StoreOps)
 func TestLocalLoginRaceWithReset(t *testing.T) {
 	t.Parallel()
 	var racing *resetBeforeTxStore
-	e, _ := newPasswordEnv(t, withAuditStore(func(db *sqlite.DB) store.Store {
+	e, _ := newPasswordEnv(t, withAuditStore(func(db store.Store) store.Store {
 		racing = &resetBeforeTxStore{Store: db}
 		return racing
 	}))
@@ -667,7 +666,7 @@ func TestChangeOwnPasswordRechecksInsideTheTransaction(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var racing *resetBeforeTxStore
-			e, bootstrap := newPasswordEnv(t, withAuditStore(func(db *sqlite.DB) store.Store {
+			e, bootstrap := newPasswordEnv(t, withAuditStore(func(db store.Store) store.Store {
 				racing = &resetBeforeTxStore{Store: db}
 				return racing
 			}))
@@ -708,19 +707,15 @@ func TestCreateWithPasswordHonoursInactiveStatus(t *testing.T) {
 	wantStatus(t, e.login("dormant@example.com", "dormant-pass-1"), http.StatusUnauthorized)
 }
 
-// auditTxDownStore fails audit inserts inside a transaction only, so the
-// middleware can still store the failure event of the rolled-back write.
-type auditTxDownStore struct{ store.Store }
-
-func (s auditTxDownStore) WithTx(ctx context.Context, fn func(store.StoreOps) error) error {
-	return s.Store.WithTx(ctx, func(tx store.StoreOps) error { return fn(auditDownOps{tx}) })
-}
-
 // The failure event of a rolled-back password write must not claim the
 // effects of the write it describes.
 func TestRolledBackPasswordWriteFailureEventHasNoDetail(t *testing.T) {
 	t.Parallel()
-	e, _ := newPasswordEnv(t, withAuditStore(func(db *sqlite.DB) store.Store { return auditTxDownStore{Store: db} }))
+	// Inserts fail inside a transaction only, so the middleware can still
+	// store the failure event of the rolled-back write.
+	faults := &faultyAuditStore{}
+	faults.arm(auditFault{tx: true})
+	e, _ := newPasswordEnv(t, withAuditStore(func(db store.Store) store.Store { faults.Store = db; return faults }))
 	member := mkLocalUser(t, e, "member@example.com", models.UserRoleMember, "current-password-1")
 	memberSession := sessionCookie(t, e.db, member)
 
@@ -767,7 +762,7 @@ func (s *armedBusyStore) WithTx(ctx context.Context, fn func(store.StoreOps) err
 func TestPasswordWritesAnswerBusyWith503(t *testing.T) {
 	t.Parallel()
 	var busy *armedBusyStore
-	e, _ := newPasswordEnv(t, withAuditStore(func(db *sqlite.DB) store.Store {
+	e, _ := newPasswordEnv(t, withAuditStore(func(db store.Store) store.Store {
 		busy = &armedBusyStore{Store: db}
 		return busy
 	}))

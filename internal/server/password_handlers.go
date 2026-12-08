@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"strings"
 
@@ -99,42 +98,13 @@ func (s *Server) hashLocalPassword(c fiber.Ctx, password string) (string, bool) 
 	return hash, true
 }
 
-// passwordEventRecorder stages the route's event through the transaction of
-// the write. stage sets its target and detail from the locked row. After the
-// commit the caller calls publish.
-type passwordEventRecorder struct {
-	s        *Server
-	c        fiber.Ctx
-	status   int
-	batch    *audit.Batch
-	auditErr error
-}
-
-func (r *passwordEventRecorder) record(stage func(before *models.User)) core.PasswordRecorder {
+// passwordEvent stages the route's event from the locked row and stores it
+// through the transaction of the password write.
+func passwordEvent(w *auditedWrite, stage func(before *models.User)) core.PasswordRecorder {
 	return func(tx store.StoreOps, before *models.User) error {
 		stage(before)
-		r.batch = r.s.audit.Batch(tx)
-		r.auditErr = r.s.addRouteEvent(r.c.Context(), r.c, r.batch, r.status)
-		return r.auditErr
+		return w.record(tx)
 	}
-}
-
-// publish writes the log lines after a commit and tells the middleware the
-// event is stored.
-func (r *passwordEventRecorder) publish(ctx context.Context) {
-	r.batch.Publish(ctx)
-	markAuditRecorded(r.c)
-}
-
-// failed reports whether err came from the audit insert, after clearing the
-// staged target, fields and detail of the rolled-back write.
-func (r *passwordEventRecorder) failed(err error) bool {
-	clearAuditStage(r.c)
-	if r.auditErr != nil && errors.Is(err, r.auditErr) {
-		r.s.log.Error("password not changed: audit event not stored", "error", r.auditErr)
-		return true
-	}
-	return false
 }
 
 // sendPasswordWriteError answers the errors that the core password writes
@@ -208,16 +178,16 @@ func (s *Server) handleSetUserPassword(c fiber.Ctx) error {
 		return nil
 	}
 
-	rec := &passwordEventRecorder{s: s, c: c, status: fiber.StatusOK}
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
 	_, err := core.SetUserPassword(c.Context(), s.store, principal, target.ID, hash, s.guardConfigLocalAdmin,
-		rec.record(func(before *models.User) {
+		passwordEvent(w, func(before *models.User) {
 			auditTarget(c, audit.UserTarget(before))
 			auditDetail(c, "initial", before.PasswordHash == "")
 			auditDetail(c, "sessions_revoked", "all")
 		}))
-	if err != nil {
-		if rec.failed(err) {
-			return SendError(c, fiber.StatusServiceUnavailable, msgPasswordAuditFailed)
+	if err := w.done(err); err != nil {
+		if audit.IsError(err) {
+			return sendAuditFailure(c, msgPasswordAuditFailed)
 		}
 		if ok, handled := s.sendPasswordWriteError(c, principal, err); ok {
 			return handled
@@ -225,7 +195,6 @@ func (s *Server) handleSetUserPassword(c fiber.Ctx) error {
 		s.log.Error("failed to set user password", "error", err, "user_id", target.ID)
 		return SendError(c, fiber.StatusInternalServerError, "Error setting password")
 	}
-	rec.publish(c.Context())
 	s.log.Info("user password set by admin", "user_id", target.ID, "actor_id", principal.User.ID)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Password set. The user's sessions have ended."})
 }
@@ -283,26 +252,25 @@ func (s *Server) handleChangeOwnPassword(c fiber.Ctx) error {
 		return nil
 	}
 
-	rec := &passwordEventRecorder{s: s, c: c, status: fiber.StatusOK}
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
 	err := core.ChangeOwnPassword(c.Context(), s.store, user.ID, session.ID, verifiedHash, hash, s.guardConfigLocalAdmin,
-		rec.record(func(before *models.User) {
+		passwordEvent(w, func(before *models.User) {
 			auditTarget(c, audit.UserTarget(before))
 			auditDetail(c, "sessions_revoked", "others")
 		}))
-	if err != nil {
-		return s.sendChangePasswordError(c, rec, user.ID, err)
+	if err := w.done(err); err != nil {
+		return s.sendChangePasswordError(c, user.ID, err)
 	}
-	rec.publish(c.Context())
 	s.log.Info("user changed own password", "user_id", user.ID)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Password changed. Your other sessions have ended."})
 }
 
 // sendChangePasswordError answers a self-service change whose transaction
 // failed.
-func (s *Server) sendChangePasswordError(c fiber.Ctx, rec *passwordEventRecorder, userID models.UserID, err error) error {
+func (s *Server) sendChangePasswordError(c fiber.Ctx, userID models.UserID, err error) error {
 	switch {
-	case rec.failed(err):
-		return SendError(c, fiber.StatusServiceUnavailable, msgPasswordAuditFailed)
+	case audit.IsError(err):
+		return sendAuditFailure(c, msgPasswordAuditFailed)
 	case errors.Is(err, core.ErrPasswordChangedConcurrently):
 		return SendErrorWithType(c, fiber.StatusConflict, err.Error(), models.ConflictErrorType)
 	case errors.Is(err, core.ErrSessionNotFound), errors.Is(err, core.ErrUserNotFound):

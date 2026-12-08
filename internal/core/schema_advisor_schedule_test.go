@@ -88,11 +88,11 @@ func testScheduledSchemaAdvice(t *testing.T, db store.Store) {
 	if err := db.CreateUser(ctx, member); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SetSchemaAdviceSchedule(ctx, db, ds, access.SessionPrincipal(member), on, true); !errors.Is(err, access.ErrGlobalAdminRequired) {
+	if _, err := SetSchemaAdviceSchedule(ctx, db, ds, access.SessionPrincipal(member), on, true, nil); !errors.Is(err, access.ErrGlobalAdminRequired) {
 		t.Fatalf("member turns the schedule on: %v, want ErrGlobalAdminRequired", err)
 	}
 	for _, want := range []bool{false, true} {
-		before, err := SetSchemaAdviceSchedule(ctx, db, ds, p, on, true)
+		before, err := SetSchemaAdviceSchedule(ctx, db, ds, p, on, true, nil)
 		if err != nil || before != want {
 			t.Fatalf("turn on: before %v, err %v; want before %v", before, err, want)
 		}
@@ -164,7 +164,7 @@ func testScheduledSchemaAdvice(t *testing.T, db store.Store) {
 		t.Errorf("run for a deleted source: %v, want jobs.ErrGone", err)
 	}
 
-	if before, err := SetSchemaAdviceSchedule(ctx, db, ds, p, on, false); err != nil || !before {
+	if before, err := SetSchemaAdviceSchedule(ctx, db, ds, p, on, false, nil); err != nil || !before {
 		t.Fatalf("turn off: before %v, err %v; want before true", before, err)
 	}
 	if _, err := db.GetJob(ctx, string(SchemaAdviceRefreshKind), job.Key); !errors.Is(err, models.ErrNotFound) {

@@ -276,6 +276,12 @@ func RecordAuditRedactions(n int) {
 	}
 }
 
+// RecordAuditInvariantViolation counts a change on a route that must store
+// its audit event in the change's transaction and stored none.
+func RecordAuditInvariantViolation() {
+	metrics.GetOrCreateCounter("logchef_audit_invariant_violations_total").Inc()
+}
+
 // RecordAuditUnstaged counts an audit event whose handler staged no target or
 // no fields.
 func RecordAuditUnstaged() {
