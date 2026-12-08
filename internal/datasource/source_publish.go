@@ -139,6 +139,13 @@ func (p *sourcePublisher) publish(id models.SourceID, seq uint64, action publish
 	return true
 }
 
+// newest reports whether seq is still the newest write of id applied.
+func (p *sourcePublisher) newest(id models.SourceID, seq uint64) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.applied[id] == seq
+}
+
 // settle runs after work that reads a source through its provider entry
 // without holding the publication lock, such as reading the source's
 // details. A provider may cache a connection for the source it reads, so

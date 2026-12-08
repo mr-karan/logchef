@@ -441,6 +441,11 @@ func (p *Provider) connectionForSource(source *models.Source) (models.LokiConnec
 	if p.closed {
 		return models.LokiConnectionInfo{}, fmt.Errorf("loki provider is closed")
 	}
+	// An entry installed since the miss, by a newer write's
+	// InitializeSource, describes a newer row than the caller's.
+	if current, ok := p.sources[source.ID]; ok {
+		return current, nil
+	}
 	p.sources[source.ID] = conn
 	return conn, nil
 }
