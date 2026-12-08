@@ -808,3 +808,22 @@ func TestEveryAuditedRouteHasAnAuditPolicy(t *testing.T) {
 		t.Errorf("problems without best-effort routes = %d, want %d", len(got), len(auditBestEffortRoutes))
 	}
 }
+
+// A mandatory route that names no registered action has no event to store,
+// so it fails closed and writes nothing. Not parallel: it changes
+// mandatoryAuditRoutes.
+func TestMandatoryRouteWithoutActionFailsClosed(t *testing.T) {
+	const route = "PUT /test/audit/unnamed"
+	mandatoryAuditRoutes[route] = true
+	t.Cleanup(func() { delete(mandatoryAuditRoutes, route) })
+	e := newAuditRouteEnv(t)
+	e.s.app.Put("/test/audit/unnamed", e.s.requireAuth, func(c fiber.Ctx) error {
+		return e.s.auditedTx(c, fiber.StatusOK, func(tx store.StoreOps) error {
+			return tx.UpsertSetting(c.Context(), "alerts.default_lookback", "45s", "duration", "alerts", "", false)
+		})
+	})
+	wantStatus(t, e.do(http.MethodPut, "/test/audit/unnamed", `{}`, e.cookie), http.StatusServiceUnavailable)
+	if got := lookbackSetting(t, e); got != "<none>" {
+		t.Errorf("setting = %s, want none", got)
+	}
+}
