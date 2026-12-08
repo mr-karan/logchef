@@ -45,6 +45,7 @@ import type { FilterCondition } from "@/api/logchefql";
 import { copyText } from "@/utils/clipboard";
 import { addSelectField, appendCondition, buildCondition, fieldPath, filteredColumns, removeColumnConditions, type FilterOperator } from "@/utils/logchefql/filters";
 import { appendLogsqlFilter, buildLogsqlFilter, logsqlField } from "@/utils/logsql/filters";
+import { logsqlFilterFields } from "@/utils/logsql/fields";
 import { epochMs, toRfc3339 } from "@/utils/timeWindow";
 import { calculateOptimalGranularity } from "@/services/HistogramService";
 import type { CompletionValuesWindow } from "@/composables/useCompletionFieldValues";
@@ -258,6 +259,17 @@ const parsedQuery = computed(() => {
 const queryFields = computed(() => {
   if (!parsedQuery.value.success) return [];
   return parsedQuery.value.meta?.fieldsUsed || [];
+});
+
+// Fields the query on screen filters on, for the Fields sidebar's "In query"
+// group, and the language that names them: LogchefQL reports them when it
+// compiles, and a native LogsQL query is read from its text.
+const sidebarQuery = computed((): { fields: string[]; language: "logchefql" | "logsql" } => {
+  const shown = runs.shown;
+  if (!shown) return { fields: [], language: "logchefql" };
+  if (shown.query.mode === "logchefql") return { fields: queryFields.value, language: "logchefql" };
+  const fields = getNativeQueryLanguageForSource(shown.source) === "logsql" ? logsqlFilterFields(shown.query.text) : [];
+  return { fields, language: "logsql" };
 });
 
 // Use structured data for regex patterns
@@ -976,6 +988,8 @@ const onSaveQueryModalSave = async (formData: SaveQueryFormData, done?: () => vo
             :source-id="currentSourceId ?? undefined"
             :source="sourceDetails"
             :shown-columns="tableShownColumns"
+            :query-fields="sidebarQuery.fields"
+            :query-fields-language="sidebarQuery.language"
             @add-filter="handleAddFieldFilter"
             @add-column="handleAddFieldColumn"
             @remove-column="handleRemoveFieldColumn"

@@ -66,6 +66,15 @@ Values and counts use the selected time range. Loki can cap the lookup window.
 
 When you have an active LogchefQL query, field value counts reflect the matching logs. For example, with `level="error"`, the counts for other fields cover error logs. Loki's preloaded label values use only stream selector matchers.
 
+### Fields in the query
+
+After you run a query, the fields it filters on are listed first, under
+**In query**. For LogchefQL, these are the fields the query compiles with. A
+nested path such as `log.status` lists its column, `log`. For a native LogsQL
+query on VictoriaLogs, they are the field names in front of a `:` in its
+filters and its filter pipes, such as `| filter level:error` or
+`| level:error`; comments and other pipes, such as `fields`, are skipped. The other fields follow in their usual groups.
+
 ### Auto-Refresh
 
 The sidebar automatically updates when you run a query, keeping values in sync with your current view.

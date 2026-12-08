@@ -26,6 +26,8 @@ export interface WindowedEvent {
   cursor?: string;
   complete: boolean;
   message?: string;
+  /** The fields a LogchefQL query compares, on the plan event. */
+  fields_used?: string[];
 }
 export { StreamHTTPError as WindowedHTTPError } from './eventStream';
 

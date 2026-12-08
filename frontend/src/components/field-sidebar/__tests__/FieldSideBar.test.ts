@@ -273,3 +273,78 @@ it('toggles a field between adding its column and hiding it', async () => {
     host.remove()
   }
 })
+
+it('lists the fields the query filters on first, under In query', async () => {
+  vi.spyOn(sourcesApi, 'getFieldValues').mockImplementation(async (_team, _source, fieldName, fieldType) => ({
+    status: 'success',
+    data: { field_name: fieldName, field_type: fieldType, is_low_cardinality: false, values: [], total_distinct: 0 },
+  }))
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const state = reactive({
+    fields: [
+      { name: 'host', type: 'String' },
+      { name: 'level', type: 'String' },
+      { name: 'log', type: 'String' },
+      { name: 'service', type: 'String' },
+    ],
+    queryFields: ['service', 'log.status'] as string[],
+  })
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const app = createApp({ render: () => h(FieldSideBar, { fields: state.fields, expanded: true, sourceId: 1, teamId: 1, queryFields: state.queryFields }) })
+  app.use(pinia)
+  app.use(i18n)
+  const groupFields = (id: string) => [...host.querySelectorAll(`[data-field-group="${id}"] [data-slot="collapsible"]`)]
+    .map(row => row.textContent ?? '')
+  try {
+    app.mount(host)
+    await flush()
+    const groups = [...host.querySelectorAll<HTMLElement>('[data-field-group]')].map(group => group.dataset.fieldGroup)
+    expect(groups[0]).toBe('query')
+    expect(host.querySelector('[data-field-group="query"]')?.textContent).toContain('In query')
+    // A nested path such as log.status brings its top-level column.
+    const inQuery = groupFields('query')
+    expect(inQuery).toHaveLength(2)
+    expect(inQuery.some(text => text.includes('service'))).toBe(true)
+    expect(inQuery.some(text => text.includes('log'))).toBe(true)
+    // A field appears once, in the In query group only.
+    expect(host.querySelectorAll('[data-slot="collapsible"]')).toHaveLength(4)
+
+    state.queryFields = []
+    await flush()
+    expect(host.querySelector('[data-field-group="query"]')).toBeNull()
+  } finally {
+    app.unmount()
+    host.remove()
+  }
+})
+
+it('matches LogsQL query fields by their whole name', async () => {
+  vi.spyOn(sourcesApi, 'getFieldValues').mockImplementation(async (_team, _source, fieldName, fieldType) => ({
+    status: 'success',
+    data: { field_name: fieldName, field_type: fieldType, is_low_cardinality: false, values: [], total_distinct: 0 },
+  }))
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const fields = [
+    { name: 'http', type: 'String' },
+    { name: 'http.method', type: 'String' },
+    { name: 'level', type: 'String' },
+  ]
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const app = createApp({ render: () => h(FieldSideBar, { fields, expanded: true, sourceId: 1, teamId: 1, queryFields: ['http.method'], queryFieldsLanguage: 'logsql' }) })
+  app.use(pinia)
+  app.use(i18n)
+  try {
+    app.mount(host)
+    await flush()
+    const inQuery = [...host.querySelectorAll('[data-field-group="query"] [data-slot="collapsible"]')].map(row => row.textContent ?? '')
+    expect(inQuery).toHaveLength(1)
+    expect(inQuery[0]).toContain('http.method')
+  } finally {
+    app.unmount()
+    host.remove()
+  }
+})

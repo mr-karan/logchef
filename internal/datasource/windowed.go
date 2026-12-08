@@ -73,6 +73,9 @@ type WindowedEvent struct {
 	Cursor   string             `json:"cursor,omitempty"`
 	Complete bool               `json:"complete"`
 	Message  string             `json:"message,omitempty"`
+	// FieldsUsed lists the fields a LogchefQL query compares, on the plan
+	// event only.
+	FieldsUsed []string `json:"fields_used,omitempty"`
 }
 
 type WindowedProvider interface {

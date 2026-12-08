@@ -690,6 +690,8 @@
   "query.filterExample": "Filtre logs, por exemplo {example}",
   "query.logsQLExample": "Digite uma consulta LogsQL, por exemplo {example}",
   "query.logQLExample": "Digite uma consulta LogQL, ex.: {example}",
+  "fields.query.label": "Na consulta",
+  "fields.query.description": "Campos usados pelo filtro atual.",
   "fields.core.label": "Campos principais",
   "fields.context.label": "Campos de contexto",
   "fields.filterable.label": "Campos filtráveis",

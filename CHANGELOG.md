@@ -55,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Right-click a table header to hide its column. In the Fields sidebar, each
   field has a column toggle that adds it to the table or hides it, and stays
   highlighted while the table shows it.
+- The Fields sidebar lists the fields the query on screen filters on first, in
+  an "In query" group. LogchefQL reports them when it compiles, and a native
+  LogsQL query is read from its text.
 
 ### Changed
 

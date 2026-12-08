@@ -16,8 +16,9 @@ interface SearchSnapshot {
   sourceId: number;
   request: WindowedRequest;
   histogram: boolean;
-  // The rows found so far: after each page, and once a search that found none ends.
-  onRows: (rows: LogRow[], stats: QueryStats | null) => void;
+  // The rows found so far: after each page, and once a search that found none
+  // ends, with the fields a LogchefQL query compares.
+  onRows: (rows: LogRow[], stats: QueryStats | null, fieldsUsed: string[]) => void;
 }
 /** A Load older, a Skip of the slow window, or a Retry of one window. */
 export type Paging = 'older' | 'skip' | { retry: WindowCoverage };
@@ -41,6 +42,7 @@ export function createWindowedSession(snapshot: SearchSnapshot) {
   let countsStarted = false;
   let rangeExhausted = false;
   let stats: QueryStats | null = null;
+  let fieldsUsed: string[] = [];
 
   const searchedWindows = computed(() => coverage.value.filter(w => w.search === 'complete' || w.search === 'partial').length);
   const total = computed(() => histogram.value.reduce((sum, bucket) => sum + bucket.log_count, 0));
@@ -77,7 +79,7 @@ export function createWindowedSession(snapshot: SearchSnapshot) {
 
   function publishRows() {
     const rows = [...rowsByWindow.entries()].sort(([a], [b]) => a - b).flatMap(([, rows]) => rows);
-    snapshot.onRows(markRaw(rows), stats);
+    snapshot.onRows(markRaw(rows), stats, fieldsUsed);
   }
 
   function publishCounts() {
@@ -91,6 +93,7 @@ export function createWindowedSession(snapshot: SearchSnapshot) {
   }
 
   function applyEvent(event: WindowedEvent, count: boolean, retry: boolean, advanceRetry = false) {
+    if (event.type === 'plan' && !count && event.fields_used) fieldsUsed = event.fields_used;
     if (event.type === 'plan' && event.windows) {
       initializeCoverage(event.windows);
       if (!count && !retry && event.cursor) cursor.value = event.cursor;
