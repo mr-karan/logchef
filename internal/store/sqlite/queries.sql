@@ -2520,6 +2520,12 @@ DELETE FROM notification_deliveries
 WHERE status IN ('sent', 'failed', 'unknown')
   AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', CAST(sqlc.arg(age_modifier) AS TEXT));
 
+-- name: PruneProducerDeliveries :execrows
+DELETE FROM notification_deliveries
+WHERE producer = sqlc.arg(producer)
+  AND status IN ('sent', 'failed', 'unknown')
+  AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', CAST(sqlc.arg(age_modifier) AS TEXT));
+
 -- name: RecordDestinationDelivery :exec
 UPDATE notification_destinations
 SET last_delivery_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),

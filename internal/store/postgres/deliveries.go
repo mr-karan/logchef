@@ -113,6 +113,14 @@ func (s *Store) PruneDeliveries(ctx context.Context, age time.Duration) (int64, 
 	return n, nil
 }
 
+func (s *Store) PruneProducerDeliveries(ctx context.Context, producer string, age time.Duration) (int64, error) {
+	n, err := s.q.PruneProducerDeliveries(ctx, sqlc.PruneProducerDeliveriesParams{Producer: producer, AgeSeconds: age.Seconds()})
+	if err != nil {
+		return 0, fmt.Errorf("error pruning %s deliveries: %w", producer, err)
+	}
+	return n, nil
+}
+
 func (s *Store) RecordDestinationDelivery(ctx context.Context, id models.DestinationID, status models.DeliveryStatus, errText string) error {
 	err := s.q.RecordDestinationDelivery(ctx, sqlc.RecordDestinationDeliveryParams{Status: text(string(status)), LastError: text(errText), ID: int64(id)})
 	if err != nil {

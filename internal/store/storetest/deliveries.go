@@ -31,6 +31,7 @@ func RunDeliveries(t *testing.T, open Opener, hooks LeaseHooks) {
 	t.Run("Cancel", func(t *testing.T) { testCancelDeliveries(t, open(t), open(t)) })
 	t.Run("Summaries", func(t *testing.T) { testDeliverySummaries(t, open(t)) })
 	t.Run("Prune", func(t *testing.T) { testPruneDeliveries(t, open(t)) })
+	t.Run("PruneProducer", func(t *testing.T) { testPruneProducerDeliveries(t, open(t)) })
 	t.Run("OverLimitMessageStartsFailed", func(t *testing.T) { testOverLimitMessage(t, open(t)) })
 	t.Run("TwoDrainsSendEachRowOnce", func(t *testing.T) { testTwoDrains(t, open(t), open(t)) })
 }
@@ -257,6 +258,30 @@ func testPruneDeliveries(t *testing.T, s store.Store) {
 	}
 	if n, err := s.PruneDeliveries(ctx, 0); err != nil || n < 1 {
 		t.Fatalf("PruneDeliveries = %d, %v; want the sent row deleted", n, err)
+	}
+	if _, err := s.GetDelivery(ctx, rows[0].ID); !models.IsNotFound(err) {
+		t.Errorf("sent row after pruning: %v, want not found", err)
+	}
+	if _, err := s.GetDelivery(ctx, rows[1].ID); err != nil {
+		t.Errorf("pending row pruned: %v", err)
+	}
+}
+
+func testPruneProducerDeliveries(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	rows := sentAndRetrying(t, s, "3")
+	time.Sleep(20 * time.Millisecond)
+	if _, err := s.PruneProducerDeliveries(ctx, "other", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PruneProducerDeliveries(ctx, "test", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetDelivery(ctx, rows[0].ID); err != nil {
+		t.Fatalf("a sent row of another producer, or younger than the age, was pruned: %v", err)
+	}
+	if n, err := s.PruneProducerDeliveries(ctx, "test", 0); err != nil || n < 1 {
+		t.Fatalf("PruneProducerDeliveries = %d, %v; want the sent row deleted", n, err)
 	}
 	if _, err := s.GetDelivery(ctx, rows[0].ID); !models.IsNotFound(err) {
 		t.Errorf("sent row after pruning: %v, want not found", err)

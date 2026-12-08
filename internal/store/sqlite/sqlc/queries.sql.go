@@ -7199,6 +7199,26 @@ func (q *Queries) PruneExpiredQueryShares(ctx context.Context, expiresAt time.Ti
 	return err
 }
 
+const pruneProducerDeliveries = `-- name: PruneProducerDeliveries :execrows
+DELETE FROM notification_deliveries
+WHERE producer = ?1
+  AND status IN ('sent', 'failed', 'unknown')
+  AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', CAST(?2 AS TEXT))
+`
+
+type PruneProducerDeliveriesParams struct {
+	Producer    string `json:"producer"`
+	AgeModifier string `json:"age_modifier"`
+}
+
+func (q *Queries) PruneProducerDeliveries(ctx context.Context, arg PruneProducerDeliveriesParams) (int64, error) {
+	result, err := q.exec(ctx, q.pruneProducerDeliveriesStmt, pruneProducerDeliveries, arg.Producer, arg.AgeModifier)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const pruneQueryHistoryForUser = `-- name: PruneQueryHistoryForUser :exec
 DELETE FROM query_history
 WHERE id IN (
