@@ -70,6 +70,20 @@ jobs:
   # services: block. The tag is pinned (not :latest) to keep runs reproducible.
   victorialogs-integration:
     runs-on: ubuntu-latest
+    # ClickHouse serves only the MCP step, which also checks one world that
+    # holds a source on each backend.
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.8.2.7
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: '1'
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     env:
       LOGCHEF_TEST_VICTORIALOGS_URL: http://localhost:9428
     steps:
@@ -107,7 +121,9 @@ jobs:
         run: >-
           go test -race -gcflags='modernc.org/...=-d=checkptr=0' ./internal/logchefql ./internal/core ./internal/server -count=1 -v
           -run '^(TestLogchefQLIdentifiersAndValuesRoundTripVictoriaLogs|TestPreparedQueriesRoundTripVictoriaLogs|TestVictoriaLogsQueryFailureResponse)$'
-      - name: MCP tools against VictoriaLogs
+      - name: MCP tools against VictoriaLogs and ClickHouse together
+        env:
+          LOGCHEF_TEST_CLICKHOUSE_ADDR: localhost:9000
         run: go test ./internal/mcp/ -run '^TestRealBackendsThroughHTTPHandler$' -count=1 -v
 
   # The Loki provider integration tests (RFC 0011) run against the dev stack's
