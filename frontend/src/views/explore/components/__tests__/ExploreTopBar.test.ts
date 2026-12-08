@@ -1,6 +1,6 @@
 import { createApp, nextTick } from "vue";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { i18n } from "@/i18n";
 import { sourcesApi, type Source } from "@/api/sources";
 import { useExploreStore } from "@/stores/explore";
@@ -13,6 +13,11 @@ const shownSource: Source = {
   ttl_days: 30, created_at: "", updated_at: "", is_connected: true,
 };
 
+beforeEach(() => {
+  vi.spyOn(sourcesApi, "listTeamSources").mockResolvedValue({ status: "success", data: [shownSource] });
+  vi.spyOn(sourcesApi, "getTeamSource").mockResolvedValue({ status: "success", data: shownSource });
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
@@ -24,8 +29,6 @@ it.each([
 ])("copies the shown query during a pending pick to $teamId/$sourceId", async selection => {
   const pinia = createPinia();
   setActivePinia(pinia);
-  vi.spyOn(sourcesApi, "listTeamSources").mockResolvedValue({ status: "success", data: [shownSource] });
-  vi.spyOn(sourcesApi, "getTeamSource").mockResolvedValue({ status: "success", data: shownSource });
   useExploreStore().open({ teamId: 1, sourceId: 3, content: {
     kind: "query", mode: "logchefql", text: 'service="checkout"', window: { kind: "relative", spec: "1h" }, limit: 100,
   } });
