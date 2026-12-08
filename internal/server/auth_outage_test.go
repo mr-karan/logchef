@@ -105,7 +105,7 @@ func TestCallbackIDPFailures(t *testing.T) {
 			req.AddCookie(&http.Cookie{Name: stateCookieName, Value: state})
 			req.AddCookie(&http.Cookie{Name: nonceCookieName, Value: "test-browser-secret"})
 			req.AddCookie(&http.Cookie{Name: verifierCookieName, Value: "test-pkce-verifier"})
-			resp, err := app.Test(req)
+			resp, err := doTest(app, req)
 			if err != nil {
 				t.Fatal(err)
 			}

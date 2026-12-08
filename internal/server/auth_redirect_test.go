@@ -80,7 +80,7 @@ func TestRedirectToFrontendAuthErrors(t *testing.T) {
 				app.Get("/callback", func(c fiber.Ctx) error {
 					return s.redirectToFrontend(c, "/logs/explore", loginErr)
 				})
-				resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/callback", http.NoBody))
+				resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/callback", http.NoBody))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -135,7 +135,7 @@ func TestRedirectToFrontendRejectsOpenRedirect(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			resp, err := newApp(tc.path).Test(httptest.NewRequest(http.MethodGet, "/go", http.NoBody))
+			resp, err := doTest(newApp(tc.path), httptest.NewRequest(http.MethodGet, "/go", http.NoBody))
 			if err != nil {
 				t.Fatalf("app.Test: %v", err)
 			}
@@ -182,7 +182,7 @@ func TestHandleCallbackErrors(t *testing.T) {
 			if tc.cookie != "" {
 				req.AddCookie(&http.Cookie{Name: stateCookieName, Value: tc.cookie})
 			}
-			resp, err := app.Test(req)
+			resp, err := doTest(app, req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -233,7 +233,7 @@ func TestCallbackTokenFailureLogsOnce(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: stateCookieName, Value: state})
 	req.AddCookie(&http.Cookie{Name: nonceCookieName, Value: "test-browser-secret"})
 	req.AddCookie(&http.Cookie{Name: verifierCookieName, Value: "test-pkce-verifier"})
-	resp, err := app.Test(req)
+	resp, err := doTest(app, req)
 	if err != nil {
 		t.Fatal(err)
 	}

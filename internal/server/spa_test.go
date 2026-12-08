@@ -46,7 +46,7 @@ func newSPATestServer(t *testing.T, frontendURL string) *Server {
 
 func getSPA(t *testing.T, s *Server, path string) (status int, body string) {
 	t.Helper()
-	resp, err := s.app.Test(httptest.NewRequest(http.MethodGet, path, http.NoBody))
+	resp, err := doTest(s.app, httptest.NewRequest(http.MethodGet, path, http.NoBody))
 	if err != nil {
 		t.Fatalf("GET %s: %v", path, err)
 	}
@@ -178,7 +178,7 @@ func requestSPA(t *testing.T, s *Server, path string, headers map[string]string)
 			req.Header.Set(name, value)
 		}
 	}
-	resp, err := s.app.Test(req)
+	resp, err := doTest(s.app, req)
 	if err != nil {
 		t.Fatalf("GET %s: %v", path, err)
 	}

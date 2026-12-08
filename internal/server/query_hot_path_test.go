@@ -37,7 +37,7 @@ func TestQuerySkipsSourcePreflight(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"query_text":"*"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(env.cookie)
-	resp, err := env.s.app.Test(req)
+	resp, err := doTest(env.s.app, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestQueryDisconnectedSourceError(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"query_text":"SELECT 1"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(env.cookie)
-	resp, err := env.s.app.Test(req)
+	resp, err := doTest(env.s.app, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestQueryDoesNotWaitForSourceStatus(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"query_text":"*"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(env.cookie)
-	resp, err := env.s.app.Test(req)
+	resp, err := doTest(env.s.app, req)
 	if err != nil {
 		t.Fatalf("query waited for the blocked status check: %v", err)
 	}

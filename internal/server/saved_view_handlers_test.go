@@ -8,9 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/gofiber/fiber/v3"
 
 	"github.com/mr-karan/logchef/pkg/models"
 )
@@ -320,7 +317,7 @@ func TestSavedViewTokenScopes(t *testing.T) {
 	get := func(token string) int {
 		req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
 		req.Header.Set("Authorization", "Bearer "+token)
-		resp, err := w.env.s.app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
+		resp, err := doTest(w.env.s.app, req)
 		if err != nil {
 			t.Fatal(err)
 		}

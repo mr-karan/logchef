@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
-
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -57,7 +55,7 @@ func postBacktest(t *testing.T, s *Server, cookie *http.Cookie, body string) bac
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/alerts/backtest", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(cookie)
-	resp, err := s.app.Test(req, fiber.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+	resp, err := doTest(s.app, req)
 	if err != nil {
 		t.Fatal(err)
 	}

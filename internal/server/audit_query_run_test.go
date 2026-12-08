@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
-
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/datasource"
@@ -298,7 +296,7 @@ func TestAuditQueryRunRecordsQueryEndingAtShutdown(t *testing.T) {
 	req.AddCookie(e.cookie)
 	answered := make(chan error, 1)
 	go func() {
-		resp, err := e.s.app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
+		resp, err := doTest(e.s.app, req)
 		if err == nil {
 			err = resp.Body.Close()
 		}

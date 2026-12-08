@@ -72,7 +72,7 @@ func TestSessionRejectedAfterDeactivation(t *testing.T) {
 	app := newSessionTestServer(t, db)
 
 	// Active user + live session => authorized.
-	resp, err := app.Test(reqWithSession(string(sess.ID)))
+	resp, err := doTest(app, reqWithSession(string(sess.ID)))
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestSessionRejectedAfterDeactivation(t *testing.T) {
 	}
 
 	// Next request with the same cookie => 401.
-	resp2, err := app.Test(reqWithSession(string(sess.ID)))
+	resp2, err := doTest(app, reqWithSession(string(sess.ID)))
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestSessionRejectedForInactiveUserWithLiveSession(t *testing.T) {
 	}
 
 	app := newSessionTestServer(t, db)
-	resp, err := app.Test(reqWithSession(string(sess.ID)))
+	resp, err := doTest(app, reqWithSession(string(sess.ID)))
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestSessionRejectedForServiceAccount(t *testing.T) {
 	}
 
 	app := newSessionTestServer(t, db)
-	resp, err := app.Test(reqWithSession(string(sess.ID)))
+	resp, err := doTest(app, reqWithSession(string(sess.ID)))
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}

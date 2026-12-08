@@ -180,7 +180,7 @@ func doAuthzRequest(t *testing.T, s *Server, method, path, body string, auth fun
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	auth(req)
-	resp, err := s.app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
+	resp, err := doTest(s.app, req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
@@ -327,7 +327,7 @@ func TestRequireTokenScopeDeniesUnknownAuthMethod(t *testing.T) {
 			}, s.requireTokenScope(models.TokenScopeLogsRead), func(c fiber.Ctx) error {
 				return c.SendStatus(fiber.StatusNoContent)
 			})
-			resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+			resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
 			if err != nil {
 				t.Fatalf("app.Test: %v", err)
 			}

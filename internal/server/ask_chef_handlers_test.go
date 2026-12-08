@@ -16,8 +16,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
-
 	"github.com/mr-karan/logchef/internal/ai"
 	"github.com/mr-karan/logchef/internal/askchef"
 	"github.com/mr-karan/logchef/internal/clickhouse"
@@ -176,7 +174,7 @@ func (e *askChefEnv) post(session, contentType string, body []byte) (turnRespons
 	if session != "" {
 		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: session})
 	}
-	resp, err := e.srv.app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
+	resp, err := doTest(e.srv.app, req)
 	if err != nil {
 		return turnResponse{}, err
 	}
@@ -520,7 +518,7 @@ func TestMetaReportsAskChef(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newAskChefEnv(t, askChefConfig(tc.model), tc.chat)
-			resp, err := env.srv.app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/meta", http.NoBody))
+			resp, err := doTest(env.srv.app, httptest.NewRequest(http.MethodGet, "/api/v1/meta", http.NoBody))
 			if err != nil {
 				t.Fatal(err)
 			}

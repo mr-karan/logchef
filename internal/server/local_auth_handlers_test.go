@@ -35,7 +35,7 @@ func TestHandleLocalLoginGating(t *testing.T) {
 		t.Parallel()
 		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"email":"a@example.com","password":"x-y-z-12345"}`))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := newApp(false).Test(req)
+		resp, err := doTest(newApp(false), req)
 		if err != nil {
 			t.Fatalf("app.Test: %v", err)
 		}
@@ -49,7 +49,7 @@ func TestHandleLocalLoginGating(t *testing.T) {
 		t.Parallel()
 		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"email":"a@example.com"}`))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := newApp(true).Test(req)
+		resp, err := doTest(newApp(true), req)
 		if err != nil {
 			t.Fatalf("app.Test: %v", err)
 		}
@@ -77,7 +77,7 @@ func TestHandleLocalLoginEmailLength(t *testing.T) {
 				}
 				req := httptest.NewRequest(http.MethodPost, "/login", bytes.NewReader(body))
 				req.Header.Set("Content-Type", "application/json")
-				resp, err := app.Test(req, fiber.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+				resp, err := doTest(app, req)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -179,7 +179,7 @@ func TestSessionCookieAttributes(t *testing.T) {
 			}
 			req := httptest.NewRequest(http.MethodPost, "/login", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
-			resp, err := app.Test(req, fiber.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+			resp, err := doTest(app, req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -198,7 +198,7 @@ func TestSessionCookieAttributes(t *testing.T) {
 
 			req = httptest.NewRequest(http.MethodPost, "/logout", http.NoBody)
 			req.AddCookie(set)
-			resp, err = app.Test(req)
+			resp, err = doTest(app, req)
 			if err != nil {
 				t.Fatal(err)
 			}

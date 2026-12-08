@@ -79,7 +79,7 @@ func TestAuthRateLimitTrustsOnlyConfiguredProxy(t *testing.T) {
 			for i, forwarded := range []string{"198.51.100.10", "203.0.113.20"} {
 				req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/login", http.NoBody)
 				req.Header.Set("X-Forwarded-For", forwarded)
-				resp, err := s.app.Test(req)
+				resp, err := doTest(s.app, req)
 				if err != nil {
 					t.Fatal(err)
 				}

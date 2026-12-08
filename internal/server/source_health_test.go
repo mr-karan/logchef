@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
-
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -40,7 +38,7 @@ func TestSourceListHandlersCachedHealth(t *testing.T) {
 			req.AddCookie(env.cookie)
 			before := health.Load()
 			started := time.Now()
-			resp, err := env.s.app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
+			resp, err := doTest(env.s.app, req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +97,7 @@ func TestSingleSourceHandlerKeepsLiveHealth(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/teams/%d/sources/%d", env.team, env.vlSource)
 	req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
 	req.AddCookie(env.cookie)
-	resp, err := env.s.app.Test(req)
+	resp, err := doTest(env.s.app, req)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -58,7 +58,7 @@ func (e *auditRouteEnv) doBearer(path, token string) auditResp {
 	e.t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := e.s.app.Test(req)
+	resp, err := doTest(e.s.app, req)
 	if err != nil {
 		e.t.Fatal(err)
 	}

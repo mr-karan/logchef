@@ -146,7 +146,7 @@ func TestHandleTailLogsInvalidParams(t *testing.T) {
 	t.Run("invalid source ID returns 400", func(t *testing.T) {
 		t.Parallel()
 		req := httptest.NewRequest(http.MethodGet, "/teams/1/sources/notanumber/logs/tail", http.NoBody)
-		resp, err := app.Test(req)
+		resp, err := doTest(app, req)
 		if err != nil {
 			t.Fatalf("app.Test: %v", err)
 		}
@@ -159,7 +159,7 @@ func TestHandleTailLogsInvalidParams(t *testing.T) {
 	t.Run("invalid team ID returns 400", func(t *testing.T) {
 		t.Parallel()
 		req := httptest.NewRequest(http.MethodGet, "/teams/notanumber/sources/1/logs/tail", http.NoBody)
-		resp, err := app.Test(req)
+		resp, err := doTest(app, req)
 		if err != nil {
 			t.Fatalf("app.Test: %v", err)
 		}
@@ -191,7 +191,7 @@ func TestResolveTailQueryRejectsRawSQL(t *testing.T) {
 		return nil
 	})
 
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/probe?query=SELECT%201&query_language=clickhouse-sql", http.NoBody))
+	resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/probe?query=SELECT%201&query_language=clickhouse-sql", http.NoBody))
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}

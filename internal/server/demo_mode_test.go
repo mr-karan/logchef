@@ -59,7 +59,7 @@ func TestEnforceDemoReadOnly(t *testing.T) {
 			app.Use(s.enforceDemoReadOnly)
 			app.Add([]string{tt.method}, "/*", func(c fiber.Ctx) error { return c.SendStatus(http.StatusNoContent) })
 
-			resp, err := app.Test(httptest.NewRequest(tt.method, tt.path, http.NoBody))
+			resp, err := doTest(app, httptest.NewRequest(tt.method, tt.path, http.NoBody))
 			if err != nil {
 				t.Fatalf("app.Test: %v", err)
 			}
@@ -88,7 +88,7 @@ func TestEnforceDemoReadOnlyDisabled(t *testing.T) {
 	app.Use(s.enforceDemoReadOnly)
 	app.Post("/api/v1/dashboards", func(c fiber.Ctx) error { return c.SendStatus(http.StatusNoContent) })
 
-	resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/api/v1/dashboards", http.NoBody))
+	resp, err := doTest(app, httptest.NewRequest(http.MethodPost, "/api/v1/dashboards", http.NoBody))
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestEnforceDemoReadOnlyAllowsTrustedProvisioning(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/dashboards", http.NoBody)
 	req.Header.Set(demoProvisioningTokenHeader, "private-bootstrap-token")
-	resp, err := app.Test(req)
+	resp, err := doTest(app, req)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestEnforceDemoReadOnlyRejectsWrongProvisioningToken(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/dashboards", http.NoBody)
 	req.Header.Set(demoProvisioningTokenHeader, "wrong-token")
-	resp, err := app.Test(req)
+	resp, err := doTest(app, req)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestDemoReadOnlyDoesNotExposeSharedQueryHistory(t *testing.T) {
 		return s.handleListQueryHistory(c)
 	})
 
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/me/query-history", http.NoBody))
+	resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/api/v1/me/query-history", http.NoBody))
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}

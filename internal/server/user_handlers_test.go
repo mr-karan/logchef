@@ -176,7 +176,7 @@ func TestCreateTokenRejectsOtherAuthMethods(t *testing.T) {
 				app.Post("/:userID/tokens", handler)
 				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"name":"child","scopes":["logs:read"]}`))
 				req.Header.Set("Content-Type", "application/json")
-				resp, err := app.Test(req)
+				resp, err := doTest(app, req)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -433,7 +433,7 @@ func TestAdminAccountHandlersRejectMissingUsers(t *testing.T) {
 			req := httptest.NewRequest(tc.method, "/api/v1/admin"+tc.path, strings.NewReader(`{}`))
 			req.Header.Set("Content-Type", "application/json")
 			req.AddCookie(cookie)
-			resp, err := s.app.Test(req)
+			resp, err := doTest(s.app, req)
 			if err != nil {
 				t.Fatalf("app.Test: %v", err)
 			}
@@ -480,7 +480,7 @@ func TestAdminListAllTeamMembershipsHTTP(t *testing.T) {
 	t.Run("session returns all memberships sorted with managed flag", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/team-memberships", http.NoBody)
 		req.AddCookie(sessionCookie(t, s.store, admin))
-		resp, err := s.app.Test(req)
+		resp, err := doTest(s.app, req)
 		if err != nil {
 			t.Fatal(err)
 		}

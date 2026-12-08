@@ -157,7 +157,7 @@ type testResponse struct {
 
 func testRequest(t *testing.T, app *fiber.App, req *http.Request) *testResponse {
 	t.Helper()
-	resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
+	resp, err := doTest(app, req)
 	if err != nil {
 		t.Fatalf("app.Test %s %s: %v", req.Method, req.URL, err)
 	}

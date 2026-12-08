@@ -53,7 +53,7 @@ func TestTokenAuthenticationCoalescesBlockedWrites(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/me", http.NoBody)
 		req.Header.Set("Authorization", "Bearer "+token.Token)
 		start := time.Now()
-		resp, err := srv.app.Test(req)
+		resp, err := doTest(srv.app, req)
 		if err != nil {
 			t.Fatal(err)
 		}

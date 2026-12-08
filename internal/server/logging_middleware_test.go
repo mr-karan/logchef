@@ -169,7 +169,7 @@ func TestFailureLogsExcludeCredentials(t *testing.T) {
 			const token = "secret-failure-path-token"
 			const code = "secret-failure-query-code"
 			path := "/logging-failures/" + token + "?code=" + code
-			resp, err := app.Test(httptest.NewRequest(http.MethodGet, path, http.NoBody))
+			resp, err := doTest(app, httptest.NewRequest(http.MethodGet, path, http.NoBody))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -229,7 +229,7 @@ func TestRequestLogsRetainRedactedRoutes(t *testing.T) {
 			db := newServerTestDB(t)
 			s := New(ServerOptions{Config: &config.Config{}, SQLite: db, Audit: testAuditRecorder(t, db), Logger: logger, FS: http.Dir(t.TempDir())})
 			t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
-			resp, err := s.app.Test(httptest.NewRequest(http.MethodGet, tt.path, http.NoBody))
+			resp, err := doTest(s.app, httptest.NewRequest(http.MethodGet, tt.path, http.NoBody))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -298,7 +298,7 @@ func TestAuthMiddlewareRedactsSessionCookies(t *testing.T) {
 			logs.Reset()
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/settings", http.NoBody)
 			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookie})
-			resp, err := s.app.Test(req)
+			resp, err := doTest(s.app, req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -327,7 +327,7 @@ func TestUnmatchedErrorHandlerLogsRetainRedactedRoute(t *testing.T) {
 	s := New(ServerOptions{Config: &config.Config{}, SQLite: db, Audit: testAuditRecorder(t, db), Logger: logger, FS: http.Dir(t.TempDir())})
 	t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
 	const secret = "unmatched-secret-path-segment"
-	resp, err := s.app.Test(httptest.NewRequest(http.MethodPost, "/unknown/"+secret, http.NoBody))
+	resp, err := doTest(s.app, httptest.NewRequest(http.MethodPost, "/unknown/"+secret, http.NoBody))
 	if err != nil {
 		t.Fatal(err)
 	}
