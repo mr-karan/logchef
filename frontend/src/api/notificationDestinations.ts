@@ -26,6 +26,15 @@ export interface NotificationDestination {
   created_by?: number;
   created_at: string;
   updated_at: string;
+  // The latest delivery. A sent one may carry an error: an Alertmanager destination
+  // names the URLs that refused an alert another accepted.
+  last_delivery?: DestinationDelivery;
+}
+
+export interface DestinationDelivery {
+  at: string;
+  status: "sent" | "failed" | "unknown";
+  error?: string;
 }
 
 // A blank secret on update keeps the stored one.
@@ -39,8 +48,11 @@ export interface DestinationRequest {
   is_active?: boolean;
 }
 
-// A saved destination is tested by id; a webhook may try another payload version before it is saved.
-export type DestinationTestRequest = { id: number; config?: Pick<DestinationConfig, "payload_version"> } | DestinationRequest;
+// A saved destination is tested by id with its stored secret: a webhook may try another payload
+// version, and an Alertmanager destination its edited URLs, labels and auth, before they are saved.
+export type DestinationTestRequest =
+  | { id: number; config?: Pick<DestinationConfig, "payload_version" | "urls" | "labels" | "auth"> }
+  | DestinationRequest;
 
 export interface DestinationTestResult {
   target: string;
