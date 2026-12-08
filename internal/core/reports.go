@@ -520,8 +520,18 @@ func UpdateReport(ctx context.Context, db store.Store, p access.Principal, id mo
 		return nil, nil, err
 	}
 	r.ID = existing.ID
-	before = &SavedReport{Report: existing, Recipients: held}
 	change := func(tx store.StoreOps) error {
+		// writeReport holds the report's job row, which every report
+		// write takes first, so this is the state the update replaces.
+		current, err := reloadReport(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		currentRecipients, err := tx.ListReportRecipients(ctx, id)
+		if err != nil {
+			return fmt.Errorf("listing recipients of report %d: %w", id, err)
+		}
+		before = &SavedReport{Report: current, Recipients: currentRecipients}
 		if err := tx.UpdateReport(ctx, r); err != nil {
 			return err
 		}
@@ -573,9 +583,13 @@ func DeleteReport(ctx context.Context, db store.Store, p access.Principal, id mo
 	if err != nil {
 		return nil, err
 	}
-	// The job row first, as in writeReport.
+	// The job row first, as in writeReport; the report read after it is the
+	// row the delete removes.
 	err = db.WithTx(ctx, func(tx store.StoreOps) error {
 		if err := reports.DeleteJob(ctx, tx, id); err != nil {
+			return err
+		}
+		if r, err = reloadReport(ctx, tx, id); err != nil {
 			return err
 		}
 		if err := tx.DeleteReport(ctx, id); err != nil {
@@ -652,11 +666,18 @@ func ClaimReport(ctx context.Context, db store.Store, p access.Principal, id mod
 	if !claimable {
 		return nil, nil, fmt.Errorf("%w: the report has an active owner", ErrReportForbidden)
 	}
-	after, err = writeReport(ctx, db, r, nil, func(tx store.StoreOps) error { return tx.ClaimReport(ctx, id, p.User.ID) }, func(tx store.StoreOps, after *models.Report) error {
+	var claimed *models.Report
+	after, err = writeReport(ctx, db, r, nil, func(tx store.StoreOps) error {
+		var err error
+		if claimed, err = reloadReport(ctx, tx, id); err != nil {
+			return err
+		}
+		return tx.ClaimReport(ctx, id, p.User.ID)
+	}, func(tx store.StoreOps, after *models.Report) error {
 		if record == nil {
 			return nil
 		}
-		return record(tx, r, after)
+		return record(tx, claimed, after)
 	})
 	switch {
 	case errors.Is(err, models.ErrReportOwned):
@@ -666,7 +687,7 @@ func ClaimReport(ctx context.Context, db store.Store, p access.Principal, id mod
 	case err != nil:
 		return nil, nil, fmt.Errorf("claiming report %d: %w", id, err)
 	}
-	return r, after, nil
+	return claimed, after, nil
 }
 
 // userCanViewReportSource reports whether u can view the report's source:
