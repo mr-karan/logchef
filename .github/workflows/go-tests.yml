@@ -26,10 +26,15 @@ jobs:
   test:
     runs-on: ubuntu-latest
     # Postgres service so the store conformance suite runs against BOTH backends
-    # (SQLite via temp files, Postgres via this service).
+    # (SQLite via temp files, Postgres via this service), on each supported
+    # Postgres major version.
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['17-alpine', '18-alpine']
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_USER: logchef
           POSTGRES_PASSWORD: logchef
