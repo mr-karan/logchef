@@ -254,3 +254,42 @@ func TestReportExternalSettingsLeaveAnEmptyTable(t *testing.T) {
 		t.Errorf("settings after migrating a fresh database = %+v, %v; want none", settings, err)
 	}
 }
+
+// TestAIModelUpgrade applies every migration before move_ai_model_off_gpt4o
+// and records them as applied, seeds AI settings, then lets postgres.New run
+// the rest.
+func TestAIModelUpgrade(t *testing.T) {
+	const version = 34
+	for _, c := range storetest.AIModelUpgradeCases {
+		t.Run(c.Name, func(t *testing.T) {
+			dsn := postgrestest.DSN(t)
+			ctx := context.Background()
+			conn, err := pgx.Connect(ctx, dsn)
+			if err != nil {
+				t.Fatalf("connect: %v", err)
+			}
+			defer func() { _ = conn.Close(ctx) }()
+
+			if _, err := conn.Exec(ctx, `CREATE TABLE schema_migrations (
+				version BIGINT PRIMARY KEY,
+				applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+			)`); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range upMigrationsBefore(t, version) {
+				if _, err := conn.Exec(ctx, readMigration(t, name)); err != nil {
+					t.Fatalf("apply %s: %v", name, err)
+				}
+			}
+			if _, err := conn.Exec(ctx, `INSERT INTO schema_migrations (version) SELECT generate_series(1, $1::bigint)`, version-1); err != nil {
+				t.Fatal(err)
+			}
+			for _, query := range c.Seed {
+				if _, err := conn.Exec(ctx, query); err != nil {
+					t.Fatalf("seed: %v\n%s", err, query)
+				}
+			}
+			storetest.CheckAIModelUpgrade(t, opener(dsn)(t), c)
+		})
+	}
+}

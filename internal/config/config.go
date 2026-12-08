@@ -15,6 +15,8 @@ import (
 	"github.com/knadh/koanf/providers/env/v2"
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
+
+	"github.com/mr-karan/logchef/internal/ai"
 )
 
 // Config represents the application configuration
@@ -222,6 +224,10 @@ type ServerConfig struct {
 	// this origin; the issuer, token endpoint and resources stay on
 	// PublicURL. Optional; defaults to PublicURL.
 	BrowserURL string `koanf:"browser_url"`
+	// CheckUpdates makes a stable release build ask updates.logchef.app for
+	// the latest release about once a day and show newer ones to global
+	// admins. Read at startup. Defaults to true.
+	CheckUpdates bool `koanf:"check_updates"`
 }
 
 // IsSecureCookie returns whether cookies should have the Secure flag set.
@@ -421,7 +427,7 @@ type AIConfig struct {
 	Region string `koanf:"region"`
 	// OpenAI API key (used by the openai provider).
 	APIKey string `koanf:"api_key"`
-	// Model to use for AI SQL generation (default: gpt-4o)
+	// Model to use for AI SQL generation (default: gpt-6-luna for the openai provider)
 	Model string `koanf:"model"`
 	// MaxTokens is the maximum number of tokens to generate (default: 1024)
 	MaxTokens int `koanf:"max_tokens"`
@@ -429,8 +435,11 @@ type AIConfig struct {
 	Temperature float32 `koanf:"temperature"`
 	// ReasoningEffort tunes how much a reasoning-capable model thinks before
 	// answering: "none", "low", "medium", "high", "xhigh" or "max". Empty leaves
-	// the model default. Only honored by the bedrock provider, and only by models
-	// that support it (e.g. openai.gpt-5.6-*); other models reject the parameter.
+	// the model default. The bedrock provider sends a set value to any model;
+	// only reasoning-capable ones (e.g. openai.gpt-5.6-*) accept it. The openai
+	// provider sends it only to reasoning models (gpt-5*, gpt-6*, o1*, o3*, o4*,
+	// after any "provider/" prefix) and then omits the temperature unless it is
+	// "none". With it empty, the default model on OpenAI's API gets "none".
 	ReasoningEffort string `koanf:"reasoning_effort"`
 	// Enabled indicates whether AI features are enabled
 	Enabled bool `koanf:"enabled"`
@@ -485,6 +494,7 @@ const (
 	defaultServerHost         = "0.0.0.0"
 	defaultHTTPServerTimeout  = 15 * time.Minute
 	defaultServerSecureCookie = true
+	defaultServerCheckUpdates = true
 	defaultDatabaseDriver     = "sqlite"
 	defaultSQLitePath         = "local.db"
 	defaultLoggingLevel       = "info"
@@ -503,7 +513,7 @@ const (
 
 	defaultAIEnabled     = true
 	defaultAIBaseURL     = "https://api.openai.com/v1"
-	defaultAIModel       = "gpt-4o"
+	defaultAIModel       = ai.DefaultOpenAIModel
 	defaultAIMaxTokens   = 1024
 	defaultAITemperature = 0.1
 
@@ -573,8 +583,8 @@ var defaultExportFormats = []string{"csv", "ndjson"}
 
 var defaultOIDCScopes = []string{"openid", "email", "profile"}
 
-// ValidReasoningEfforts are the effort levels Bedrock accepts for
-// reasoning-capable models.
+// ValidReasoningEfforts are the effort levels accepted for reasoning-capable
+// models on OpenAI and Bedrock.
 var ValidReasoningEfforts = []string{"none", "low", "medium", "high", "xhigh", "max"}
 
 // Load reads case-insensitive TOML schema keys and LOGCHEF_ environment overrides.
@@ -933,7 +943,7 @@ func validateConfig(cfg *Config) error { //nolint:gocyclo // config validation i
 	}
 
 	// Validate AI configuration: the bedrock provider needs an AWS region and an
-	// explicit model id. The default model ("gpt-4o") is only valid for OpenAI;
+	// explicit model id. The default model (gpt-6-luna) is only valid for OpenAI;
 	// Bedrock model ids look like "anthropic.claude-3-5-sonnet-20241022-v2:0", so
 	// fail fast rather than sending an invalid id on the first Converse call.
 	if cfg.AI.Enabled && cfg.AI.Provider == "bedrock" {
@@ -945,7 +955,7 @@ func validateConfig(cfg *Config) error { //nolint:gocyclo // config validation i
 		}
 	}
 
-	// A misspelled reasoning effort is only rejected by Bedrock at request time,
+	// A misspelled reasoning effort is only rejected by the API at request time,
 	// which would surface as a broken AI assistant long after startup.
 	if cfg.AI.Enabled && cfg.AI.ReasoningEffort != "" && !slices.Contains(ValidReasoningEfforts, cfg.AI.ReasoningEffort) {
 		return fmt.Errorf("ai.reasoning_effort must be one of %v, got %q", ValidReasoningEfforts, cfg.AI.ReasoningEffort)
@@ -989,6 +999,7 @@ func defaultConfig() Config {
 			HTTPServerTimeout: defaultHTTPServerTimeout,
 			SecureCookie:      &secureCookie,
 			ProxyHeader:       defaultProxyHeader,
+			CheckUpdates:      defaultServerCheckUpdates,
 		},
 		OIDC:     OIDCConfig{Scopes: slices.Clone(defaultOIDCScopes)},
 		Database: DatabaseConfig{Driver: defaultDatabaseDriver},
@@ -1087,7 +1098,7 @@ func defaultConfig() Config {
 func normalize(k *koanf.Koanf, cfg *Config) { //nolint:gocyclo // flat per-key table
 	cfg.Database.Driver = strings.ToLower(strings.TrimSpace(cfg.Database.Driver))
 
-	// Default the model to gpt-4o only for the OpenAI provider — "gpt-4o" is not
+	// Default the model only for the OpenAI provider — the OpenAI model is not
 	// a valid Bedrock model id, so leaving it empty lets validateConfig fail fast
 	// and require an explicit Bedrock model id.
 	if !k.Exists("ai.model") && cfg.AI.Provider != "bedrock" {

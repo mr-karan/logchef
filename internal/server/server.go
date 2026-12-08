@@ -25,6 +25,7 @@ import (
 	"github.com/mr-karan/logchef/internal/metrics"
 	"github.com/mr-karan/logchef/internal/oauth"
 	"github.com/mr-karan/logchef/internal/store"
+	"github.com/mr-karan/logchef/internal/updatecheck"
 	"github.com/mr-karan/logchef/pkg/models"
 
 	"github.com/gofiber/contrib/v3/swaggo"
@@ -83,8 +84,12 @@ type Server struct {
 	askChefTurns  askChefTurns
 	audit         *audit.Recorder
 	reports       *core.ReportRunner
+	updates       *updatecheck.Checker // nil when release checks are off
 
 	localLoginLimiter *auth.LoginRateLimiter
+	// passwordChangeLimiter bounds self-service password changes per client
+	// IP and per account, as localLoginLimiter bounds sign-ins.
+	passwordChangeLimiter *auth.LoginRateLimiter
 	// signInFailureAudit bounds the failed sign-in events that reach the
 	// audit table, the only events an unauthenticated caller can cause.
 	signInFailureAudit *auth.WindowLimiter
@@ -243,6 +248,7 @@ func New(opts ServerOptions) *Server {
 	s.signInFailureAudit = auth.NewGlobalWindowLimiter(time.Minute, failedSignInEventsPerMinute)
 	if opts.Config.Auth.Local.Enabled {
 		s.localLoginLimiter = auth.NewLoginRateLimiter(time.Minute, 10, 5)
+		s.passwordChangeLimiter = auth.NewLoginRateLimiter(time.Minute, 10, 5)
 	}
 
 	indexHTML, err := loadIndexHTML(opts.FS, opts.Config.Server.BasePath(), opts.Version)
@@ -255,6 +261,7 @@ func New(opts ServerOptions) *Server {
 	// first and still records its failure.
 	app.Use(s.auditMiddleware)
 	s.askChef = s.newAskChef(opts.AskChefChat)
+	s.updates = newUpdateChecker(opts.Config, opts.Version, opts.Logger)
 	s.reports = s.newReportRunner(opts)
 
 	s.reapInterruptedExportJobs(s.exportOwner)
@@ -356,6 +363,8 @@ func (s *Server) setupRoutes() {
 	api.Get("/me/teams", s.requireAuth, s.requireTokenScope(models.TokenScopeTeamsRead), s.handleListCurrentUserTeams)
 	api.Get("/me/preferences", s.requireAuth, s.requireTokenScope(models.TokenScopeProfileRead), s.handleGetUserPreferences)
 	api.Put("/me/preferences", s.requireAuth, s.requireTokenScope(models.TokenScopeProfileWrite), s.handleUpdateUserPreferences)
+	// Browser session only: the change keeps the calling session and ends the rest.
+	api.Put("/me/password", s.requireSession, s.requireSessionOrigin, s.handleChangeOwnPassword).Name(string(audit.UserPasswordChange))
 	api.Get("/me/query-history", s.requireAuth, s.requireTokenScope(models.TokenScopeLogsRead), s.handleListQueryHistory)
 
 	// Share links for ad hoc queries. Share payload access is still scoped by
@@ -378,10 +387,11 @@ func (s *Server) setupRoutes() {
 	admin := api.Group("/admin", s.requireAuth, s.requireAdmin)
 	// User Management
 	admin.Get("/users", s.requireTokenScope(models.TokenScopeUsersRead), s.handleListUsers)
-	admin.Post("/users", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleCreateUser).Name(string(audit.UserCreate))
+	admin.Post("/users", s.requireTokenScope(models.TokenScopeUsersWrite), s.requireSessionOrigin, s.handleCreateUser).Name(string(audit.UserCreate))
 	admin.Get("/users/:userID", s.requireTokenScope(models.TokenScopeUsersRead), s.handleGetUser)
 	admin.Put("/users/:userID", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleUpdateUser).Name(string(audit.UserUpdate))
 	admin.Delete("/users/:userID", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleDeleteUser).Name(string(audit.UserDelete))
+	admin.Post("/users/:userID/password", s.requireTokenScope(models.TokenScopeUsersWrite), s.requireSessionOrigin, s.handleSetUserPassword).Name(string(audit.UserPasswordSet))
 	admin.Get("/service-accounts", s.requireTokenScope(models.TokenScopeUsersRead), s.handleListServiceAccounts)
 	admin.Post("/service-accounts", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleCreateServiceAccount).Name(string(audit.ServiceAccountCreate))
 	admin.Delete("/service-accounts/:userID", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleDeleteServiceAccount).Name(string(audit.ServiceAccountDelete))
@@ -442,6 +452,9 @@ func (s *Server) setupRoutes() {
 	admin.Put("/settings/:key", s.requireTokenScope(models.TokenScopeSettingsWrite), s.handleUpdateSetting).Name(string(audit.SettingUpdate))
 	admin.Delete("/settings/:key", s.requireTokenScope(models.TokenScopeSettingsWrite), s.handleDeleteSetting).Name(string(audit.SettingDelete))
 	admin.Post("/settings/test-email", s.requireSession, s.requireAlertsEnabled, s.handleTestEmail).Name(string(audit.SettingTest))
+
+	// Release check: the cached result only, for the Admin overview notice.
+	admin.Get("/update-status", s.requireSession, s.handleGetUpdateStatus)
 
 	// --- Team Routes (Access controlled by team membership) ---
 	// Regular users can view teams they belong to, team admins can manage membership and linked sources
@@ -701,6 +714,7 @@ func (s *Server) Start() error {
 	}
 	s.listener = listener
 	s.backgroundMu.Unlock()
+	s.startUpdateChecker()
 	return s.app.Listener(listener, fiber.ListenConfig{DisableStartupMessage: true})
 }
 

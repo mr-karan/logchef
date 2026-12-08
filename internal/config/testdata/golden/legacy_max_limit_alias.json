@@ -8,7 +8,8 @@
     "TrustedProxies": null,
     "ProxyHeader": "X-Forwarded-For",
     "PublicURL": "",
-    "BrowserURL": ""
+    "BrowserURL": "",
+    "CheckUpdates": true
   },
   "Database": {
     "Driver": "sqlite"
@@ -75,7 +76,7 @@
     "Provider": "",
     "Region": "",
     "APIKey": "",
-    "Model": "gpt-4o",
+    "Model": "gpt-6-luna",
     "MaxTokens": 1024,
     "Temperature": 0.1,
     "ReasoningEffort": "",

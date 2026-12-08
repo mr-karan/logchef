@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { useBaseStore } from "./base";
 import type { User } from "@/types";
-import { usersApi, type UpdateUserRequest } from "@/api/users";
+import { usersApi, type CreateUserRequest, type UpdateUserRequest } from "@/api/users";
 import { computed } from "vue";
 import { i18n } from "@/i18n";
 
@@ -47,11 +47,7 @@ export const useUsersStore = defineStore("users", () => {
     });
   }
 
-  async function createUser(data: {
-    email: string;
-    full_name: string;
-    role: "admin" | "member";
-  }) {
+  async function createUser(data: CreateUserRequest) {
     return await state.callApi({
       apiCall: () => usersApi.createUser(data),
       successMessage: i18n.global.t("access.userCreated"),

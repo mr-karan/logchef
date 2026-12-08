@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mr-karan/logchef/internal/ai"
 )
 
 // baseConfig is a minimal config that passes all the non-database validation,
@@ -125,6 +127,34 @@ func TestLoad_DemoReadOnlyIsOptIn(t *testing.T) {
 	}
 	if !cfg.Demo.ReadOnly {
 		t.Fatal("demo.read_only = false, want true")
+	}
+}
+
+func TestLoad_CheckUpdates(t *testing.T) {
+	clearLogchefEnv(t)
+	for _, tc := range []struct {
+		name, toml, env string
+		want            bool
+	}{
+		{name: "default", want: true},
+		{name: "toml false", toml: "\n[server]\ncheck_updates = false\n", want: false},
+		{name: "toml true", toml: "\n[server]\ncheck_updates = true\n", want: true},
+		{name: "env false", env: "false", want: false},
+		{name: "env false over toml true", toml: "\n[server]\ncheck_updates = true\n", env: "false", want: false},
+		{name: "env true over toml false", toml: "\n[server]\ncheck_updates = false\n", env: "true", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env != "" {
+				t.Setenv("LOGCHEF_SERVER__CHECK_UPDATES", tc.env)
+			}
+			cfg, err := Load(writeConfig(t, tc.toml))
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.Server.CheckUpdates != tc.want {
+				t.Errorf("server.check_updates = %v, want %v", cfg.Server.CheckUpdates, tc.want)
+			}
+		})
 	}
 }
 
@@ -333,7 +363,7 @@ func TestLoad_BedrockRequiresRegionAndModel(t *testing.T) {
 	if _, err := Load(writeConfig(t, "\n[ai]\nenabled = true\nprovider = \"bedrock\"\n")); err == nil {
 		t.Fatal("expected error: bedrock provider with no region")
 	}
-	// region set but model missing → error (gpt-4o default is invalid for bedrock).
+	// region set but model missing → error (the OpenAI default model is invalid for bedrock).
 	if _, err := Load(writeConfig(t, "\n[ai]\nenabled = true\nprovider = \"bedrock\"\nregion = \"us-east-1\"\n")); err == nil {
 		t.Fatal("expected error: bedrock provider with no model")
 	}
@@ -341,6 +371,42 @@ func TestLoad_BedrockRequiresRegionAndModel(t *testing.T) {
 	extra := "\n[ai]\nenabled = true\nprovider = \"bedrock\"\nregion = \"us-east-1\"\nmodel = \"anthropic.claude-3-5-sonnet-20241022-v2:0\"\n"
 	if _, err := Load(writeConfig(t, extra)); err != nil {
 		t.Fatalf("valid bedrock config should load: %v", err)
+	}
+}
+
+func TestLoad_AIModelDefaultsToGPT6Luna(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "\n[ai]\nenabled = true\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	// The openai provider sends reasoning_effort "none" only for
+	// ai.DefaultOpenAIModel, so the config default must be that model.
+	if cfg.AI.Model != ai.DefaultOpenAIModel || ai.DefaultOpenAIModel != "gpt-6-luna" {
+		t.Errorf("ai.model = %q, want gpt-6-luna (ai.DefaultOpenAIModel = %q)", cfg.AI.Model, ai.DefaultOpenAIModel)
+	}
+	if cfg.AI.ReasoningEffort != "" || cfg.AI.Temperature != 0.1 {
+		t.Errorf("reasoning_effort = %q, temperature = %v; want empty and 0.1", cfg.AI.ReasoningEffort, cfg.AI.Temperature)
+	}
+
+	cfg, err = Load(writeConfig(t, "\n[ai]\nenabled = true\nmodel = \"gpt-4o\"\n"))
+	if err != nil {
+		t.Fatalf("Load with a pinned model: %v", err)
+	}
+	if cfg.AI.Model != "gpt-4o" {
+		t.Errorf("ai.model = %q, want the pinned gpt-4o", cfg.AI.Model)
+	}
+}
+
+func TestLoad_AIReasoningEffortForOpenAI(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "\n[ai]\nenabled = true\nprovider = \"openai\"\nreasoning_effort = \"medium\"\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.AI.ReasoningEffort != "medium" {
+		t.Errorf("reasoning_effort = %q, want medium", cfg.AI.ReasoningEffort)
+	}
+	if _, err := Load(writeConfig(t, "\n[ai]\nenabled = true\nreasoning_effort = \"minimal\"\n")); err == nil {
+		t.Error("Load accepted reasoning_effort = \"minimal\", which GPT-6 Luna does not support")
 	}
 }
 

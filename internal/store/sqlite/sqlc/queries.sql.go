@@ -2033,6 +2033,21 @@ func (q *Queries) DeleteUserSessions(ctx context.Context, userID int64) error {
 	return err
 }
 
+const deleteUserSessionsExcept = `-- name: DeleteUserSessionsExcept :exec
+DELETE FROM sessions WHERE user_id = ? AND id <> ?
+`
+
+type DeleteUserSessionsExceptParams struct {
+	UserID int64  `json:"user_id"`
+	ID     string `json:"id"`
+}
+
+// Delete all sessions for a user except one (the caller's current session)
+func (q *Queries) DeleteUserSessionsExcept(ctx context.Context, arg DeleteUserSessionsExceptParams) error {
+	_, err := q.exec(ctx, q.deleteUserSessionsExceptStmt, deleteUserSessionsExcept, arg.UserID, arg.ID)
+	return err
+}
+
 const enqueueDelivery = `-- name: EnqueueDelivery :execrows
 
 INSERT INTO notification_deliveries (

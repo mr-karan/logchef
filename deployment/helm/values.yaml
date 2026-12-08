@@ -90,6 +90,10 @@ logchef:
     server:
       host: "0.0.0.0"
       port: 8125
+      # Daily check of updates.logchef.app for a new stable release, shown on
+      # the Admin overview. Each replica checks on its own. Set false to opt
+      # out. See README.md, "Update checks".
+      check_updates: true
     sqlite:
       path: /data/local.db
     oidc:
@@ -122,7 +126,7 @@ logchef:
     ai:
       enabled: false
       provider: openai
-      model: gpt-4o
+      model: gpt-6-luna
       # base_url: ""       # optional override
       # region: ""         # required for bedrock
       # Do not set api_key here — use logchef.ai.existingSecret + LOGCHEF_AI__API_KEY.

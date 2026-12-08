@@ -84,6 +84,19 @@ func (db *DB) DeleteUserSessions(ctx context.Context, userID models.UserID) erro
 	return nil
 }
 
+// DeleteUserSessionsExcept removes all of a user's sessions except keep.
+func (db *DB) DeleteUserSessionsExcept(ctx context.Context, userID models.UserID, keep models.SessionID) error {
+	err := db.writeQueries.DeleteUserSessionsExcept(ctx, sqlc.DeleteUserSessionsExceptParams{
+		UserID: int64(userID),
+		ID:     string(keep),
+	})
+	if err != nil {
+		db.log.Error("failed to delete other user sessions from db", "error", err, "user_id", userID)
+		return fmt.Errorf("error deleting user sessions: %w", err)
+	}
+	return nil
+}
+
 // CountUserSessions returns the number of currently active (non-expired) sessions for a user.
 func (db *DB) CountUserSessions(ctx context.Context, userID models.UserID) (int, error) {
 

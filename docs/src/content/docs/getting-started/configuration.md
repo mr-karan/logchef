@@ -68,6 +68,10 @@ public_url = ""
 # Origin that browsers use for the OAuth sign-in pages, when it differs from
 # public_url. Optional. Same rules as public_url. Unset means public_url.
 browser_url = ""
+
+# Check for a new stable release about once a day (default: true).
+# See "Update checks and privacy" below.
+check_updates = true
 ```
 
 `public_url` is separate from `frontend_url`. `frontend_url` builds links in the UI and can include a subpath. `public_url` is the OAuth issuer. [Logchef OAuth](#logchef-oauth) does not work under a subpath.
@@ -82,6 +86,105 @@ a `0.0.0.0/0` wildcard fail startup.
 
 To run Logchef under a subpath such as `https://example.com/logchef/`, refer to
 [Reverse Proxy](/operations/reverse-proxy/#under-a-subpath).
+
+## Update checks and privacy
+
+Logchef checks for new stable releases about once a day. When a newer release
+exists, global admins see a notice on the **Admin overview** page with a link
+to its release notes. Logchef never downloads or installs anything.
+
+### What Logchef sends
+
+Logchef sends one HTTPS `GET` request, over HTTP/1.1, to:
+
+```
+https://updates.logchef.app/v1/latest.json
+```
+
+The request has these headers and no others:
+
+- `Host: updates.logchef.app`.
+- `User-Agent: Logchef/<version>`, the version that is running. For example,
+  `Logchef/2.9.0`.
+- `Accept: application/json`.
+- `Connection: close`. Each check opens a new connection.
+
+The request has no query string and no body.
+
+If you set `HTTPS_PROXY`, Logchef first sends a `CONNECT` request for
+`updates.logchef.app:443` to your proxy. Only your proxy receives this
+request. It has Go's default `User-Agent`. If the proxy URL contains a user
+name and password, it also has a `Proxy-Authorization` header with them. The
+`GET` request then goes through the encrypted tunnel with only the headers
+above.
+
+### What Logchef never sends
+
+Logchef does not send the feed an installation ID, a user ID, a hostname, an
+instance URL, the OS or CPU architecture, logs, queries, counts of users or
+sources, cookies, or credentials.
+
+### When Logchef checks
+
+- The first check happens at a random time 10 to 20 minutes after the server
+  starts to listen.
+- After that, Logchef checks every 24 hours, plus or minus up to 1 hour.
+- Logchef sends at most one request per check and does not retry a failed
+  check. It waits for the next scheduled check.
+- Each server process checks on its own. Two replicas send two requests.
+
+Only release builds check. Development builds, prereleases, snapshot builds,
+and images built without a version do not.
+
+### What happens with the answer
+
+The feed returns one JSON object, for example `{"version":"v2.9.1"}`. Logchef
+compares this version with its own version. It makes the release notes link
+to the official GitHub repository itself. The feed does not supply links or
+instructions.
+
+Logchef keeps the last answer in memory for up to 72 hours. It does not store
+the answer in the database. The admin page reads this cached answer through
+`GET /api/v1/admin/update-status`. Opening the page never sends a request to
+the feed.
+
+### Who sees the request
+
+Cloudflare serves the feed. Cloudflare sees the IP address that connects,
+which is the egress address of your server or proxy. The maintainers use
+Cloudflare's aggregate traffic statistics to gauge how many servers run
+Logchef. These statistics can include the version in the `User-Agent`.
+
+### Turn off update checks
+
+Set `check_updates = false` in the `[server]` section:
+
+```toml
+[server]
+check_updates = false
+```
+
+Or set the environment variable:
+
+```bash
+LOGCHEF_SERVER__CHECK_UPDATES=false
+```
+
+With the Helm chart, set `logchef.config.server.check_updates: false`.
+
+Logchef reads this setting only at startup. Restart Logchef after you change
+it. To make sure that a new server never sends a request, set it before the
+first start.
+
+### Network access
+
+To get release notices, Logchef needs outbound HTTPS (port 443) to
+`updates.logchef.app`. Logchef uses the `HTTPS_PROXY` and `NO_PROXY`
+environment variables. It verifies the TLS certificate and does not follow
+redirects. It reads at most 16 KiB of the answer.
+
+Air-gapped servers start and run normally. A failed check writes one debug log
+line and has no effect on the health endpoint.
 
 ## Database Configuration
 
@@ -281,6 +384,69 @@ login page shows an email/password form (and the SSO button too, if OIDC is
 also configured). The bootstrap admin is created (or its password updated)
 on every startup, so rotating the password is just a config change + restart.
 The login endpoint is rate limited per IP and per email.
+
+#### Passwords for other users
+
+With local auth enabled, a global admin can give any user a password, and
+users can change their own:
+
+- **New user:** Access → People → **Add user** has optional **Password** and
+  **Confirm password** fields. Leave them empty for a user who signs in with
+  SSO only.
+- **Existing user:** the row menu's **Set password** sets or replaces the
+  password, after a confirmation. This ends every session the user has.
+- **Your own password:** **Settings → Password** asks for the current password.
+  The change signs out your other browsers and devices and keeps the session
+  you made it from. Admins change their own password here too, not from the
+  user list. Users who have no password (SSO only) cannot set one themselves.
+
+Passwords need at least 10 characters and at most 72 bytes, the bcrypt input
+limit. Most non-Latin characters take 2 to 4 bytes. A longer password is
+rejected, never truncated. Logchef stores only the bcrypt hash and never
+returns it.
+
+Neither a reset nor a change revokes the user's API tokens. If they may be
+compromised, the user deletes them in **Settings → Profile**.
+
+The bootstrap admin from `admin_email` is the exception: startup overwrites its
+password from `admin_password` on every restart, so the UI and API refuse to
+change it. Rotate it in the config and restart.
+
+Other details:
+
+- A password lets its holder sign in as the user, so setting one, when you
+  create a user or later, needs an admin's browser session or an admin's API
+  token with the `*` scope. A `users:write` token can still create users
+  without a password.
+- The self-service change needs a browser session, so an API token cannot call
+  it. It has the same limits as sign-in, 5 attempts per account and 10 per IP
+  per minute, counted separately from sign-in attempts. A wrong current
+  password gets the same error every time.
+- The password endpoints, and user creation, accept only
+  `Content-Type: application/json`. With [Logchef OAuth](#logchef-oauth)
+  on, browser calls must also come from `server.browser_url` (or
+  `server.public_url`).
+- Each write checks the user again under a row lock. A self-service change
+  that races an admin reset or another change fails with `409` and leaves the
+  winning password in place. A sign-in that checked a password just before a
+  reset does not get a session.
+- Declarative provisioning does not manage passwords. A provisioned user can
+  be given a password in the same way.
+- With local auth off, the password fields are hidden and the password
+  endpoints answer 404.
+- Each set or change is recorded in the [audit log](/operations/audit-log/#actions)
+  as `user_password.set` or `user_password.change`. A password given when the
+  user is created is recorded in that `user.create` event, with
+  `detail.local_login` set to `true`. No event holds the password or its hash.
+  The event is stored in the same transaction as the password, so if it
+  cannot be stored the password does not change and the request answers
+  `503`.
+
+| Endpoint | Body | Who |
+|----------|------|-----|
+| `POST /api/v1/admin/users` | optional `password` | Global admin; with a password, a browser session or a `*` token |
+| `POST /api/v1/admin/users/{id}/password` | `password` | Global admin with a browser session or a `*` token, not for their own account |
+| `PUT /api/v1/me/password` | `current_password`, `new_password` | The signed-in user, browser session only |
 
 ### SSO auto-provisioning (JIT user creation)
 
@@ -580,9 +746,10 @@ Configure AI-powered SQL generation through the Admin Settings UI:
 - **Region**: AWS region for the `bedrock` provider (e.g. `us-east-1`); required when `provider = "bedrock"`
 - **API Key**: OpenAI API key (marked as sensitive, hidden in UI); used by the `openai` provider
 - **Base URL**: OpenAI-compatible API endpoint (default: https://api.openai.com/v1); used by the `openai` provider
-- **Model**: Model name (e.g., "gpt-4o", "gpt-4o-mini" for OpenAI; a Bedrock model id / inference-profile ARN such as "anthropic.claude-3-5-sonnet-20241022-v2:0" for Bedrock)
+- **Model**: Model name (default for OpenAI: "gpt-6-luna"; a Bedrock model id / inference-profile ARN such as "anthropic.claude-3-5-sonnet-20241022-v2:0" for Bedrock)
 - **Max Tokens**: Maximum tokens to generate (default: 1024)
 - **Temperature**: Generation temperature 0.0-1.0 (default: 0.1)
+- **Reasoning Effort**: `none`, `low`, `medium`, `high`, `xhigh` or `max` for reasoning-capable models (default: empty)
 
 **Supported Providers:**
 - **OpenAI** (`provider = "openai"`): Use default base URL (https://api.openai.com/v1)
@@ -600,10 +767,20 @@ enabled = false
 provider = "openai"  # default when omitted
 base_url = "https://api.openai.com/v1"
 api_key = ""  # Set via Admin UI after first boot
-model = "gpt-4o"
+model = "gpt-6-luna"
 max_tokens = 1024
 temperature = 0.1
 ```
+
+OpenAI shuts `gpt-4o` down on its API on 14 January 2027. Upgrading Logchef
+moves a stored model of exactly `gpt-4o` to `gpt-6-luna` when the base URL is
+OpenAI's API, including a data residency endpoint such as
+`https://eu.api.openai.com/v1`. If you use another `gpt-4o` snapshot, such as
+`gpt-4o-mini`, or reach OpenAI's `gpt-4o` through a proxy, change the model in
+the AI tab of **Administration → System Settings** before then. Also remove
+`model = "gpt-4o"` from `config.toml`, `LOGCHEF_AI__MODEL` and Helm values: a
+new install stores it at first boot. `ask_chef_model` is read from config on
+every start, so change a `gpt-4o` there too.
 
 AWS Bedrock (credentials via the AWS chain / IAM role, no api_key):
 ```toml
@@ -616,12 +793,40 @@ max_tokens = 1024
 temperature = 0.1
 ```
 
-Reasoning-capable Bedrock models (e.g. `openai.gpt-5.6-*`) accept an optional
-`reasoning_effort`: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it
-empty (or omit it) for the model default; other models reject the parameter, so
-only set it for models that support reasoning. Reasoning tokens count against
-`max_tokens`, so raise `max_tokens` when using a higher effort — otherwise the
-model can spend its whole budget thinking and return no query.
+Reasoning-capable models (e.g. `gpt-6-luna` on OpenAI, `openai.gpt-5.6-*` on
+Bedrock) accept an optional `reasoning_effort`: `none`, `low`, `medium`, `high`,
+`xhigh` or `max`. Reasoning tokens count against `max_tokens`, so raise
+`max_tokens` when using a higher effort — otherwise the model can spend its
+whole budget thinking and return no query.
+
+The `bedrock` provider sends a set value to any model, and models without
+reasoning reject it, so only set it for models that support reasoning. The
+`openai` provider sends it only to OpenAI's reasoning models: names starting
+with `gpt-5`, `gpt-6`, `o1`, `o3` or `o4`, after any `provider/` prefix such as
+OpenRouter's `openai/`. It ignores the value for other models. Any effort other
+than `none` drops `temperature` from the request, because OpenAI's reasoning
+models do not take it.
+
+Leave `reasoning_effort` empty (or omit it) for the model default. One
+exception: with the default model on OpenAI's API (`gpt-6-luna`, with an empty
+`base_url`, `https://api.openai.com/v1` or a data residency endpoint such as
+`https://eu.api.openai.com/v1`), an empty value sends
+`reasoning_effort = "none"`. GPT-6 models reason at `medium` by default, and
+`none` keeps SQL generation fast and the `temperature` in effect. For any other
+reasoning model, such as `gpt-6-sol`, set `reasoning_effort` yourself: its
+default effort is not `none`, so it may reject `temperature`.
+
+OpenAI with reasoning:
+```toml
+[ai]
+enabled = true
+provider = "openai"
+model = "gpt-6-luna"
+reasoning_effort = "medium"
+max_tokens = 4096
+```
+
+Bedrock with reasoning:
 ```toml
 [ai]
 enabled = true
@@ -754,6 +959,10 @@ Environment variables are prefixed with `LOGCHEF_`. For nested keys in the TOML 
   ```bash
   export LOGCHEF_OIDC__PROVIDER_URL="http://dex.example.com/dex"
   ```
+- Turn off [update checks](#update-checks-and-privacy):
+  ```bash
+  export LOGCHEF_SERVER__CHECK_UPDATES=false
+  ```
 - Set admin emails (comma-separated for arrays):
   ```bash
   export LOGCHEF_AUTH__ADMIN_EMAILS="admin@example.com,ops@example.com"
@@ -765,7 +974,7 @@ Environment variables are prefixed with `LOGCHEF_`. For nested keys in the TOML 
 - Enable AI features and set the model:
   ```bash
   export LOGCHEF_AI__ENABLED=true
-  export LOGCHEF_AI__MODEL="gpt-4o"
+  export LOGCHEF_AI__MODEL="gpt-6-luna"
   ```
 - Configure alerting:
   ```bash

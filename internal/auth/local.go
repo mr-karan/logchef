@@ -1,10 +1,13 @@
 package auth
 
 import (
+	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mr-karan/logchef/pkg/models"
 
@@ -13,6 +16,34 @@ import (
 
 // MinLocalPasswordLength is enforced everywhere a local-auth password is set.
 const MinLocalPasswordLength = 10
+
+// MaxLocalPasswordBytes is bcrypt's input limit. Longer passwords are
+// rejected, not silently truncated.
+const MaxLocalPasswordBytes = 72
+
+var (
+	// ErrLocalPasswordTooShort is returned for a password under MinLocalPasswordLength characters.
+	ErrLocalPasswordTooShort = fmt.Errorf("password must be at least %d characters", MinLocalPasswordLength)
+	// ErrLocalPasswordTooLong is returned for a password over MaxLocalPasswordBytes bytes.
+	ErrLocalPasswordTooLong = fmt.Errorf("password must be at most %d bytes", MaxLocalPasswordBytes)
+	// ErrLocalPasswordInvalid is returned for a password that is not valid UTF-8.
+	ErrLocalPasswordInvalid = errors.New("password must be valid UTF-8 text")
+)
+
+// ValidateLocalPassword checks a password that a user or an admin sets
+// through the API: at least MinLocalPasswordLength characters and at most
+// MaxLocalPasswordBytes bytes.
+func ValidateLocalPassword(password string) error {
+	switch {
+	case !utf8.ValidString(password):
+		return ErrLocalPasswordInvalid
+	case utf8.RuneCountInString(password) < MinLocalPasswordLength:
+		return ErrLocalPasswordTooShort
+	case len(password) > MaxLocalPasswordBytes:
+		return ErrLocalPasswordTooLong
+	}
+	return nil
+}
 
 // dummyHash is compared against when the target user has no usable password,
 // keeping the login path's timing roughly constant for unknown emails.

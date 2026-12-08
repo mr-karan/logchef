@@ -1392,5 +1392,19 @@
   "alerts.backtestGroupMin": "Valor mínimo",
   "alerts.backtestGroupsOmitted": "Mais {count} grupo não exibido | Mais {count} grupos não exibidos",
   "ui.admin": "Administração",
-  "routes.adminOverview": "Visão geral de administração"
+  "routes.adminOverview": "Visão geral de administração",
+  "settings.passwordTooShort": "Use pelo menos {min} caracteres.",
+  "settings.passwordTooLong": "Muito longa: o limite é de {max} bytes, e caracteres não latinos ocupam de 2 a 4 bytes cada.",
+  "settings.passwordsDoNotMatch": "As senhas não coincidem.",
+  "settings.newPasswordMustDiffer": "Escolha uma senha diferente da atual.",
+  "settings.changePassword": "Alterar senha",
+  "settings.changePasswordDescription": "Seus outros navegadores e dispositivos serão desconectados. Esta sessão continua conectada e os tokens de API continuam funcionando.",
+  "settings.currentPassword": "Senha atual",
+  "settings.newPassword": "Nova senha",
+  "settings.confirmNewPassword": "Confirmar nova senha",
+  "settings.passwordChanged": "Senha alterada",
+  "settings.noLocalPassword": "Sua conta não tem senha. Você entra com login único (SSO).",
+  "settings.passwordManagedByConfigTitle": "Senha definida na configuração do servidor",
+  "settings.passwordManagedByConfig": "A senha desta conta vem de auth.local.admin_password e é redefinida a cada reinício. Altere-a na configuração.",
+  "settings.passwordUnavailable": "O login com senha não está habilitado neste servidor."
 }

@@ -336,6 +336,10 @@ func (s *Server) handleGetCurrentUser(c fiber.Ctx) error {
 		"auth_method": authMethod,
 	}
 
+	if status := s.localPasswordStatus(user); status != nil {
+		response["local_password"] = status
+	}
+
 	// Include session info if authenticated via session
 	if session, ok := c.Locals("session").(*models.Session); ok && session != nil {
 		response["session"] = fiber.Map{
@@ -410,13 +414,23 @@ func (s *Server) handleLocalLogin(c fiber.Ctx) error {
 		auth.VerifyLocalPassword("", req.Password)
 		return invalid()
 	}
-	if !auth.VerifyLocalPassword(user.PasswordHash, req.Password) {
+	verifiedHash := user.PasswordHash
+	if !auth.VerifyLocalPassword(verifiedHash, req.Password) {
 		return invalid()
 	}
 	auditSession(c, user, "local")
 
-	session, err := core.CreateSession(c.Context(), s.store, s.log, user.ID, s.config.Auth.SessionDuration, s.config.Auth.MaxConcurrentSessions)
+	// The session is created under the user's row lock and only if the hash
+	// just verified is still the stored one, so a password reset that
+	// commits after the check cannot leave this sign-in a session.
+	session, err := core.CreateLocalSession(c.Context(), s.store, s.log, user.ID, verifiedHash, s.config.Auth.SessionDuration, s.config.Auth.MaxConcurrentSessions)
 	if err != nil {
+		if errors.Is(err, core.ErrLocalCredentialsChanged) {
+			return invalid()
+		}
+		if models.IsDatabaseBusy(err) {
+			return sendDatabaseBusy(c)
+		}
 		s.log.Error("failed to create session for local login", "error", err, "user_id", user.ID)
 		return SendError(c, fiber.StatusInternalServerError, "Failed to create session")
 	}

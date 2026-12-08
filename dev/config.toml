@@ -14,6 +14,8 @@ port = 8125
 host = "0.0.0.0"
 # Dev serves the UI over plain HTTP, where a Secure cookie would be dropped.
 secure_cookie = false
+# Dev builds never check for releases; keep the dev stack offline.
+check_updates = false
 
 [sqlite]
 # Relative to the repository root, where the dev targets run the binary.

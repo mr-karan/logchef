@@ -23,8 +23,10 @@ type CompletionRequest struct {
 	Temperature float32
 	// ReasoningEffort selects how much the model reasons before answering
 	// ("none", "low", "medium", "high", "xhigh", "max"). Empty means "leave it
-	// to the model default". Only the bedrock provider honors it today, and only
-	// reasoning-capable models (e.g. openai.gpt-5.6-*) accept it.
+	// to the model default". The openai provider sends it only to reasoning
+	// models (gpt-5*, gpt-6*, o1*, o3*, o4*), omits the temperature for any
+	// effort but "none", and sends "none" for DefaultOpenAIModel on OpenAI's API
+	// when it is empty.
 	ReasoningEffort string
 }
 

@@ -3,9 +3,10 @@ import { useI18n } from "vue-i18n";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
-import { Pencil, Plus, Search, Shield, User2, Users, X } from "lucide-vue-next";
+import { KeyRound, Pencil, Plus, Search, Shield, User2, Users, X } from "lucide-vue-next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import {
   EmptyState,
@@ -34,6 +35,7 @@ import { teamsApi, type TeamMembershipSummary } from "@/api/teams";
 import { isSuccessResponse } from "@/api/types";
 import type { User } from "@/types";
 import { useAuthStore } from "@/stores/auth";
+import { useMetaStore } from "@/stores/meta";
 import { useTeamsStore } from "@/stores/teams";
 import { useUsersStore } from "@/stores/users";
 import { useTableSearchSort } from "@/composables/useTableSearchSort";
@@ -41,6 +43,7 @@ import { useTeamRoles } from "@/composables/useTeamRoles";
 import { formatDate } from "@/utils/format";
 import AddUser from "./AddUser.vue";
 import UserDetailDrawer from "./UserDetailDrawer.vue";
+import SetUserPasswordDialog from "./SetUserPasswordDialog.vue";
 
 const MAX_VISIBLE_TEAM_CHIPS = 2;
 
@@ -48,6 +51,7 @@ const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
 const authStore = useAuthStore();
+const metaStore = useMetaStore();
 const usersStore = useUsersStore();
 const teamsStore = useTeamsStore();
 const { isLoading } = storeToRefs(usersStore);
@@ -65,6 +69,7 @@ const selectedUserId = ref<string | null>(null);
 const drawerOpen = ref(false);
 const showDeleteDialog = ref(false);
 const userToDelete = ref<User | null>(null);
+const passwordUser = ref<User | null>(null);
 
 const humanUsers = computed(() =>
   usersStore.users.filter((user) => user.account_type !== "service"),
@@ -185,6 +190,12 @@ function canDeleteUser(user: User): boolean {
     return false;
   }
   return true;
+}
+
+// Your own password changes in Settings, where it asks for the current one.
+function canSetPassword(user: User): boolean {
+  if (!metaStore.localAuthEnabled) return false;
+  return !authStore.user || String(user.id) !== String(authStore.user.id);
 }
 
 function handleDelete(user: User) {
@@ -478,9 +489,18 @@ onMounted(async () => {
                     <Pencil class="h-4 w-4" />
                   </Button>
                   <RowActionsMenu
-                    v-if="canDeleteUser(user)"
-                    @delete="handleDelete(user)"
-                  />
+                    v-if="canDeleteUser(user) || canSetPassword(user)"
+                    :on-delete="canDeleteUser(user) ? () => handleDelete(user) : undefined"
+                  >
+                    <DropdownMenuItem
+                      v-if="canSetPassword(user)"
+                      :data-testid="`people-set-password-${user.id}`"
+                      @click="passwordUser = user"
+                    >
+                      <KeyRound class="mr-2 h-4 w-4" />
+                      {{ t("access.setPassword") }}
+                    </DropdownMenuItem>
+                  </RowActionsMenu>
                 </div>
               </TableCell>
             </TableRow>
@@ -501,6 +521,12 @@ onMounted(async () => {
       @memberships-changed="handleMembershipsChanged"
       @retry-memberships="loadMemberships"
       @user-deleted="handleUserDeleted"
+    />
+
+    <SetUserPasswordDialog
+      :open="passwordUser !== null"
+      :user="passwordUser"
+      @update:open="(v) => { if (!v) passwordUser = null }"
     />
 
     <ConfirmDialog

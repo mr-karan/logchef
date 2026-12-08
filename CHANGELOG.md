@@ -7,6 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Logchef checks for new stable releases about once a day and shows a newer
+  release on the Admin overview, with a link to its release notes. The check
+  sends one HTTPS request to `https://updates.logchef.app/v1/latest.json` with
+  `User-Agent: Logchef/<version>`. It sends no installation ID, hostname or
+  usage data. Cloudflare serves the feed, and the maintainers use its
+  aggregate traffic statistics to gauge adoption. Checks are on by default in
+  release builds. To turn them off, set `[server] check_updates = false` or
+  `LOGCHEF_SERVER__CHECK_UPDATES=false` before startup. Helm:
+  `logchef.config.server.check_updates: false`. See
+  [Update checks and privacy](https://logchef.app/getting-started/configuration/#update-checks-and-privacy).
+- `GET /api/v1/admin/update-status` returns the cached result of the release
+  check to global admins in a browser session.
+- With local authentication enabled, admins can set a password when they add
+  a user and set or reset it later from the user list, and users can change
+  their own password in Settings → Password by entering the current one. An
+  admin reset ends all of that user's sessions; a self-service change ends the
+  user's other sessions and keeps the current one. API tokens are not revoked.
+  The config bootstrap admin (`auth.local.admin_email`) is refused, because
+  startup resets its password from config. Setting a password needs an
+  admin's browser session or an admin's API token with the `*` scope;
+  `users:write` is not enough. A reset or change records `user_password.set`
+  or `user_password.change` in the audit log; a password given at creation is
+  recorded in `user.create` with `detail.local_login: true`. No event holds the
+  password or its hash, and the write fails closed if its event cannot be
+  stored. New endpoints: `POST /api/v1/admin/users/{id}/password` and
+  `PUT /api/v1/me/password`; `POST /api/v1/admin/users` accepts an optional
+  `password`. See
+  [Passwords for other users](https://logchef.app/getting-started/configuration/#passwords-for-other-users)
+  ([#383](https://github.com/mr-karan/logchef/issues/383)).
+- `POST /api/v1/admin/users` accepts only `Content-Type: application/json`, so
+  a cross-site HTML form cannot create a user with an admin's cookie.
+
+### Changed
+
+- The default AI model is `gpt-6-luna`, which OpenAI recommends in place of
+  `gpt-4o`. OpenAI shuts `gpt-4o` down on its API on 14 January 2027. The Helm
+  chart's `ai.model` default is `gpt-6-luna` too. With a custom `base_url`, an
+  empty stored `ai.model` now asks that endpoint for `gpt-6-luna`, not `gpt-4o`.
+- A migration moves a stored `ai.model` of exactly `gpt-4o` to `gpt-6-luna`
+  when the stored `ai.base_url` is OpenAI's API: empty,
+  `https://api.openai.com/v1`, or a data residency endpoint such as
+  `https://eu.api.openai.com/v1`. It leaves a custom base URL (Azure, a proxy,
+  a local server) and every other model, such as `gpt-4o-mini`, unchanged. A
+  down migration keeps the new model.
+- If your AI model is OpenAI's `gpt-4o` or another `gpt-4o` snapshot and the
+  migration left it, change it in the AI tab of System Settings before 14
+  January 2027. Remove `ai.model = "gpt-4o"` from `config.toml`,
+  `LOGCHEF_AI__MODEL` and Helm values too: a new install stores that value at
+  first boot, after the migration has run. `ai.ask_chef_model` is read from
+  config on every start and is not migrated, so change a `gpt-4o` there as
+  well. A model served by your own endpoint does not depend on OpenAI's date.
+- The `openai` provider sends `ai.reasoning_effort` to reasoning models only:
+  names starting with `gpt-5`, `gpt-6`, `o1`, `o3` or `o4`, after any
+  `provider/` prefix such as OpenRouter's `openai/`. Any effort other than
+  `none` then drops `temperature` from the request. Other models get the same
+  request as before, with the effort ignored. With the default model on
+  OpenAI's API and no effort set, it sends `reasoning_effort = "none"`, so the
+  model answers without reasoning and keeps `temperature`. For another
+  reasoning model, such as `gpt-6-sol`, set `ai.reasoning_effort` yourself: its
+  default effort is not `none`, so it may reject `temperature`.
+
+### Fixed
+
+- **Add User** sends the status you pick. It was dropped, so a user created as
+  Inactive came out active and, with a password, could sign in at once.
+
 ## [2.8.3] - 2026-11-26
 
 Read-only agent onboarding tools (alert test/backtest, dashboards, silences,
