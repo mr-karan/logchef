@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -253,5 +254,223 @@ func TestAlertmanagerEpisodeEndToEnd(t *testing.T) {
 	}
 	if resolved.EndsAt.After(time.Now()) || resolved.EndsAt.Before(firing.StartsAt) {
 		t.Errorf("resolved endsAt = %v, want the resolve time", resolved.EndsAt)
+	}
+}
+
+// TestAlertmanagerResendsCoalesce: a resend replaces the episode's resend
+// that still waits, so a slow Alertmanager holds back one row per group.
+func TestAlertmanagerResendsCoalesce(t *testing.T) {
+	db, alert, logger := newManagerTestAlert(t)
+	am := alertmanagerDestination(t, db, "https://am.example.com", true)
+	linkDestinations(t, db, alert, am)
+	m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 100}})
+	queue := &queueRecorder{t: t, db: db}
+	ctx := t.Context()
+
+	for _, value := range []float64{12, 15, 20, 25} {
+		if err := m.handleTriggered(ctx, alert, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := queue.rows()
+	if len(rows) != 4 {
+		t.Fatalf("wrote %d rows, want the firing and three resends", len(rows))
+	}
+	var pending []float64
+	for _, row := range rows[1:] {
+		row, err := db.GetDelivery(ctx, row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch row.Status {
+		case models.DeliveryPending:
+			pending = append(pending, *rowMessage(t, row).Webhook.Instances[0].Value)
+		case models.DeliveryFailed:
+			if row.LastError != supersededError {
+				t.Errorf("superseded resend error = %q", row.LastError)
+			}
+		default:
+			t.Errorf("resend status = %s", row.Status)
+		}
+	}
+	if len(pending) != 1 || pending[0] != 25 {
+		t.Errorf("pending resends carry %v, want the latest one only", pending)
+	}
+	if first, err := db.GetDelivery(ctx, rows[0].ID); err != nil || first.Status != models.DeliveryPending {
+		t.Errorf("the firing row = %+v, %v; want it still pending", first, err)
+	}
+}
+
+// TestAlertmanagerKeepPolicyResendsLastValue: under the keep policy a group
+// that returns no row stays firing, and its resend reports the last value
+// read, not the 0 it compared.
+func TestAlertmanagerKeepPolicyResendsLastValue(t *testing.T) {
+	db, alert, logger := newManagerTestAlert(t)
+	alert.NoDataPolicy = models.AlertNoDataKeep
+	if err := db.UpdateAlert(t.Context(), alert); err != nil {
+		t.Fatal(err)
+	}
+	linkDestinations(t, db, alert, alertmanagerDestination(t, db, "https://am.example.com", true))
+	m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 100}})
+	queue := &queueRecorder{t: t, db: db}
+	ctx := t.Context()
+
+	if err := m.handleTriggered(ctx, alert, 42); err != nil {
+		t.Fatal(err)
+	}
+	queue.rows()
+	stored, err := db.GetAlert(ctx, alert.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.commitEvaluation(ctx, alert, stored.EvalSeq, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rows := queue.rows()
+	if len(rows) != 1 || rows[0].Producer != ResendProducer {
+		t.Fatalf("evaluation without a row wrote %+v, want one resend", rows)
+	}
+	if v := rowMessage(t, rows[0]).Webhook.Instances[0].Value; v == nil || *v != 42 {
+		t.Errorf("resend value = %v, want the last value read, 42", v)
+	}
+}
+
+// TestAlertmanagerRelabelResolvesOldAlert: an edit that changes the rule's
+// name, severity or labels during an episode resolves the alert under the
+// old labels in Alertmanager; the next resend fires it under the new ones.
+func TestAlertmanagerRelabelResolvesOldAlert(t *testing.T) {
+	db, alert, logger := newManagerTestAlert(t)
+	hook := webhookDestination(t, db, "https://hooks.example.com/x")
+	am := alertmanagerDestination(t, db, "https://am.example.com", true)
+	linkDestinations(t, db, alert, hook, am)
+	m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 100}})
+	queue := &queueRecorder{t: t, db: db}
+	ctx := t.Context()
+
+	if err := m.handleTriggered(ctx, alert, 12); err != nil {
+		t.Fatal(err)
+	}
+	queue.rows()
+
+	before := *alert
+	edited := *alert
+	edited.Name, edited.Severity = "errors renamed", models.AlertSeverityCritical
+	if !Relabeled(&before, &edited) {
+		t.Fatal("a rename is not a relabel")
+	}
+	unchanged := before
+	unchanged.ThresholdValue = 99
+	if Relabeled(&before, &unchanged) {
+		t.Error("a threshold edit is a relabel")
+	}
+	var enqueued int
+	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+		if err := tx.UpdateAlert(ctx, &edited); err != nil {
+			return err
+		}
+		var err error
+		enqueued, err = ResolveRelabeled(ctx, tx, logger, &before, &edited)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := queue.rows()
+	if enqueued != 1 || len(rows) != 1 || rows[0].DestinationID != am || rows[0].Event != string(notify.EventResolved) {
+		t.Fatalf("relabel wrote %d: %+v, want one resolve for Alertmanager", enqueued, rows)
+	}
+	if msg := rowMessage(t, rows[0]); msg.Webhook.Alert.Name != "errors" || msg.Webhook.Severity != string(models.AlertSeverityWarning) {
+		t.Errorf("relabel resolve names %q (%s), want the old name and severity", msg.Webhook.Alert.Name, msg.Webhook.Severity)
+	}
+	if open, err := db.ListOpenAlertHistory(ctx, alert.ID); err != nil || len(open) != 1 {
+		t.Fatalf("open episodes after the relabel = %d, %v; want the episode still open", len(open), err)
+	}
+
+	if err := m.handleTriggered(ctx, &edited, 15); err != nil {
+		t.Fatal(err)
+	}
+	rows = queue.rows()
+	if len(rows) != 1 || rows[0].Producer != ResendProducer {
+		t.Fatalf("next evaluation wrote %+v, want one resend", rows)
+	}
+	if msg := rowMessage(t, rows[0]); msg.Webhook.Alert.Name != "errors renamed" || msg.Webhook.Severity != string(models.AlertSeverityCritical) {
+		t.Errorf("resend names %q (%s), want the new name and severity", msg.Webhook.Alert.Name, msg.Webhook.Severity)
+	}
+}
+
+// TestCloseForRuleChangeResolvesOldLabels: a group_by edit that also renames
+// the rule resolves its episodes under the name their firing had.
+func TestCloseForRuleChangeResolvesOldLabels(t *testing.T) {
+	db, alert, logger := newManagerTestAlert(t)
+	linkDestinations(t, db, alert, alertmanagerDestination(t, db, "https://am.example.com", true))
+	m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 100}})
+	queue := &queueRecorder{t: t, db: db}
+	ctx := t.Context()
+
+	if err := m.handleTriggered(ctx, alert, 12); err != nil {
+		t.Fatal(err)
+	}
+	queue.rows()
+	before := *alert
+	edited := *alert
+	edited.Name, edited.GroupBy = "errors by host", []string{"host"}
+	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+		if err := tx.UpdateAlert(ctx, &edited); err != nil {
+			return err
+		}
+		_, err := CloseForRuleChange(ctx, tx, logger, &before, &edited)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := queue.rows()
+	if len(rows) != 1 || rows[0].Event != string(notify.EventResolved) {
+		t.Fatalf("rule change wrote %+v, want one resolve", rows)
+	}
+	if name := rowMessage(t, rows[0]).Webhook.Alert.Name; name != "errors" {
+		t.Errorf("resolve names %q, want the name the firing had", name)
+	}
+}
+
+// TestAlertmanagerPartialFailureRecorded: a send that one Alertmanager
+// accepts is sent, and the delivery and the destination name the URL that
+// refused it.
+func TestAlertmanagerPartialFailureRecorded(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer up.Close()
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer down.Close()
+
+	db, alert, logger := newManagerTestAlert(t)
+	d := &models.NotificationDestination{Name: "am", Type: models.DestinationTypeAlertmanager, Scope: models.DestinationScopeGlobal,
+		Config: models.DestinationConfig{URLs: []string{up.URL, down.URL}}, IsActive: true}
+	if err := db.CreateNotificationDestination(t.Context(), d); err != nil {
+		t.Fatal(err)
+	}
+	linkDestinations(t, db, alert, d.ID)
+	m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 100}})
+	if err := m.evaluateValue(t.Context(), alert, 12); err != nil {
+		t.Fatal(err)
+	}
+	if err := alertmanagerDrainer(t, db, logger).Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	downHost := down.Listener.Addr().String()
+	history, err := db.ListAlertHistory(t.Context(), alert.ID, 10)
+	if err != nil || len(history) != 1 {
+		t.Fatalf("history = %+v, %v", history, err)
+	}
+	ref := DeliveryRef(alert.ID, history[0].ID)
+	summaries, err := db.ListDeliverySummaries(t.Context(), DeliveryProducer, []string{ref})
+	if err != nil || len(summaries[ref]) != 1 {
+		t.Fatalf("deliveries = %+v, %v", summaries[ref], err)
+	}
+	if row := summaries[ref][0]; row.Status != models.DeliverySent || !strings.Contains(row.LastError, downHost) || strings.Contains(row.LastError, up.Listener.Addr().String()) {
+		t.Errorf("delivery = %+v, want sent naming only %s", row, downHost)
+	}
+	stored, err := db.GetNotificationDestination(t.Context(), d.ID)
+	if err != nil || stored.LastDelivery == nil || stored.LastDelivery.Status != models.DeliverySent || !strings.Contains(stored.LastDelivery.Error, downHost) {
+		t.Errorf("destination last delivery = %+v, %v; want sent naming %s", stored.LastDelivery, err, downHost)
 	}
 }

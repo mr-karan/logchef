@@ -431,9 +431,10 @@ func applyMetadataUpdates(alert *models.Alert, req *models.UpdateAlertRequest) {
 // notifications it enqueued. The job row is written before the alert row, the
 // order in which an evaluation's commit locks them, so an edit cannot
 // deadlock with it. A group_by change closes the open episodes, enqueues
-// their resolved notifications and drops every instance; it runs before
-// requested destinations replace the rule's, so a resolve reaches the
-// destinations that its firing reached.
+// their resolved notifications and drops every instance. Another change to
+// the name, severity or labels resolves the open episodes' alerts under the
+// old labels in Alertmanager. Both run before requested destinations replace
+// the rule's, so a resolve reaches the destinations that its firing reached.
 func writeAlertUpdate(ctx context.Context, tx store.StoreOps, log *slog.Logger, user *models.User, alert *models.Alert, current []models.DestinationID, requested *[]models.DestinationID, groupByChanged bool) (*models.Alert, int, error) {
 	if err := jobs.Upsert(ctx, tx, alerts.EvaluationJob(alert)); err != nil {
 		return nil, 0, err
@@ -446,8 +447,13 @@ func writeAlertUpdate(ctx context.Context, tx store.StoreOps, log *slog.Logger, 
 		return nil, 0, err
 	}
 	enqueued := 0
-	if groupByChanged {
-		if enqueued, err = alerts.CloseForRuleChange(ctx, tx, log, alert); err != nil {
+	switch {
+	case groupByChanged:
+		if enqueued, err = alerts.CloseForRuleChange(ctx, tx, log, before, alert); err != nil {
+			return nil, 0, err
+		}
+	case alerts.Relabeled(before, alert):
+		if enqueued, err = alerts.ResolveRelabeled(ctx, tx, log, before, alert); err != nil {
 			return nil, 0, err
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -145,9 +146,11 @@ const ruleChangedMessage = "rule changed"
 // group keys naming no group of the result. Each closed group that was
 // announced gets its resolved notification, as a manual resolve does, so the
 // incident its firing opened closes: unless a silence mutes the group now.
-// A rule that does not notify on resolve sends it to Alertmanager only. The rows go to the rule's
+// A rule that does not notify on resolve sends it to Alertmanager only. The
+// notification describes before, the rule as the episode announced it, so
+// it carries the labels its firing had. The rows go to the rule's
 // destinations as tx sees them. It returns how many rows it enqueued.
-func CloseForRuleChange(ctx context.Context, tx store.StoreOps, log *slog.Logger, alert *models.Alert) (int, error) {
+func CloseForRuleChange(ctx context.Context, tx store.StoreOps, log *slog.Logger, before, alert *models.Alert) (int, error) {
 	open, err := tx.ListOpenAlertHistory(ctx, alert.ID)
 	if err != nil {
 		return 0, err
@@ -167,7 +170,7 @@ func CloseForRuleChange(ctx context.Context, tx store.StoreOps, log *slog.Logger
 	}
 	now := time.Now().UTC()
 	c := &episodeCloser{alert: alert, silences: silences, out: &outbox{alert: alert, at: now}, log: log, now: now, message: ruleChangedMessage, tag: "rule_changed",
-		mc: newMessageContext(ctx, tx, log, alert)}
+		mc: newMessageContext(ctx, tx, log, before)}
 	// ResolveAlertHistory closes every open row and deletes every instance.
 	if err := tx.ResolveAlertHistory(ctx, open[0].ID, ruleChangedMessage); err != nil {
 		return 0, err
@@ -178,4 +181,57 @@ func CloseForRuleChange(ctx context.Context, tx store.StoreOps, log *slog.Logger
 		}
 	}
 	return c.out.enqueued, nil
+}
+
+// Relabeled reports whether an edit from before to after changes the labels
+// that name the rule's alerts in Alertmanager: its name, severity or labels.
+// Alertmanager tells alerts apart by their labels, so the edited rule's
+// alerts are new ones there.
+func Relabeled(before, after *models.Alert) bool {
+	return before.Name != after.Name || before.Severity != after.Severity || !maps.Equal(before.Labels, after.Labels)
+}
+
+// ResolveRelabeled enqueues in tx, after an edit that Relabeled reports, the
+// resolve of each open, announced episode of after that no silence mutes, to
+// the rule's Alertmanager destinations, under the labels of before. Without
+// it the alert under the old labels would stay firing beside the new one
+// until its endsAt. The episodes stay open: the next evaluation's resend
+// fires them under the new labels. It returns how many rows it enqueued.
+func ResolveRelabeled(ctx context.Context, tx store.StoreOps, log *slog.Logger, before, after *models.Alert) (int, error) {
+	open, err := tx.ListOpenAlertHistory(ctx, after.ID)
+	if err != nil || len(open) == 0 {
+		return 0, err
+	}
+	instances, err := tx.ListAlertInstances(ctx, after.ID)
+	if err != nil {
+		return 0, err
+	}
+	silences, err := tx.ListAlertSilences(ctx, after.SourceID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to list alert silences: %w", err)
+	}
+	now := time.Now().UTC()
+	out := &outbox{alert: after, at: now}
+	mc := newMessageContext(ctx, tx, log, before)
+	tag := "relabeled:" + strconv.FormatInt(now.UnixNano(), 10)
+	for _, entry := range newestPerGroup(open, nil) {
+		if !announcedEpisode(instances, entry) {
+			continue
+		}
+		if muted, _ := silencedBy(log, after, silences, entry.Group, now); len(muted) > 0 {
+			continue
+		}
+		resolved := *entry
+		resolved.Message = ruleChangedMessage
+		resolved.ResolvedAt = &now
+		resolved.Status = models.AlertStatusResolved
+		value := float64(0)
+		if entry.Value != nil {
+			value = *entry.Value
+		}
+		if err := out.enqueue(ctx, tx, mc.resolvedNotification(&resolved, value, nil), entry, tag, toAlertmanager); err != nil {
+			return 0, err
+		}
+	}
+	return out.enqueued, nil
 }
