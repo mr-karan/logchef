@@ -89,7 +89,7 @@ func NormalizeAlertmanagerConfig(config models.DestinationConfig) (models.Destin
 		switch {
 		case err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https"):
 			return out, fmt.Errorf("urls[%d] must be an absolute http or https URL with a host", i)
-		case parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "":
+		case parsed.User != nil || strings.ContainsAny(u, "?#"):
 			return out, fmt.Errorf("urls[%d] must have no user info, query or fragment; credentials go in the secret", i)
 		}
 		if !slices.Contains(out.URLs, u) {

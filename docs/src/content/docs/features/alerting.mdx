@@ -239,7 +239,7 @@ email address that does not belong to a Logchef user.
 
 **Secrets never leave the server.** The API returns `has_secret` and a
 `secret_hint`: the host of a URL, or the last four characters of a routing
-key. An Alertmanager credential has no hint. On update, a blank `secret` keeps the stored one. Delivery errors and log
+key. An Alertmanager credential has no hint. On update, a blank `secret` keeps the stored one, except for an Alertmanager destination whose URLs or auth type changed, which needs the credential again. Delivery errors and log
 lines never carry a URL, a routing key or a response body.
 
 **Send test** sends a `test` message now and shows the result. A saved destination
