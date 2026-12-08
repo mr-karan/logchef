@@ -74,6 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Add User** sends the status you pick. It was dropped, so a user created as
   Inactive came out active and, with a password, could sign in at once.
+- On Postgres 18, deleting a notification destination that an alert rule
+  still uses returns 409 Conflict instead of 500. Postgres 18 reports
+  the blocked delete with a different error code.
 
 ## [2.8.3] - 2026-11-26
 
