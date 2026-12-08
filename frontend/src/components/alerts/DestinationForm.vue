@@ -126,15 +126,29 @@ const typedSecret = computed(() => {
   return form.url.trim();
 });
 
-// A saved Alertmanager credential is kept while the auth and the URLs stay the same,
-// so it never goes to a host it was not saved for.
+// The scheme and host of a URL, or "" when it does not parse.
+function origin(raw: string): string {
+  try {
+    const url = new URL(raw);
+    return `${url.protocol}//${url.host}`.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+// A saved Alertmanager credential is kept while the auth stays the same and every URL
+// keeps a scheme and host a saved URL has, so it never goes to a host it was not saved for.
 const keepsCredential = computed(() => {
   const saved = editing.value;
   if (!saved?.has_secret || saved.config.auth !== form.auth) return false;
-  const urls = lines(form.alertmanagerURLs);
-  const savedURLs = saved.config.urls ?? [];
-  return urls.length === savedURLs.length && urls.every((url, i) => url === savedURLs[i]);
+  const savedOrigins = new Set((saved.config.urls ?? []).map(origin));
+  return lines(form.alertmanagerURLs).every((url) => origin(url) !== "" && savedOrigins.has(origin(url)));
 });
+
+// A credential sent to an http:// URL crosses the network in the clear.
+const sendsCredentialInClear = computed(
+  () => form.auth !== "none" && lines(form.alertmanagerURLs).some((url) => url.toLowerCase().startsWith("http://")),
+);
 
 const canSubmit = computed(() => {
   if (!form.name.trim()) return false;
@@ -245,7 +259,7 @@ async function save() {
     <template v-else-if="form.type === 'alertmanager'">
       <div class="space-y-2">
         <Label for="destination-alertmanager-urls">{{ t("destinations.alertmanagerURLs") }}</Label>
-        <Textarea id="destination-alertmanager-urls" v-model="form.alertmanagerURLs" rows="2" placeholder="http://alertmanager-0:9093&#10;http://alertmanager-1:9093" />
+        <Textarea id="destination-alertmanager-urls" v-model="form.alertmanagerURLs" rows="2" placeholder="https://alertmanager-0.example.com&#10;https://alertmanager-1.example.com" />
       </div>
       <div class="space-y-2">
         <Label for="destination-labels">{{ t("destinations.labels") }}</Label>
@@ -274,6 +288,9 @@ async function save() {
           />
         </div>
       </div>
+      <p v-if="sendsCredentialInClear" id="destination-insecure-credential" role="alert" class="text-xs text-amber-700 dark:text-amber-400">
+        {{ t("destinations.insecureCredential") }}
+      </p>
     </template>
 
     <template v-else>

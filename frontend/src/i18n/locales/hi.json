@@ -1285,6 +1285,7 @@
   "destinations.authBasic": "Basic auth",
   "destinations.credential": "क्रेडेंशियल",
   "destinations.keepCredential": "सहेजा गया क्रेडेंशियल रखने के लिए खाली छोड़ें",
+  "destinations.insecureCredential": "क्रेडेंशियल http:// पर बिना एन्क्रिप्शन के भेजे जाएंगे। जहां संभव हो https:// का उपयोग करें।",
   "destinations.update": "गंतव्य सहेजें",
   "advisor.title": "स्कीमा सलाहकार",
   "advisor.generatedAt": "{time} को विश्लेषित",

@@ -227,6 +227,47 @@ describe("DestinationForm", () => {
     expect(body()).not.toHaveProperty("id");
   });
 
+  it("keeps the Alertmanager credential when URLs are reordered or removed on the same hosts", async () => {
+    const am: NotificationDestination = {
+      ...webhook, id: 14, name: "AM", type: "alertmanager", secret_hint: undefined,
+      config: { urls: ["https://am-0.example.com", "https://am-1.example.com"], auth: "bearer" },
+    };
+    mount({ destination: am });
+    await nextTick();
+    type("#destination-alertmanager-urls", "https://am-1.example.com/prefix");
+    await nextTick();
+    expect(button("Save destination").disabled).toBe(false);
+    expect((host.querySelector("#destination-credential") as HTMLInputElement).placeholder).toBe("Leave blank to keep the stored credential");
+    type("#destination-alertmanager-urls", "http://am-1.example.com");
+    await nextTick();
+    expect(button("Save destination").disabled).toBe(true);
+  });
+
+  it("warns that a credential goes over http:// in the clear, and only then", async () => {
+    const warning = () => host.querySelector("#destination-insecure-credential");
+    mount({});
+    await nextTick();
+    await choose(host.querySelectorAll<HTMLButtonElement>("[role=combobox]")[0], "Alertmanager");
+    expect((host.querySelector("#destination-alertmanager-urls") as HTMLTextAreaElement).placeholder).toMatch(/^https:\/\//);
+    type("#destination-alertmanager-urls", "https://am-0.example.com\nhttp://am-1.example.com");
+    await nextTick();
+    expect(warning()).toBeNull();
+    const auth = [...host.querySelectorAll<HTMLButtonElement>("[role=combobox]")].find((b) => b.textContent?.includes("None"))!;
+    await choose(auth, "Bearer token");
+    expect(warning()?.textContent?.trim()).toBe("Credentials will be sent unencrypted over http://. Use https:// where possible.");
+    type("#destination-alertmanager-urls", "https://am-0.example.com\nhttps://am-1.example.com");
+    await nextTick();
+    expect(warning()).toBeNull();
+    type("#destination-alertmanager-urls", "HTTP://am-0.example.com");
+    await nextTick();
+    expect(warning()).not.toBeNull();
+    // Saving stays allowed.
+    type("#destination-name", "AM");
+    type("#destination-credential", "token");
+    await nextTick();
+    expect(button("Create destination").disabled).toBe(false);
+  });
+
   it("needs a new credential when an Alertmanager destination switches to basic auth", async () => {
     const am: NotificationDestination = {
       ...webhook, id: 12, name: "AM", type: "alertmanager", secret_hint: undefined,

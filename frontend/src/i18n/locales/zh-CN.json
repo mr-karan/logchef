@@ -2098,6 +2098,7 @@
   "destinations.authBasic": "Basic 认证",
   "destinations.credential": "凭据",
   "destinations.keepCredential": "留空以保留已保存的凭据",
+  "destinations.insecureCredential": "凭据将通过 http:// 以未加密方式发送。请尽可能使用 https://。",
   "destinations.update": "保存通知目标",
   "tokens.scopes.destinationsRead": "读取通知目标",
   "tokens.scopes.destinationsWrite": "管理通知目标",

@@ -2098,6 +2098,7 @@
   "destinations.authBasic": "Basic auth",
   "destinations.credential": "Credential",
   "destinations.keepCredential": "Leave blank to keep the stored credential",
+  "destinations.insecureCredential": "Credentials will be sent unencrypted over http://. Use https:// where possible.",
   "destinations.update": "Save destination",
   "tokens.scopes.destinationsRead": "Read notification destinations",
   "tokens.scopes.destinationsWrite": "Manage notification destinations",
