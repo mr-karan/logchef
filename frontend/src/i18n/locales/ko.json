@@ -968,6 +968,8 @@
   "explore.filterContains": "“{term}” 포함",
   "explore.filterNotContains": "“{term}” 미포함",
   "explore.addAsColumn": "열로 추가",
+  "explore.hideColumn": "열 숨기기",
+  "explore.fieldNotInResults": "{field} 필드가 현재 결과에 없습니다",
   "explore.detailFields": "필드",
   "explore.detailJson": "JSON",
   "explore.tooManyValues": "고유 값이 너무 많아 나열할 수 없습니다. 대신 포함(~)으로 필터링하세요.",

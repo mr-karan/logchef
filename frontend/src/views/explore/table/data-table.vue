@@ -11,7 +11,7 @@ import {
     type PaginationState,
     type ColumnResizeMode,
 } from '@tanstack/vue-table'
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useLocalStorage } from '@vueuse/core'
 import { useColumnState } from '@/composables/useColumnState'
@@ -32,6 +32,7 @@ import { logContextState, rowStreamLabels, type LogContextSource } from '@/lib/l
 import TableControls from './TableControls.vue'
 import ColumnFilterButton from './ColumnFilterButton.vue'
 import CellContextMenu, { type CellMenuTarget } from './CellContextMenu.vue'
+import HeaderContextMenu, { type HeaderMenuTarget } from './HeaderContextMenu.vue'
 import ExpandedRowFields from './ExpandedRowFields.vue'
 import { copyText } from '@/utils/clipboard'
 import type { FilterOperator } from '@/utils/logchefql/filters'
@@ -331,7 +332,51 @@ function findRenderedCell(cellId: string | undefined) {
     return undefined
 }
 
+const headerMenuTarget = ref<HeaderMenuTarget | null>(null)
+const headerRow = ref<HTMLTableRowElement | null>(null)
+
+// The header row is a single tab stop: the header focused last, or the first
+// one. The arrow keys, Home and End move between headers.
+const focusedHeader = ref<string | null>(null)
+const headerTabStop = computed(() => focusedHeader.value && shownColumns.value.includes(focusedHeader.value)
+    ? focusedHeader.value : shownColumns.value[0])
+
+function focusHeader(column: string | undefined) {
+    if (!column) return
+    focusedHeader.value = column
+    const headers = headerRow.value?.querySelectorAll<HTMLElement>('th[data-column-id]') ?? []
+    ;[...headers].find(th => th.dataset.columnId === column)?.focus()
+}
+
+const onHeaderKeydown = (event: KeyboardEvent) => {
+    const th = event.currentTarget as HTMLElement
+    // The context-menu key and Shift+F10 open a focused header's menu, as a
+    // right-click does, below the header.
+    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+        event.preventDefault()
+        const rect = th.getBoundingClientRect()
+        th.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }))
+        return
+    }
+    // Keys in a control inside the header, such as its filter, stay there.
+    if (event.target !== th) return
+    const columns = shownColumns.value
+    const index = columns.indexOf(th.dataset.columnId ?? '')
+    const next = ({ ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: columns.length - 1 } as Record<string, number>)[event.key]
+    if (next === undefined || index < 0) return
+    event.preventDefault()
+    focusHeader(columns[Math.max(0, Math.min(columns.length - 1, next))])
+}
+
 const onTableContextMenu = (event: MouseEvent) => {
+    // A header gets the header menu; its own trigger opens it.
+    const th = event.target instanceof Element ? event.target.closest<HTMLElement>('th[data-column-id]') : null
+    if (th?.dataset.columnId) {
+        menuTarget.value = null
+        headerMenuTarget.value = { column: th.dataset.columnId, canHide: canHideColumn(th.dataset.columnId) }
+        return
+    }
+    headerMenuTarget.value = null
     const td = event.target instanceof Element ? event.target.closest<HTMLElement>('td[data-cell-id]') : null
     const cell = findRenderedCell(td?.dataset.cellId)
     if (!td || !cell) {
@@ -581,6 +626,7 @@ const emit = defineEmits<{
     (e: 'add-column', value: { field: string, shownColumns: string[] }): void
     (e: 'apply-column-filter', value: { column: string, operator: FilterOperator, value: string | number }): void
     (e: 'clear-column-filter', column: string): void
+    (e: 'shown-columns', columns: string[]): void
     (e: 'update:displayMode', value: 'table' | 'compact'): void
     (e: 'working-layout', value: SavedViewLayout): void
     (e: 'table-layout', value: SavedViewLayout): void
@@ -626,6 +672,43 @@ const handleAddColumn = ({ field, nested }: { field: string, nested: boolean }) 
     }
     emit('add-column', { field, shownColumns: shownColumns.value })
 };
+
+// Shows a result column from outside the table, such as the Fields sidebar.
+// False when the results have no such column.
+const showColumn = (field: string): boolean => {
+    if (!props.columns.some(column => column.name === field)) return false
+    if (columnVisibility.value[field] === false) columnVisibility.value = { ...columnVisibility.value, [field]: true }
+    return true
+}
+
+// The last shown column stays, so the table never goes blank.
+function canHideColumn(field: string): boolean {
+    return shownColumns.value.includes(field) && shownColumns.value.length > 1
+}
+
+// Hides a column from its header menu or from outside the table.
+const hideColumn = (field: string) => {
+    if (!canHideColumn(field)) return
+    columnVisibility.value = { ...columnVisibility.value, [field]: false }
+}
+
+// Hiding from the header menu moves focus to the next header, or to the
+// previous one when the hidden column was last, instead of losing it.
+const hideColumnFromMenu = async (field: string) => {
+    if (!canHideColumn(field)) return
+    const columns = shownColumns.value
+    const index = columns.indexOf(field)
+    const neighbor = columns[index + 1] ?? columns[index - 1]
+    hideColumn(field)
+    await nextTick()
+    focusHeader(neighbor)
+}
+
+// The Fields sidebar marks the fields shown as columns.
+watch(shownColumns, columns => emit('shown-columns', columns), { immediate: true })
+onBeforeUnmount(() => emit('shown-columns', []))
+
+defineExpose({ showColumn, hideColumn })
 
 const detailView = ref<'fields' | 'json'>('fields')
 
@@ -679,14 +762,17 @@ const wrapLines = useLocalStorage('logchef.explore.wrapLines', false)
                     @scroll.passive="onTableScroll">
                     <table @contextmenu.capture="onTableContextMenu" class="table-fixed border-separate border-spacing-0 text-sm shadow-sm"
                         :data-resizing="isResizing" :data-wrap="wrapLines">
+                        <HeaderContextMenu :target="headerMenuTarget" @hide="hideColumnFromMenu">
                         <thead class="sticky top-0 z-10 bg-card border-b shadow-sm">
                             <!-- Check table.getHeaderGroups() exists -->
-                            <tr v-if="table.getHeaderGroups().length > 0 && table.getHeaderGroups()[0]"
+                            <tr v-if="table.getHeaderGroups().length > 0 && table.getHeaderGroups()[0]" ref="headerRow"
                                 class="border-b border-b-muted-foreground/10">
                                 <!-- Expand indicator column header -->
                                 <th class="w-6 bg-muted/30 border-r border-muted/30"></th>
-                                <th v-for="header in table.getHeaderGroups()[0].headers" :key="header.id" scope="col"
-                                    class="group relative h-7 text-sm font-medium text-left align-middle bg-muted/30 whitespace-nowrap sticky top-0 z-20 overflow-hidden border-r border-muted/30 p-0"
+                                <th v-for="header in table.getHeaderGroups()[0].headers" :key="header.id" scope="col" :data-column-id="header.column.id"
+                                    :tabindex="header.column.id === headerTabStop ? 0 : -1" aria-haspopup="menu"
+                                    @keydown="onHeaderKeydown" @focus="focusedHeader = header.column.id"
+                                    class="group relative h-7 text-sm font-medium text-left align-middle bg-muted/30 whitespace-nowrap sticky top-0 z-20 overflow-hidden border-r border-muted/30 p-0 outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                                     :class="[
                                         getColumnType(header.column) === 'timestamp' ? 'font-semibold' : '',
                                         getColumnType(header.column) === 'severity' ? 'font-semibold' : '',
@@ -755,6 +841,7 @@ const wrapLines = useLocalStorage('logchef.explore.wrapLines', false)
                                 </th>
                             </tr>
                         </thead>
+                        </HeaderContextMenu>
 
                         <CellContextMenu :target="menuTarget" @filter="handleDrillDown" @copy="copyValue">
                         <tbody>

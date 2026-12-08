@@ -30,6 +30,7 @@ import { useFieldValuesLoader } from '@/composables/useFieldValuesLoader'
 import { getNativeQueryLanguageForSource, supportsQueryLanguage, type QueryLanguage } from '@/lib/queryMetadata'
 import { buildSourceFieldGroups, type SourceFieldGroup } from '@/lib/sourceFields'
 import FieldSidebarRow from './FieldSidebarRow.vue'
+import ColumnToggleButton from './ColumnToggleButton.vue'
 import { getCleanType, getTypeColorClass, getTypeIcon, skipsValueLoading, type FieldInfo } from './fieldDisplay'
 
 const { t } = useI18n();
@@ -41,9 +42,12 @@ const props = withDefaults(defineProps<{
   teamId?: number
   sourceId?: number
   source?: Pick<Source, 'source_type' | '_meta_ts_field' | '_meta_severity_field' | 'query_languages'> | null
+  // Columns the results table shows; their fields offer to hide the column.
+  shownColumns?: string[]
 }>(), {
   expanded: false,
   source: null,
+  shownColumns: () => [],
 })
 
 const exploreStore = useExploreStore()
@@ -68,6 +72,8 @@ const emit = defineEmits<{
   (e: 'update:expanded', value: boolean): void
   (e: 'add-filter', field: string, value: string, operator: '=' | '!='): void
   (e: 'field-click', field: string): void
+  (e: 'add-column', field: string): void
+  (e: 'remove-column', field: string): void
 }>()
 
 // Local state
@@ -227,6 +233,15 @@ const addFilter = (field: string, value: string, operator: '=' | '!=' = '=') => 
   emit('add-filter', field, value, operator)
 }
 
+const shownColumnSet = computed(() => new Set(props.shownColumns))
+
+// The column toggle shows a field as a table column, or hides the column the
+// table already shows.
+const toggleColumn = (field: string) => {
+  if (shownColumnSet.value.has(field)) emit('remove-column', field)
+  else emit('add-column', field)
+}
+
 // Handle field name click
 const handleFieldClick = (fieldName: string) => {
   emit('field-click', fieldName)
@@ -343,12 +358,14 @@ onUnmounted(() => {
                   @toggle="toggleField"
                   @load="field => loadField(field.name, field.type)"
                   @add-filter="addFilter"
+                  :column-shown="shownColumnSet.has(field.name)"
+                  @toggle-column="toggleColumn"
                 />
 
                 <div
                   v-for="field in group.plainFields"
                   :key="`${group.id}-${field.name}`"
-                  class="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-muted/50 transition-colors cursor-pointer"
+                  class="group/header flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-muted/50 transition-colors cursor-pointer"
                   @click="handleFieldClick(field.name)"
                 >
                   <component
@@ -361,6 +378,7 @@ onUnmounted(() => {
                   >
                     {{ field.name }}
                   </span>
+                  <ColumnToggleButton :field="field.name" :shown="shownColumnSet.has(field.name)" @toggle="toggleColumn(field.name)" />
                   <Badge
                     variant="outline"
                     class="text-[9px] h-4 px-1 font-normal flex-shrink-0 opacity-60"

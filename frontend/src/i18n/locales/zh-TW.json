@@ -968,6 +968,8 @@
   "explore.filterContains": "包含「{term}」",
   "explore.filterNotContains": "不包含「{term}」",
   "explore.addAsColumn": "新增為欄",
+  "explore.hideColumn": "隱藏欄",
+  "explore.fieldNotInResults": "{field} 不在目前結果中",
   "explore.detailFields": "欄位",
   "explore.detailJson": "JSON",
   "explore.tooManyValues": "不同的值太多，無法列出。請改用包含 (~) 篩選。",

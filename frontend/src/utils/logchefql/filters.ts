@@ -154,13 +154,18 @@ export function hasSelect(query: string): boolean {
   return splitPipe(query).select !== ''
 }
 
+// A projection entry: a field path whose quoted segments may hold spaces.
+const SELECT_ENTRY = /(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)+/g
+
 // Adds a projected field. A query without a projection gets one listing the
 // columns currently shown, so the new field joins them instead of replacing them.
-// An aggregation has no projection to extend.
+// Shown columns are plain names, so one such as `http.status` is quoted to stay
+// one column rather than become a nested path. An aggregation has no projection
+// to extend.
 export function addSelectField(query: string, field: string, shownColumns: readonly string[]): string {
   if (isAggregation(query)) return query
   const { where, select } = splitPipe(query)
-  const fields = select ? select.split(/\s+/) : [...shownColumns]
+  const fields = select ? select.match(SELECT_ENTRY) ?? [] : shownColumns.map(column => fieldPath([column]))
   if (!fields.includes(field)) fields.push(field)
   return joinPipe(where, fields.join(' '))
 }

@@ -1780,6 +1780,8 @@
   "explore.filterContains": "包含“{term}”",
   "explore.filterNotContains": "不包含“{term}”",
   "explore.addAsColumn": "添加为列",
+  "explore.hideColumn": "隐藏列",
+  "explore.fieldNotInResults": "{field} 不在当前结果中",
   "explore.detailFields": "字段",
   "explore.detailJson": "JSON",
   "explore.tooManyValues": "不同的值太多，无法列出。请改用包含 (~) 筛选。",

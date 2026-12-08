@@ -72,6 +72,19 @@ describe('addSelectField', () => {
     expect(addSelectField('| timestamp msg', 'msg', [])).toBe('| timestamp msg')
   })
 
+  it('quotes shown columns that are not plain names', () => {
+    expect(addSelectField('level="error"', 'service', ['timestamp', 'host', 'http.status', 'user agent']))
+      .toBe('level="error" | timestamp host "http.status" "user agent" service')
+    expect(addSelectField('level="error"', '"http.status"', ['timestamp', 'http.status']))
+      .toBe('level="error" | timestamp "http.status"')
+  })
+
+  it('keeps the quoting of existing projection entries', () => {
+    expect(addSelectField('| timestamp "http.status" "user  agent" log."a b".c', 'service', ['timestamp', 'http.status']))
+      .toBe('| timestamp "http.status" "user  agent" log."a b".c service')
+    expect(addSelectField('| timestamp "user agent"', '"user agent"', [])).toBe('| timestamp "user agent"')
+  })
+
   it('leaves an aggregation unchanged', () => {
     expect(addSelectField('level="error" | count() by service', 'msg', ['timestamp', 'msg']))
       .toBe('level="error" | count() by service')

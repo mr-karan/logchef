@@ -52,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On a VictoriaLogs source in native LogsQL mode, the + and − filters on table
   cells and in the expanded row add LogsQL filters, such as `level:="error"`
   and `NOT level:="error"`. Before, they did nothing in native mode.
+- Right-click a table header to hide its column. In the Fields sidebar, each
+  field has a column toggle that adds it to the table or hides it, and stays
+  highlighted while the table shows it.
 
 ### Changed
 

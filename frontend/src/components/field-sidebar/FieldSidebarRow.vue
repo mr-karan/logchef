@@ -11,6 +11,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { AlertTriangle, ChevronRight, Loader2, Minus, RefreshCw } from 'lucide-vue-next'
 import { cn } from '@/lib/utils'
+import ColumnToggleButton from './ColumnToggleButton.vue'
 import type { FieldLoadingState } from '@/composables/useFieldValuesLoader'
 import { formatCount, getCleanType, getTypeColorClass, getTypeIcon, hasTooManyValues, type FieldInfo } from './fieldDisplay'
 
@@ -19,12 +20,15 @@ const props = defineProps<{
   // Undefined until the loader has seen the field; treated as idle.
   state: FieldLoadingState | undefined
   expanded: boolean
+  // The results table shows this field as a column.
+  columnShown?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'toggle', field: FieldInfo): void
   (e: 'load', field: FieldInfo): void
   (e: 'add-filter', field: string, value: string, operator: '=' | '!='): void
+  (e: 'toggle-column', field: string): void
 }>()
 
 const { t } = useI18n()
@@ -37,7 +41,8 @@ const tooManyValues = computed(() => hasTooManyValues(props.field, values.value)
 <template>
   <Collapsible :open="expanded" @update:open="emit('toggle', field)">
     <div class="rounded-md hover:bg-muted/50 transition-colors">
-      <CollapsibleTrigger class="w-full">
+      <div class="group/header flex items-center pr-1">
+      <CollapsibleTrigger class="min-w-0 flex-1">
         <div class="flex items-center gap-2 px-2 py-1.5 cursor-pointer group">
           <ChevronRight
             :class="cn(
@@ -75,6 +80,8 @@ const tooManyValues = computed(() => hasTooManyValues(props.field, values.value)
           </Badge>
         </div>
       </CollapsibleTrigger>
+      <ColumnToggleButton :field="field.name" :shown="!!columnShown" @toggle="emit('toggle-column', field.name)" />
+      </div>
 
       <CollapsibleContent v-if="expanded">
         <div class="pl-8 pr-2 pb-2">

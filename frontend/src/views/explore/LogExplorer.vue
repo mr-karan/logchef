@@ -731,6 +731,37 @@ const handleAddFieldFilter = async (field: string, value: string, operator: '=' 
   nav.run();
 };
 
+// The results table, so the Fields sidebar can show and hide its columns.
+const resultsViewRef = ref<{ showColumn?: (field: string) => boolean; hideColumn?: (field: string) => void } | null>(null);
+
+// Columns the results table shows; the sidebar marks their fields.
+const tableShownColumns = ref<string[]>([]);
+const setTableShownColumns = (columns: string[]) => { tableShownColumns.value = columns; };
+
+// Shows a field from the sidebar as a table column, switching from the
+// compact view first. A LogchefQL query that selects its columns gets the
+// field added to its select instead.
+const handleAddFieldColumn = async (field: string) => {
+  if (rows.value.length > 0 && !aggregation.value && displayMode.value !== "table") {
+    displayMode.value = "table";
+    await nextTick();
+  }
+  if (resultsViewRef.value?.showColumn?.(field)) return;
+  if (activeMode.value === "logchefql" && runs.results && !aggregation.value) {
+    logchefQuery.value = addSelectField(logchefQuery.value ?? "", fieldPath([field]), tableShownColumns.value);
+    nav.run();
+    return;
+  }
+  toast({
+    get title() { return t("explore.fieldNotInResults", { field }); },
+    duration: TOAST_DURATION.WARNING,
+  });
+};
+
+const handleRemoveFieldColumn = (field: string) => {
+  resultsViewRef.value?.hideColumn?.(field);
+};
+
 // Handle field name click from sidebar - inserts field name into query
 const handleFieldClick = (fieldName: string) => {
   if (!supportsLogchefQL.value || filterLanguage.value === 'logsql') {
@@ -944,7 +975,10 @@ const onSaveQueryModalSave = async (formData: SaveQueryFormData, done?: () => vo
             :team-id="currentTeamId ?? undefined"
             :source-id="currentSourceId ?? undefined"
             :source="sourceDetails"
+            :shown-columns="tableShownColumns"
             @add-filter="handleAddFieldFilter"
+            @add-column="handleAddFieldColumn"
+            @remove-column="handleRemoveFieldColumn"
             @field-click="handleFieldClick"
           />
 
@@ -1141,6 +1175,7 @@ const onSaveQueryModalSave = async (formData: SaveQueryFormData, done?: () => vo
 
                   <component
                     v-else-if="runs.results?.columns.length"
+                    ref="resultsViewRef"
                     :is="displayMode === 'table' ? DataTable : CompactLogList"
                     :key="`${exploreStore.sourceId}-${exploreStore.activeMode}-${runs.shown?.id}-${displayMode}`"
                     :columns="runs.results.columns as any"
@@ -1163,6 +1198,7 @@ const onSaveQueryModalSave = async (formData: SaveQueryFormData, done?: () => vo
                       layoutResetToken: savedViews.layoutResetToken,
                       onWorkingLayout: (layout: SavedViewLayout) => savedViews.reportTableLayout(savedViews.activeViewId, layout),
                       onTableLayout: (layout: SavedViewLayout) => savedViews.reportTableLayout(null, layout),
+                      onShownColumns: setTableShownColumns,
                     } : {}"
                     @drill-down="handleDrillDown"
                     @add-column="handleAddColumn"
