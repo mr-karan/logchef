@@ -21,9 +21,15 @@ import (
 
 func newServerTestDB(t *testing.T) *sqlite.DB {
 	t.Helper()
+	return openServerTestDB(t, sqlitetest.Path(t))
+}
+
+// openServerTestDB opens the store on the database file at path.
+func openServerTestDB(t *testing.T, path string) *sqlite.DB {
+	t.Helper()
 	db, err := sqlite.New(context.Background(), sqlite.Options{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config: config.SQLiteConfig{Path: sqlitetest.Path(t)},
+		Config: config.SQLiteConfig{Path: path},
 	})
 	if err != nil {
 		t.Fatalf("sqlite.New: %v", err)

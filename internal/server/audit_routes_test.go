@@ -27,6 +27,7 @@ import (
 	"github.com/mr-karan/logchef/internal/oauth"
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/internal/store/sqlite"
+	"github.com/mr-karan/logchef/internal/store/sqlite/sqlitetest"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -126,6 +127,7 @@ type auditRouteEnv struct {
 	t      *testing.T
 	s      *Server
 	db     *sqlite.DB
+	dbPath string
 	logs   *syncLogBuffer
 	admin  *models.User
 	cookie *http.Cookie
@@ -163,7 +165,8 @@ func withConfig(change func(*config.Config)) auditEnvOption {
 
 func newAuditRouteEnv(t *testing.T, options ...auditEnvOption) *auditRouteEnv {
 	t.Helper()
-	db := newServerTestDB(t)
+	dbPath := sqlitetest.Path(t)
+	db := openServerTestDB(t, dbPath)
 	logs := &syncLogBuffer{}
 	setup := &auditEnvSetup{db: db, logs: logs, opts: ServerOptions{
 		Config: &config.Config{Auth: config.AuthConfig{
@@ -186,7 +189,7 @@ func newAuditRouteEnv(t *testing.T, options ...auditEnvOption) *auditRouteEnv {
 	}
 	s := startTestServer(t, setup.opts)
 	admin := mkTestUser(t, db, "admin@example.com", models.UserRoleAdmin)
-	return &auditRouteEnv{t: t, s: s, db: db, logs: logs, admin: admin, cookie: sessionCookie(t, db, admin)}
+	return &auditRouteEnv{t: t, s: s, db: db, dbPath: dbPath, logs: logs, admin: admin, cookie: sessionCookie(t, db, admin)}
 }
 
 // auditResp is a response whose body is already read.

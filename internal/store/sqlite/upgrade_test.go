@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -683,19 +684,22 @@ func TestReportExternalSettingsLeaveAnEmptyTable(t *testing.T) {
 const aiModelVersion = 60
 
 func TestAIModelUpgrade(t *testing.T) {
+	before := lastVersionBefore(t, aiModelVersion)
+	// Every case starts from the same schema: migrate it once and copy it.
+	template := migratedTemplate(t, before)
 	for _, c := range storetest.AIModelUpgradeCases {
 		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
 			path := filepath.Join(t.TempDir(), "upgrade.db")
+			if err := os.WriteFile(path, template, 0o600); err != nil {
+				t.Fatal(err)
+			}
 			raw, err := sql.Open("sqlite", path)
 			if err != nil {
 				t.Fatalf("open sqlite: %v", err)
 			}
 			defer raw.Close()
 			m := newMigrator(t, raw)
-			before := lastVersionBefore(t, aiModelVersion)
-			if err := m.Migrate(before); err != nil {
-				t.Fatalf("migrate to v%d: %v", before, err)
-			}
 			// Earlier migrations seed settings beside existing rows; start
 			// from only the rows of the case.
 			mustExec(t, raw, `DELETE FROM system_settings`)
@@ -728,4 +732,27 @@ func TestAIModelUpgrade(t *testing.T) {
 			storetest.CheckAIModelUpgrade(t, db, c)
 		})
 	}
+}
+
+// migratedTemplate returns the bytes of a database file migrated to version.
+func migratedTemplate(t *testing.T, version uint) []byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "template.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	m := newMigrator(t, raw)
+	if err := m.Migrate(version); err != nil {
+		t.Fatalf("migrate to v%d: %v", version, err)
+	}
+	// Closing the last connection leaves the whole database in the file.
+	if sourceErr, dbErr := m.Close(); sourceErr != nil || dbErr != nil {
+		t.Fatalf("close migrator: %v, %v", sourceErr, dbErr)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
