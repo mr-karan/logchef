@@ -8587,6 +8587,31 @@ func (q *Queries) SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHa
 	return err
 }
 
+const supersedeDeliveries = `-- name: SupersedeDeliveries :execrows
+UPDATE notification_deliveries
+SET status = 'failed',
+    reserved_token = reserved_token + 1,
+    last_error = $1
+WHERE producer = $2 AND producer_ref = $3 AND status = 'pending'
+  AND (reserved_until IS NULL OR reserved_until < now())
+`
+
+type SupersedeDeliveriesParams struct {
+	LastError   pgtype.Text `json:"last_error"`
+	Producer    string      `json:"producer"`
+	ProducerRef string      `json:"producer_ref"`
+}
+
+// Ends the pending rows of one producer ref that no drain holds, as a newer
+// row replaces them. A row a drain holds keeps its send and its outcome.
+func (q *Queries) SupersedeDeliveries(ctx context.Context, arg SupersedeDeliveriesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, supersedeDeliveries, arg.LastError, arg.Producer, arg.ProducerRef)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const takeReportManualRunCooldown = `-- name: TakeReportManualRunCooldown :execrows
 UPDATE reports
 SET last_manual_run_at = clock_timestamp()

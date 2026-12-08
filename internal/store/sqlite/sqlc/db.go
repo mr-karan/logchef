@@ -789,6 +789,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setUserPasswordHashStmt, err = db.PrepareContext(ctx, setUserPasswordHash); err != nil {
 		return nil, fmt.Errorf("error preparing query SetUserPasswordHash: %w", err)
 	}
+	if q.supersedeDeliveriesStmt, err = db.PrepareContext(ctx, supersedeDeliveries); err != nil {
+		return nil, fmt.Errorf("error preparing query SupersedeDeliveries: %w", err)
+	}
 	if q.takeReportManualRunCooldownStmt, err = db.PrepareContext(ctx, takeReportManualRunCooldown); err != nil {
 		return nil, fmt.Errorf("error preparing query TakeReportManualRunCooldown: %w", err)
 	}
@@ -2165,6 +2168,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setUserPasswordHashStmt: %w", cerr)
 		}
 	}
+	if q.supersedeDeliveriesStmt != nil {
+		if cerr := q.supersedeDeliveriesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing supersedeDeliveriesStmt: %w", cerr)
+		}
+	}
 	if q.takeReportManualRunCooldownStmt != nil {
 		if cerr := q.takeReportManualRunCooldownStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing takeReportManualRunCooldownStmt: %w", cerr)
@@ -2619,6 +2627,7 @@ type Queries struct {
 	setTeamManagedStmt                       *sql.Stmt
 	setUserManagedStmt                       *sql.Stmt
 	setUserPasswordHashStmt                  *sql.Stmt
+	supersedeDeliveriesStmt                  *sql.Stmt
 	takeReportManualRunCooldownStmt          *sql.Stmt
 	takeReportPreviewCooldownStmt            *sql.Stmt
 	teamHasSourceStmt                        *sql.Stmt
@@ -2912,6 +2921,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setTeamManagedStmt:                       q.setTeamManagedStmt,
 		setUserManagedStmt:                       q.setUserManagedStmt,
 		setUserPasswordHashStmt:                  q.setUserPasswordHashStmt,
+		supersedeDeliveriesStmt:                  q.supersedeDeliveriesStmt,
 		takeReportManualRunCooldownStmt:          q.takeReportManualRunCooldownStmt,
 		takeReportPreviewCooldownStmt:            q.takeReportPreviewCooldownStmt,
 		teamHasSourceStmt:                        q.teamHasSourceStmt,

@@ -531,6 +531,9 @@ type Querier interface {
 	SetUserManaged(ctx context.Context, arg SetUserManagedParams) error
 	// Set (or clear) a user's local-auth bcrypt hash
 	SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) error
+	// Ends the pending rows of one producer ref that no drain holds, as a newer
+	// row replaces them. A row a drain holds keeps its send and its outcome.
+	SupersedeDeliveries(ctx context.Context, arg SupersedeDeliveriesParams) (int64, error)
 	TakeReportManualRunCooldown(ctx context.Context, arg TakeReportManualRunCooldownParams) (int64, error)
 	TakeReportPreviewCooldown(ctx context.Context, arg TakeReportPreviewCooldownParams) (int64, error)
 	// Additional queries for user-source and team-source access

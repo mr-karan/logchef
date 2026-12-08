@@ -319,6 +319,9 @@ type DeliveryStore interface {
 	FinishDelivery(ctx context.Context, id, token int64, out models.DeliveryOutcome) (bool, error)
 	// PruneDeliveries deletes finished rows created more than age ago.
 	PruneDeliveries(ctx context.Context, age time.Duration) (int64, error)
+	// SupersedeDeliveries ends, failed with errText, the pending rows of one
+	// producer ref that no drain holds now.
+	SupersedeDeliveries(ctx context.Context, producer, producerRef, errText string) (int64, error)
 	// PruneProducerDeliveries deletes producer's finished rows created more
 	// than age ago.
 	PruneProducerDeliveries(ctx context.Context, producer string, age time.Duration) (int64, error)
