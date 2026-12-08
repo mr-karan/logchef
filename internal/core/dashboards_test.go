@@ -52,11 +52,11 @@ func seedTeamWithSource(t *testing.T, db *sqlite.DB, name string, members ...*mo
 		t.Fatalf("CreateTeam(%s): %v", name, err)
 	}
 	src := newTestSource(t, db, name+"-src")
-	if _, err := AddTeamSource(ctx, db, log, access.SystemPrincipal(), team.ID, src.ID); err != nil {
+	if _, err := AddTeamSource(ctx, db, log, access.SystemPrincipal(), team.ID, src.ID, nil); err != nil {
 		t.Fatalf("AddTeamSource(%s): %v", name, err)
 	}
 	for _, m := range members {
-		if _, _, err := AddTeamMember(ctx, db, log, team.ID, m.ID, models.TeamRoleMember); err != nil {
+		if _, _, err := AddTeamMember(ctx, db, log, team.ID, m.ID, models.TeamRoleMember, nil); err != nil {
 			t.Fatalf("AddTeamMember(%s): %v", m.Email, err)
 		}
 	}
@@ -129,7 +129,7 @@ func TestUpdateDashboardRejectsForeignTeam(t *testing.T) {
 	}
 
 	// Editing to point at team-b (a foreign team) must be forbidden.
-	_, _, err = UpdateDashboard(ctx, db, log, dash.ID, creator, schema2Client(t), &models.UpdateDashboardRequest{Name: "d", Panels: panelBlob(teamB.ID, srcB.ID), Revision: &dash.Revision})
+	_, _, err = UpdateDashboard(ctx, db, log, dash.ID, creator, schema2Client(t), &models.UpdateDashboardRequest{Name: "d", Panels: panelBlob(teamB.ID, srcB.ID), Revision: &dash.Revision}, nil)
 	if !errors.Is(err, ErrDashboardForbidden) {
 		t.Fatalf("update to foreign team: err = %v, want ErrDashboardForbidden", err)
 	}
@@ -140,7 +140,7 @@ func TestUpdateDashboardRejectsForeignTeam(t *testing.T) {
 	if err := db.UpdateUser(ctx, admin); err != nil {
 		t.Fatalf("UpdateUser(admin): %v", err)
 	}
-	if _, _, err := UpdateDashboard(ctx, db, log, dash.ID, admin, schema2Client(t), &models.UpdateDashboardRequest{Name: "d", Panels: panelBlob(teamB.ID, srcB.ID), Revision: &dash.Revision}); err != nil {
+	if _, _, err := UpdateDashboard(ctx, db, log, dash.ID, admin, schema2Client(t), &models.UpdateDashboardRequest{Name: "d", Panels: panelBlob(teamB.ID, srcB.ID), Revision: &dash.Revision}, nil); err != nil {
 		t.Fatalf("admin update to team-b: %v", err)
 	}
 }
@@ -501,7 +501,7 @@ func TestUpdateDashboardClientContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, updated, err := UpdateDashboard(ctx, db, log, dash.ID, creator, client, &models.UpdateDashboardRequest{Name: "d", Panels: body, Revision: &current.Revision})
+		_, updated, err := UpdateDashboard(ctx, db, log, dash.ID, creator, client, &models.UpdateDashboardRequest{Name: "d", Panels: body, Revision: &current.Revision}, nil)
 		return updated, err
 	}
 	stored := func() string {
@@ -762,7 +762,7 @@ func TestUpdateDashboardRevisions(t *testing.T) {
 
 	_, _, err = UpdateDashboard(ctx, db, log, dash.ID, creator, schema2Client(t), &models.UpdateDashboardRequest{
 		Name: "d2", Panels: panelBlob(team.ID, src.ID),
-	})
+	}, nil)
 	if !errors.Is(err, ErrDashboardRevisionRequired) {
 		t.Fatalf("update without a revision: err = %v, want ErrDashboardRevisionRequired", err)
 	}
@@ -770,7 +770,7 @@ func TestUpdateDashboardRevisions(t *testing.T) {
 	loaded := dash.Revision
 	_, updated, err := UpdateDashboard(ctx, db, log, dash.ID, creator, schema2Client(t), &models.UpdateDashboardRequest{
 		Name: "d3", Panels: panelBlob(team.ID, src.ID), Revision: &loaded,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("update from the loaded revision: %v", err)
 	}
@@ -780,7 +780,7 @@ func TestUpdateDashboardRevisions(t *testing.T) {
 
 	_, _, err = UpdateDashboard(ctx, db, log, dash.ID, creator, schema2Client(t), &models.UpdateDashboardRequest{
 		Name: "d4", Panels: panelBlob(team.ID, src.ID), Revision: &loaded,
-	})
+	}, nil)
 	if !errors.Is(err, ErrDashboardConflict) {
 		t.Fatalf("second update from the same revision: err = %v, want ErrDashboardConflict", err)
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/core"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 
 	"github.com/gofiber/fiber/v3"
@@ -74,15 +75,18 @@ func (s *Server) handleCreateCollection(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 
-	collection, err := core.CreateCollection(c.Context(), s.store, s.log, req.Name, req.Description, user.ID)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusCreated)
+	collection, err := core.CreateCollection(c.Context(), s.store, s.log, req.Name, req.Description, user.ID, func(tx store.StoreOps, collection *models.Collection) error {
+		auditSet(c, audit.CollectionTarget(collection.ID, collection.Name), nil, audit.CollectionFields(collection))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
 		s.log.Error("failed to create collection", "error", err, "user_id", user.ID)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to create collection", models.GeneralErrorType)
 	}
-	auditSet(c, audit.CollectionTarget(collection.ID, collection.Name), nil, audit.CollectionFields(collection))
 	return SendSuccess(c, fiber.StatusCreated, collection)
 }
 
@@ -117,15 +121,18 @@ func (s *Server) handleUpdateCollection(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 
-	before, updated, err := core.UpdateCollection(c.Context(), s.store, s.log, id, user.ID, req.Name, req.Description)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, updated, err := core.UpdateCollection(c.Context(), s.store, s.log, id, user.ID, req.Name, req.Description, func(tx store.StoreOps, before, updated *models.Collection) error {
+		auditSet(c, audit.CollectionTarget(updated.ID, updated.Name), audit.CollectionFields(before), audit.CollectionFields(updated))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
 		s.log.Error("failed to update collection", "error", err, "collection_id", id)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to update collection", models.GeneralErrorType)
 	}
-	auditSet(c, audit.CollectionTarget(updated.ID, updated.Name), audit.CollectionFields(before), audit.CollectionFields(updated))
 	return SendSuccess(c, fiber.StatusOK, updated)
 }
 
@@ -137,15 +144,18 @@ func (s *Server) handleDeleteCollection(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
 
-	deleted, err := core.DeleteCollection(c.Context(), s.store, s.log, id, user.ID)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, err = core.DeleteCollection(c.Context(), s.store, s.log, id, user.ID, func(tx store.StoreOps, deleted *models.Collection) error {
+		auditSet(c, audit.CollectionTarget(deleted.ID, deleted.Name), audit.CollectionFields(deleted), nil)
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
 		s.log.Error("failed to delete collection", "error", err, "collection_id", id)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to delete collection", models.GeneralErrorType)
 	}
-	auditSet(c, audit.CollectionTarget(deleted.ID, deleted.Name), audit.CollectionFields(deleted), nil)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Collection deleted"})
 }
 
@@ -176,17 +186,20 @@ func (s *Server) handleAddCollectionMember(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
-	added, err := core.AddCollectionMember(c.Context(), s.store, s.log, id, user.ID, req.UserID, req.Role)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusCreated)
+	_, err = core.AddCollectionMember(c.Context(), s.store, s.log, id, user.ID, req.UserID, req.Role, func(tx store.StoreOps, added *models.CollectionMember) error {
+		if added == nil {
+			auditNoChange(c)
+		} else {
+			auditSet(c, audit.CollectionMemberTarget(id, req.UserID), nil, audit.CollectionMemberFields(added))
+		}
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
-	}
-	if added == nil {
-		auditNoChange(c)
-	} else {
-		auditSet(c, audit.CollectionMemberTarget(id, req.UserID), nil, audit.CollectionMemberFields(added))
 	}
 	return SendSuccess(c, fiber.StatusCreated, fiber.Map{"message": "Member added"})
 }
@@ -209,17 +222,20 @@ func (s *Server) handleUpdateCollectionMember(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 	target := models.UserID(userIDNum)
-	before, after, err := core.UpdateCollectionMemberRole(c.Context(), s.store, s.log, id, user.ID, target, req.Role)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, _, err = core.UpdateCollectionMemberRole(c.Context(), s.store, s.log, id, user.ID, target, req.Role, func(tx store.StoreOps, before, after *models.CollectionMember) error {
+		if before.Role == after.Role {
+			auditNoChange(c)
+		} else {
+			auditSet(c, audit.CollectionMemberTarget(id, target), audit.CollectionMemberFields(before), audit.CollectionMemberFields(after))
+		}
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
-	}
-	if before.Role == after.Role {
-		auditNoChange(c)
-	} else {
-		auditSet(c, audit.CollectionMemberTarget(id, target), audit.CollectionMemberFields(before), audit.CollectionMemberFields(after))
 	}
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Member role updated"})
 }
@@ -236,17 +252,20 @@ func (s *Server) handleRemoveCollectionMember(c fiber.Ctx) error {
 	if err != nil || userIDNum <= 0 {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid user id", models.ValidationErrorType)
 	}
-	removed, err := core.RemoveCollectionMember(c.Context(), s.store, s.log, id, user.ID, models.UserID(userIDNum))
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, err = core.RemoveCollectionMember(c.Context(), s.store, s.log, id, user.ID, models.UserID(userIDNum), func(tx store.StoreOps, removed *models.CollectionMember) error {
+		if removed == nil {
+			auditNoChange(c)
+		} else {
+			auditSet(c, audit.CollectionMemberTarget(id, removed.UserID), audit.CollectionMemberFields(removed), nil)
+		}
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
-	}
-	if removed == nil {
-		auditNoChange(c)
-	} else {
-		auditSet(c, audit.CollectionMemberTarget(id, removed.UserID), audit.CollectionMemberFields(removed), nil)
 	}
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Member removed"})
 }
@@ -280,18 +299,21 @@ func (s *Server) handleAddCollectionTeam(c fiber.Ctx) error {
 	if req.TeamID <= 0 {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid team id", models.ValidationErrorType)
 	}
-	added, err := core.AddCollectionTeam(c.Context(), s.store, s.log, id, principalFromLocals(c), req.TeamID)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusCreated)
+	_, err = core.AddCollectionTeam(c.Context(), s.store, s.log, id, principalFromLocals(c), req.TeamID, func(tx store.StoreOps, added bool) error {
+		if added {
+			auditSet(c, audit.CollectionTeamTarget(id, req.TeamID), nil, audit.CollectionTeamFields(id, req.TeamID))
+		} else {
+			auditNoChange(c)
+		}
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
 		s.log.Error("failed to add collection team", "error", err, "collection_id", id, "team_id", req.TeamID)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to share collection with team", models.GeneralErrorType)
-	}
-	if added {
-		auditSet(c, audit.CollectionTeamTarget(id, req.TeamID), nil, audit.CollectionTeamFields(id, req.TeamID))
-	} else {
-		auditNoChange(c)
 	}
 	return SendSuccess(c, fiber.StatusCreated, fiber.Map{"message": "Team added"})
 }
@@ -307,18 +329,21 @@ func (s *Server) handleRemoveCollectionTeam(c fiber.Ctx) error {
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid team id", models.ValidationErrorType)
 	}
-	removed, err := core.RemoveCollectionTeam(c.Context(), s.store, s.log, id, user.ID, models.TeamID(teamID))
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, err = core.RemoveCollectionTeam(c.Context(), s.store, s.log, id, user.ID, models.TeamID(teamID), func(tx store.StoreOps, removed bool) error {
+		if removed {
+			auditSet(c, audit.CollectionTeamTarget(id, models.TeamID(teamID)), audit.CollectionTeamFields(id, models.TeamID(teamID)), nil)
+		} else {
+			auditNoChange(c)
+		}
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
 		s.log.Error("failed to remove collection team", "error", err, "collection_id", id, "team_id", teamID)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to remove team", models.GeneralErrorType)
-	}
-	if removed {
-		auditSet(c, audit.CollectionTeamTarget(id, models.TeamID(teamID)), audit.CollectionTeamFields(id, models.TeamID(teamID)), nil)
-	} else {
-		auditNoChange(c)
 	}
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Team removed"})
 }
@@ -366,8 +391,16 @@ func (s *Server) handleAddCollectionItem(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
-	link, created, err := core.AddCollectionItem(c.Context(), s.store, s.log, id, user, req.SavedQueryID, req.SortOrder, req.Kind)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusCreated)
+	link, created, err := core.AddCollectionItem(c.Context(), s.store, s.log, id, user, req.SavedQueryID, req.SortOrder, req.Kind, func(tx store.StoreOps, link *models.CollectionItemLink, created bool) error {
+		if created {
+			auditSet(c, audit.CollectionItemTarget(id, req.SavedQueryID), nil, audit.CollectionItemFields(link))
+		} else {
+			auditNoChange(c)
+		}
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
@@ -377,11 +410,6 @@ func (s *Server) handleAddCollectionItem(c fiber.Ctx) error {
 	status := fiber.StatusOK
 	if created {
 		status = fiber.StatusCreated
-	}
-	if created {
-		auditSet(c, audit.CollectionItemTarget(id, req.SavedQueryID), nil, audit.CollectionItemFields(link))
-	} else {
-		auditNoChange(c)
 	}
 	return SendSuccess(c, status, link)
 }
@@ -402,18 +430,21 @@ func (s *Server) handleUpdateCollectionItem(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
-	before, link, err := core.UpdateCollectionItem(c.Context(), s.store, s.log, id, user, queryID, req.Kind)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, link, err := core.UpdateCollectionItem(c.Context(), s.store, s.log, id, user, queryID, req.Kind, func(tx store.StoreOps, before, link *models.CollectionItemLink) error {
+		if before == nil {
+			auditNoChange(c)
+		} else {
+			auditSet(c, audit.CollectionItemTarget(id, queryID), audit.CollectionItemFields(before), audit.CollectionItemFields(link))
+		}
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
 		s.log.Error("failed to update collection item", "error", err, "collection_id", id, "saved_query_id", queryID)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to update item", models.GeneralErrorType)
-	}
-	if before == nil {
-		auditNoChange(c)
-	} else {
-		auditSet(c, audit.CollectionItemTarget(id, queryID), audit.CollectionItemFields(before), audit.CollectionItemFields(link))
 	}
 	return SendSuccess(c, fiber.StatusOK, link)
 }
@@ -430,15 +461,18 @@ func (s *Server) handleRemoveCollectionItem(c fiber.Ctx) error {
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid query id", models.ValidationErrorType)
 	}
-	removed, err := core.RemoveCollectionItem(c.Context(), s.store, s.log, id, user, queryID)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, err = core.RemoveCollectionItem(c.Context(), s.store, s.log, id, user, queryID, func(tx store.StoreOps, removed *models.CollectionItemLink) error {
+		auditSet(c, audit.CollectionItemTarget(id, queryID), audit.CollectionItemFields(removed), nil)
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
 		s.log.Error("failed to remove collection item", "error", err, "collection_id", id, "saved_query_id", queryID)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to remove item", models.GeneralErrorType)
 	}
-	auditSet(c, audit.CollectionItemTarget(id, queryID), audit.CollectionItemFields(removed), nil)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Item removed"})
 }
 

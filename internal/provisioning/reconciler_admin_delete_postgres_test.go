@@ -81,7 +81,7 @@ func TestReconcilePostgresConcurrentAdminTeamDelete(t *testing.T) {
 	wrapped := observedStore{Store: db, observe: func(tx store.StoreOps) store.StoreOps {
 		return afterMemberRoleUpdate{StoreOps: tx, after: func() error {
 			started = true
-			go func() { _, err := core.DeleteTeam(ctx, db, quietLogger(), team.ID); result <- err }()
+			go func() { _, err := core.DeleteTeam(ctx, db, quietLogger(), team.ID, nil); result <- err }()
 			return waitForProvisioningContention(ctx, observer, applicationName(dsn), nil)
 		}}
 	}}
@@ -155,7 +155,7 @@ func TestReconcilePostgresConcurrentCollectionDelete(t *testing.T) {
 	if err := db.CreateUser(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
-	collection, err := core.CreateCollection(ctx, db, quietLogger(), "shared", "", owner.ID)
+	collection, err := core.CreateCollection(ctx, db, quietLogger(), "shared", "", owner.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestReconcilePostgresConcurrentCollectionDelete(t *testing.T) {
 			}
 			started = true
 			go func() {
-				_, err := core.DeleteCollection(ctx, db, quietLogger(), collection.ID, owner.ID)
+				_, err := core.DeleteCollection(ctx, db, quietLogger(), collection.ID, owner.ID, nil)
 				result <- err
 			}()
 			return waitForProvisioningContention(ctx, observer, applicationName(dsn), nil)
@@ -255,10 +255,10 @@ func TestReconcilePostgresConcurrentAdminTeamSourceWrite(t *testing.T) {
 					started = true
 					go func() {
 						if operation == "add" {
-							_, err := core.AddTeamSource(ctx, db, quietLogger(), access.SystemPrincipal(), team.ID, source.ID)
+							_, err := core.AddTeamSource(ctx, db, quietLogger(), access.SystemPrincipal(), team.ID, source.ID, nil)
 							result <- err
 						} else {
-							_, err := core.RemoveTeamSource(ctx, db, quietLogger(), team.ID, source.ID)
+							_, err := core.RemoveTeamSource(ctx, db, quietLogger(), team.ID, source.ID, nil)
 							result <- err
 						}
 						close(progress)

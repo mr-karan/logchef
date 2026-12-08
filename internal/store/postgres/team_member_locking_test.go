@@ -36,7 +36,7 @@ func TestTeamMemberAddThatLosesTheInsertRecordsTheWinner(t *testing.T) {
 			t.Fatalf("winner insert = %v, %v", inserted, err)
 		}
 		go func() {
-			before, after, err := core.AddTeamMember(ctx, s, discardLogger(), team.ID, user.ID, models.TeamRoleMember)
+			before, after, err := core.AddTeamMember(ctx, s, discardLogger(), team.ID, user.ID, models.TeamRoleMember, nil)
 			result <- added{before, after, err}
 			close(done)
 		}()

@@ -7,6 +7,7 @@ import (
 
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/core"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 
 	"github.com/gofiber/fiber/v3"
@@ -82,7 +83,15 @@ func (s *Server) handleCreateDashboard(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 
-	dashboard, err := core.CreateDashboard(c.Context(), s.store, s.log, user, &req)
+	var dashboard *models.Dashboard
+	err = s.auditedTx(c, fiber.StatusCreated, func(tx store.StoreOps) error {
+		var err error
+		if dashboard, err = core.CreateDashboard(c.Context(), tx, s.log, user, &req); err != nil {
+			return err
+		}
+		auditSet(c, audit.DashboardTarget(dashboard.ID, dashboard.Name), nil, audit.DashboardFields(dashboard))
+		return nil
+	})
 	if err != nil {
 		switch {
 		case errors.Is(err, core.ErrInvalidDashboard):
@@ -94,7 +103,6 @@ func (s *Server) handleCreateDashboard(c fiber.Ctx) error {
 			return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to create dashboard", models.GeneralErrorType)
 		}
 	}
-	auditSet(c, audit.DashboardTarget(dashboard.ID, dashboard.Name), nil, audit.DashboardFields(dashboard))
 	return s.sendDashboard(c, fiber.StatusCreated, user, client, dashboard)
 }
 
@@ -158,8 +166,12 @@ func (s *Server) handleUpdateDashboard(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 
-	before, updated, updateErr := core.UpdateDashboard(c.Context(), s.store, s.log, id, user, client, &req)
-	if updateErr != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, updated, updateErr := core.UpdateDashboard(c.Context(), s.store, s.log, id, user, client, &req, func(tx store.StoreOps, before, updated *models.Dashboard) error {
+		auditSet(c, audit.DashboardTarget(updated.ID, updated.Name), audit.DashboardFields(before), audit.DashboardFields(updated))
+		return w.record(tx)
+	})
+	if updateErr := w.done(updateErr); updateErr != nil {
 		var stale *core.DashboardClientStaleError
 		switch {
 		case errors.Is(updateErr, core.ErrInvalidDashboard):
@@ -179,7 +191,6 @@ func (s *Server) handleUpdateDashboard(c fiber.Ctx) error {
 			return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to update dashboard", models.GeneralErrorType)
 		}
 	}
-	auditSet(c, audit.DashboardTarget(updated.ID, updated.Name), audit.DashboardFields(before), audit.DashboardFields(updated))
 	return s.sendDashboard(c, fiber.StatusOK, user, client, updated)
 }
 
@@ -206,14 +217,17 @@ func (s *Server) handleDeleteDashboard(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can delete this dashboard", models.AuthorizationErrorType)
 	}
 
-	deleted, reports, delErr := core.DeleteDashboard(c.Context(), s.store, s.log, id)
-	if delErr != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, _, delErr := core.DeleteDashboard(c.Context(), s.store, s.log, id, func(tx store.StoreOps, deleted *models.Dashboard, reports int) error {
+		auditSet(c, audit.DashboardTarget(deleted.ID, deleted.Name), audit.DashboardFields(deleted), nil)
+		auditDetail(c, "reports_removed", reports)
+		return w.record(tx)
+	})
+	if delErr := w.done(delErr); delErr != nil {
 		if errors.Is(delErr, core.ErrDashboardNotFound) {
 			return SendErrorWithType(c, fiber.StatusNotFound, "Dashboard not found", models.NotFoundErrorType)
 		}
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to delete dashboard", models.GeneralErrorType)
 	}
-	auditSet(c, audit.DashboardTarget(deleted.ID, deleted.Name), audit.DashboardFields(deleted), nil)
-	auditDetail(c, "reports_removed", reports)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Dashboard deleted"})
 }

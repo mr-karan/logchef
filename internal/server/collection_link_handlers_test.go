@@ -61,14 +61,14 @@ func newLinkRouteEnvWithStore(t *testing.T, wrap func(store.Store) store.Store) 
 	if err != nil {
 		t.Fatalf("CreateSavedQuery(locked): %v", err)
 	}
-	e.coll, err = core.CreateCollection(ctx, db, e.s.log, "Links", "", e.creator.ID)
+	e.coll, err = core.CreateCollection(ctx, db, e.s.log, "Links", "", e.creator.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
-	if _, err := core.AddCollectionMember(ctx, db, e.s.log, e.coll.ID, e.creator.ID, e.editor.ID, models.CollectionRoleEditor); err != nil {
+	if _, err := core.AddCollectionMember(ctx, db, e.s.log, e.coll.ID, e.creator.ID, e.editor.ID, models.CollectionRoleEditor, nil); err != nil {
 		t.Fatalf("AddCollectionMember(editor): %v", err)
 	}
-	if _, err := core.AddCollectionMember(ctx, db, e.s.log, e.coll.ID, e.creator.ID, e.member.ID, models.CollectionRoleMember); err != nil {
+	if _, err := core.AddCollectionMember(ctx, db, e.s.log, e.coll.ID, e.creator.ID, e.member.ID, models.CollectionRoleMember, nil); err != nil {
 		t.Fatalf("AddCollectionMember(member): %v", err)
 	}
 	e.personal, err = core.EnsurePersonalCollection(ctx, db, e.s.log, e.creator)
@@ -397,7 +397,7 @@ func testCollectionLinkCallerChanged(t *testing.T, change func(*models.User)) {
 			if method == http.MethodDelete {
 				role = models.CollectionRoleMember
 			}
-			if _, err := core.AddCollectionMember(ctx, e.s.store, e.s.log, e.coll.ID, e.creator.ID, e.admin.ID, role); err != nil {
+			if _, err := core.AddCollectionMember(ctx, e.s.store, e.s.log, e.coll.ID, e.creator.ID, e.admin.ID, role, nil); err != nil {
 				t.Fatal(err)
 			}
 			wantKind := models.CollectionLinkPin

@@ -152,45 +152,45 @@ func TestRemoveCollectionMemberLastOwnerGuard(t *testing.T) {
 	owner := newTestUser(t, db, "owner@example.com", "Owner")
 	memberUser := newTestUser(t, db, "member@example.com", "Member")
 
-	collection, err := CreateCollection(context.Background(), db, log, "Shared", "", owner.ID)
+	collection, err := CreateCollection(context.Background(), db, log, "Shared", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection failed: %v", err)
 	}
 	// Add a regular member via core (idempotent + owner-only enforcement).
-	if _, err := AddCollectionMember(context.Background(), db, log, collection.ID, owner.ID, memberUser.ID, models.CollectionRoleMember); err != nil {
+	if _, err := AddCollectionMember(context.Background(), db, log, collection.ID, owner.ID, memberUser.ID, models.CollectionRoleMember, nil); err != nil {
 		t.Fatalf("AddCollectionMember failed: %v", err)
 	}
 
 	// Case 1: owner removes a non-owner member — allowed.
-	if _, err := RemoveCollectionMember(context.Background(), db, log, collection.ID, owner.ID, memberUser.ID); err != nil {
+	if _, err := RemoveCollectionMember(context.Background(), db, log, collection.ID, owner.ID, memberUser.ID, nil); err != nil {
 		t.Fatalf("removing non-owner member by owner failed: %v", err)
 	}
 
 	// Re-add the member to set up the next cases.
-	if _, err := AddCollectionMember(context.Background(), db, log, collection.ID, owner.ID, memberUser.ID, models.CollectionRoleMember); err != nil {
+	if _, err := AddCollectionMember(context.Background(), db, log, collection.ID, owner.ID, memberUser.ID, models.CollectionRoleMember, nil); err != nil {
 		t.Fatalf("re-add member failed: %v", err)
 	}
 
 	// Case 2: a member self-leaves — allowed.
-	if _, err := RemoveCollectionMember(context.Background(), db, log, collection.ID, memberUser.ID, memberUser.ID); err != nil {
+	if _, err := RemoveCollectionMember(context.Background(), db, log, collection.ID, memberUser.ID, memberUser.ID, nil); err != nil {
 		t.Fatalf("self-leave by member failed: %v", err)
 	}
 
 	// Case 3: the only owner tries to self-remove — last-owner guard fires.
-	_, err = RemoveCollectionMember(context.Background(), db, log, collection.ID, owner.ID, owner.ID)
+	_, err = RemoveCollectionMember(context.Background(), db, log, collection.ID, owner.ID, owner.ID, nil)
 	if !errors.Is(err, ErrLastOwnerRemoval) {
 		t.Errorf("expected ErrLastOwnerRemoval when removing the only owner, got %v", err)
 	}
 
 	// Case 4: a member tries to remove someone else — forbidden.
-	if _, err := AddCollectionMember(context.Background(), db, log, collection.ID, owner.ID, memberUser.ID, models.CollectionRoleMember); err != nil {
+	if _, err := AddCollectionMember(context.Background(), db, log, collection.ID, owner.ID, memberUser.ID, models.CollectionRoleMember, nil); err != nil {
 		t.Fatalf("re-add member for case 4 failed: %v", err)
 	}
 	other := newTestUser(t, db, "other@example.com", "Other")
-	if _, err := AddCollectionMember(context.Background(), db, log, collection.ID, owner.ID, other.ID, models.CollectionRoleMember); err != nil {
+	if _, err := AddCollectionMember(context.Background(), db, log, collection.ID, owner.ID, other.ID, models.CollectionRoleMember, nil); err != nil {
 		t.Fatalf("add other member failed: %v", err)
 	}
-	_, err = RemoveCollectionMember(context.Background(), db, log, collection.ID, memberUser.ID, other.ID)
+	_, err = RemoveCollectionMember(context.Background(), db, log, collection.ID, memberUser.ID, other.ID, nil)
 	if !errors.Is(err, ErrCollectionForbidden) {
 		t.Errorf("expected ErrCollectionForbidden when non-owner removes someone else, got %v", err)
 	}
@@ -231,7 +231,7 @@ func TestAddCollectionItemSourceAccessGate(t *testing.T) {
 	}
 
 	// Without source access, adding the saved-query as an item is denied.
-	_, _, err = AddCollectionItem(context.Background(), db, log, personal.ID, owner, savedQuery.ID, 0, models.CollectionLinkPin)
+	_, _, err = AddCollectionItem(context.Background(), db, log, personal.ID, owner, savedQuery.ID, 0, models.CollectionLinkPin, nil)
 	if !errors.Is(err, ErrSourceAccessDenied) {
 		t.Errorf("AddCollectionItem without source access = %v, want ErrSourceAccessDenied", err)
 	}
@@ -248,11 +248,11 @@ func TestCollectionItemParticipationAndRosterVisibility(t *testing.T) {
 	owner := newTestUser(t, db, "co-owner@example.com", "Owner")
 	member := newTestUser(t, db, "co-member@example.com", "Member")
 
-	coll, err := CreateCollection(ctx, db, log, "Team Queries", "", owner.ID)
+	coll, err := CreateCollection(ctx, db, log, "Team Queries", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
-	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleMember); err != nil {
+	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleMember, nil); err != nil {
 		t.Fatalf("AddCollectionMember: %v", err)
 	}
 
@@ -271,7 +271,7 @@ func TestCollectionItemParticipationAndRosterVisibility(t *testing.T) {
 	}
 
 	// A plain member reads and runs; removing a pin needs Owner or Editor.
-	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, member, sq.ID); !errors.Is(err, ErrCollectionNotCurator) {
+	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, member, sq.ID, nil); !errors.Is(err, ErrCollectionNotCurator) {
 		t.Errorf("member removing a pin = %v, want ErrCollectionNotCurator", err)
 	}
 	if _, err := db.GetCollectionItemLink(ctx, coll.ID, sq.ID); err != nil {
@@ -286,7 +286,7 @@ func TestCollectionItemParticipationAndRosterVisibility(t *testing.T) {
 	if _, err := db.AddCollectionItem(ctx, coll.ID, own.ID, 0, models.CollectionLinkManaged, &member.ID); err != nil {
 		t.Fatalf("seed managed item: %v", err)
 	}
-	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, member, own.ID); err != nil {
+	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, member, own.ID, nil); err != nil {
 		t.Errorf("creator with the member role removing their managed link: %v", err)
 	}
 
@@ -317,7 +317,7 @@ func TestGetCollectionForUserAdminNoFreePass(t *testing.T) {
 		t.Fatalf("UpdateUser(admin): %v", err)
 	}
 
-	coll, err := CreateCollection(ctx, db, log, "Owner Only", "", owner.ID)
+	coll, err := CreateCollection(ctx, db, log, "Owner Only", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
@@ -342,21 +342,21 @@ func TestUpdateCollectionAuthorization(t *testing.T) {
 	owner := newTestUser(t, db, "update-coll-owner@example.com", "Owner")
 	member := newTestUser(t, db, "update-coll-member@example.com", "Member")
 
-	coll, err := CreateCollection(ctx, db, log, "Original", "", owner.ID)
+	coll, err := CreateCollection(ctx, db, log, "Original", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
-	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleMember); err != nil {
+	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleMember, nil); err != nil {
 		t.Fatalf("AddCollectionMember: %v", err)
 	}
 
 	// A plain member cannot rename the collection.
-	if _, _, err := UpdateCollection(ctx, db, log, coll.ID, member.ID, "Hijacked", ""); !errors.Is(err, ErrCollectionForbidden) {
+	if _, _, err := UpdateCollection(ctx, db, log, coll.ID, member.ID, "Hijacked", "", nil); !errors.Is(err, ErrCollectionForbidden) {
 		t.Errorf("UpdateCollection(member) err = %v, want ErrCollectionForbidden", err)
 	}
 
 	// The owner can.
-	_, updated, err := UpdateCollection(ctx, db, log, coll.ID, owner.ID, "Renamed", "new description")
+	_, updated, err := UpdateCollection(ctx, db, log, coll.ID, owner.ID, "Renamed", "new description", nil)
 	if err != nil {
 		t.Fatalf("UpdateCollection(owner): %v", err)
 	}
@@ -369,7 +369,7 @@ func TestUpdateCollectionAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsurePersonalCollection: %v", err)
 	}
-	if _, _, err := UpdateCollection(ctx, db, log, personal.ID, owner.ID, "New Name", ""); !errors.Is(err, ErrPersonalCollectionImmutable) {
+	if _, _, err := UpdateCollection(ctx, db, log, personal.ID, owner.ID, "New Name", "", nil); !errors.Is(err, ErrPersonalCollectionImmutable) {
 		t.Errorf("UpdateCollection(personal) err = %v, want ErrPersonalCollectionImmutable", err)
 	}
 }
@@ -385,15 +385,15 @@ func TestDeleteCollectionAuthorization(t *testing.T) {
 	owner := newTestUser(t, db, "delete-coll-owner@example.com", "Owner")
 	member := newTestUser(t, db, "delete-coll-member@example.com", "Member")
 
-	coll, err := CreateCollection(ctx, db, log, "Doomed", "", owner.ID)
+	coll, err := CreateCollection(ctx, db, log, "Doomed", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
-	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleMember); err != nil {
+	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleMember, nil); err != nil {
 		t.Fatalf("AddCollectionMember: %v", err)
 	}
 
-	if _, err := DeleteCollection(ctx, db, log, coll.ID, member.ID); !errors.Is(err, ErrCollectionForbidden) {
+	if _, err := DeleteCollection(ctx, db, log, coll.ID, member.ID, nil); !errors.Is(err, ErrCollectionForbidden) {
 		t.Errorf("DeleteCollection(member) err = %v, want ErrCollectionForbidden", err)
 	}
 
@@ -401,11 +401,11 @@ func TestDeleteCollectionAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsurePersonalCollection: %v", err)
 	}
-	if _, err := DeleteCollection(ctx, db, log, personal.ID, owner.ID); !errors.Is(err, ErrPersonalCollectionImmutable) {
+	if _, err := DeleteCollection(ctx, db, log, personal.ID, owner.ID, nil); !errors.Is(err, ErrPersonalCollectionImmutable) {
 		t.Errorf("DeleteCollection(personal) err = %v, want ErrPersonalCollectionImmutable", err)
 	}
 
-	if _, err := DeleteCollection(ctx, db, log, coll.ID, owner.ID); err != nil {
+	if _, err := DeleteCollection(ctx, db, log, coll.ID, owner.ID, nil); err != nil {
 		t.Errorf("DeleteCollection(owner): %v", err)
 	}
 }
@@ -422,26 +422,26 @@ func TestAddCollectionMemberAuthorization(t *testing.T) {
 	member := newTestUser(t, db, "add-member-member@example.com", "Member")
 	target := newTestUser(t, db, "add-member-target@example.com", "Target")
 
-	coll, err := CreateCollection(ctx, db, log, "Team Coll", "", owner.ID)
+	coll, err := CreateCollection(ctx, db, log, "Team Coll", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
-	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleMember); err != nil {
+	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleMember, nil); err != nil {
 		t.Fatalf("AddCollectionMember(seed): %v", err)
 	}
 
 	// A non-owner member cannot invite anyone.
-	if _, err := AddCollectionMember(ctx, db, log, coll.ID, member.ID, target.ID, models.CollectionRoleMember); !errors.Is(err, ErrCollectionForbidden) {
+	if _, err := AddCollectionMember(ctx, db, log, coll.ID, member.ID, target.ID, models.CollectionRoleMember, nil); !errors.Is(err, ErrCollectionForbidden) {
 		t.Errorf("AddCollectionMember(non-owner) err = %v, want ErrCollectionForbidden", err)
 	}
 
 	// An unknown role is rejected before the ownership check even matters.
-	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, target.ID, models.CollectionRole("bogus")); !errors.Is(err, ErrInvalidCollectionRole) {
+	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, target.ID, models.CollectionRole("bogus"), nil); !errors.Is(err, ErrInvalidCollectionRole) {
 		t.Errorf("AddCollectionMember(bogus role) err = %v, want ErrInvalidCollectionRole", err)
 	}
 
 	// The owner can add a valid member.
-	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, target.ID, models.CollectionRoleEditor); err != nil {
+	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, target.ID, models.CollectionRoleEditor, nil); err != nil {
 		t.Errorf("AddCollectionMember(owner, editor): %v", err)
 	}
 
@@ -450,7 +450,7 @@ func TestAddCollectionMemberAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsurePersonalCollection: %v", err)
 	}
-	if _, err := AddCollectionMember(ctx, db, log, personal.ID, owner.ID, target.ID, models.CollectionRoleMember); !errors.Is(err, ErrPersonalCollectionImmutable) {
+	if _, err := AddCollectionMember(ctx, db, log, personal.ID, owner.ID, target.ID, models.CollectionRoleMember, nil); !errors.Is(err, ErrPersonalCollectionImmutable) {
 		t.Errorf("AddCollectionMember(personal) err = %v, want ErrPersonalCollectionImmutable", err)
 	}
 }
@@ -537,17 +537,17 @@ func TestCollectionTeamShareDynamicMembership(t *testing.T) {
 		t.Fatalf("AddTeamMember(editor): %v", err)
 	}
 
-	coll, err := CreateCollection(ctx, db, log, "Project 14 queries", "", owner.ID)
+	coll, err := CreateCollection(ctx, db, log, "Project 14 queries", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
 	assertNoCollectionAccess(t, db, teamAdmin, coll.ID)
 
-	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), team.ID); err != nil {
+	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), team.ID, nil); err != nil {
 		t.Fatalf("AddCollectionTeam: %v", err)
 	}
 	// Duplicate shares are idempotent.
-	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), team.ID); err != nil {
+	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), team.ID, nil); err != nil {
 		t.Fatalf("AddCollectionTeam(duplicate): %v", err)
 	}
 
@@ -569,19 +569,19 @@ func TestCollectionTeamShareDynamicMembership(t *testing.T) {
 
 	// Team admins and editors get Member rights only: no collection management.
 	for _, u := range []*models.User{teamAdmin, teamEditor} {
-		if _, _, err := UpdateCollection(ctx, db, log, coll.ID, u.ID, "renamed", ""); !errors.Is(err, ErrCollectionForbidden) {
+		if _, _, err := UpdateCollection(ctx, db, log, coll.ID, u.ID, "renamed", "", nil); !errors.Is(err, ErrCollectionForbidden) {
 			t.Errorf("UpdateCollection(%s) err = %v, want ErrCollectionForbidden", u.Email, err)
 		}
-		if _, err := DeleteCollection(ctx, db, log, coll.ID, u.ID); !errors.Is(err, ErrCollectionForbidden) {
+		if _, err := DeleteCollection(ctx, db, log, coll.ID, u.ID, nil); !errors.Is(err, ErrCollectionForbidden) {
 			t.Errorf("DeleteCollection(%s) err = %v, want ErrCollectionForbidden", u.Email, err)
 		}
-		if _, err := AddCollectionMember(ctx, db, log, coll.ID, u.ID, outsider.ID, models.CollectionRoleMember); !errors.Is(err, ErrCollectionForbidden) {
+		if _, err := AddCollectionMember(ctx, db, log, coll.ID, u.ID, outsider.ID, models.CollectionRoleMember, nil); !errors.Is(err, ErrCollectionForbidden) {
 			t.Errorf("AddCollectionMember(%s) err = %v, want ErrCollectionForbidden", u.Email, err)
 		}
-		if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(u), team.ID); !errors.Is(err, ErrCollectionForbidden) {
+		if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(u), team.ID, nil); !errors.Is(err, ErrCollectionForbidden) {
 			t.Errorf("AddCollectionTeam(%s) err = %v, want ErrCollectionForbidden", u.Email, err)
 		}
-		if _, err := RemoveCollectionTeam(ctx, db, log, coll.ID, u.ID, team.ID); !errors.Is(err, ErrCollectionForbidden) {
+		if _, err := RemoveCollectionTeam(ctx, db, log, coll.ID, u.ID, team.ID, nil); !errors.Is(err, ErrCollectionForbidden) {
 			t.Errorf("RemoveCollectionTeam(%s) err = %v, want ErrCollectionForbidden", u.Email, err)
 		}
 		if _, err := ListCollectionMembers(ctx, db, log, coll.ID, access.SessionPrincipal(u)); !errors.Is(err, ErrCollectionForbidden) {
@@ -631,14 +631,14 @@ func TestCollectionTeamShareSourceSeparation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSavedQuery: %v", err)
 	}
-	coll, err := CreateCollection(ctx, db, log, "Shared", "", owner.ID)
+	coll, err := CreateCollection(ctx, db, log, "Shared", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
-	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, owner, sq.ID, 0, models.CollectionLinkManaged); err != nil {
+	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, owner, sq.ID, 0, models.CollectionLinkManaged, nil); err != nil {
 		t.Fatalf("AddCollectionItem(owner): %v", err)
 	}
-	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), shared.ID); err != nil {
+	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), shared.ID, nil); err != nil {
 		t.Fatalf("AddCollectionTeam: %v", err)
 	}
 
@@ -663,33 +663,33 @@ func TestCollectionTeamShareSourceSeparation(t *testing.T) {
 	// Curating: a team-derived member may not remove the creator's managed
 	// link, the creator may; a team-derived member may not pin, even with
 	// source access.
-	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, infraMember, sq.ID); !errors.Is(err, ErrCollectionNotCurator) {
+	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, infraMember, sq.ID, nil); !errors.Is(err, ErrCollectionNotCurator) {
 		t.Errorf("team-derived member removing a managed link = %v, want ErrCollectionNotCurator", err)
 	}
-	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, owner, sq.ID); err != nil {
+	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, owner, sq.ID, nil); err != nil {
 		t.Errorf("creator should remove the managed link, got %v", err)
 	}
-	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, infraMember, sq.ID, 0, models.CollectionLinkPin); !errors.Is(err, ErrCollectionNotCurator) {
+	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, infraMember, sq.ID, 0, models.CollectionLinkPin, nil); !errors.Is(err, ErrCollectionNotCurator) {
 		t.Errorf("team-derived member pinning = %v, want ErrCollectionNotCurator", err)
 	}
 
 	// Editing: a team share (even from a team admin) does not delegate edit
 	// rights, nor does a pin. Only a managed link does.
-	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, owner, sq.ID, 0, models.CollectionLinkPin); err != nil {
+	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, owner, sq.ID, 0, models.CollectionLinkPin, nil); err != nil {
 		t.Fatalf("AddCollectionItem(pin): %v", err)
 	}
 	canEdit, err := UserCanEditSavedQuery(ctx, db, sq, infraMember)
 	if err != nil || canEdit {
 		t.Errorf("UserCanEditSavedQuery(team-derived) = %v / %v, want false", canEdit, err)
 	}
-	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, infraMember.ID, models.CollectionRoleEditor); err != nil {
+	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, infraMember.ID, models.CollectionRoleEditor, nil); err != nil {
 		t.Fatalf("AddCollectionMember(editor): %v", err)
 	}
 	canEdit, err = UserCanEditSavedQuery(ctx, db, sq, infraMember)
 	if err != nil || canEdit {
 		t.Errorf("UserCanEditSavedQuery(direct editor, pin) = %v / %v, want false", canEdit, err)
 	}
-	if _, _, err := UpdateCollectionItem(ctx, db, log, coll.ID, owner, sq.ID, models.CollectionLinkManaged); err != nil {
+	if _, _, err := UpdateCollectionItem(ctx, db, log, coll.ID, owner, sq.ID, models.CollectionLinkManaged, nil); err != nil {
 		t.Fatalf("UpdateCollectionItem(managed): %v", err)
 	}
 	canEdit, err = UserCanEditSavedQuery(ctx, db, sq, infraMember)
@@ -714,19 +714,19 @@ func TestCollectionTeamShareOverlapAndRemoval(t *testing.T) {
 	teamA := newTestTeam(t, db, "ov-team-a", models.TeamRoleMember, owner, both)
 	teamB := newTestTeam(t, db, "ov-team-b", models.TeamRoleMember, owner, both)
 
-	coll, err := CreateCollection(ctx, db, log, "Overlap", "", owner.ID)
+	coll, err := CreateCollection(ctx, db, log, "Overlap", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
 	for _, team := range []*models.Team{teamA, teamB} {
-		if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), team.ID); err != nil {
+		if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), team.ID, nil); err != nil {
 			t.Fatalf("AddCollectionTeam(%s): %v", team.Name, err)
 		}
 	}
-	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, both.ID, models.CollectionRoleEditor); err != nil {
+	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, both.ID, models.CollectionRoleEditor, nil); err != nil {
 		t.Fatalf("AddCollectionMember(both): %v", err)
 	}
-	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, directOnly.ID, models.CollectionRoleMember); err != nil {
+	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, directOnly.ID, models.CollectionRoleMember, nil); err != nil {
 		t.Fatalf("AddCollectionMember(directOnly): %v", err)
 	}
 
@@ -738,7 +738,7 @@ func TestCollectionTeamShareOverlapAndRemoval(t *testing.T) {
 	}
 
 	// Direct self-removal drops only the direct row; team access remains.
-	if _, err := RemoveCollectionMember(ctx, db, log, coll.ID, both.ID, both.ID); err != nil {
+	if _, err := RemoveCollectionMember(ctx, db, log, coll.ID, both.ID, both.ID, nil); err != nil {
 		t.Fatalf("self-removal: %v", err)
 	}
 	assertMemberAccess(t, db, both, coll.ID, models.CollectionRoleMember)
@@ -746,13 +746,13 @@ func TestCollectionTeamShareOverlapAndRemoval(t *testing.T) {
 		t.Errorf("member_count after self-removal = %d, want 2", listed.MemberCount)
 	}
 	// Self-removal by a team-only participant is a no-op, not an exclusion.
-	if _, err := RemoveCollectionMember(ctx, db, log, coll.ID, both.ID, both.ID); err != nil {
+	if _, err := RemoveCollectionMember(ctx, db, log, coll.ID, both.ID, both.ID, nil); err != nil {
 		t.Fatalf("team-only self-removal: %v", err)
 	}
 	assertMemberAccess(t, db, both, coll.ID, models.CollectionRoleMember)
 
 	// Removing one share keeps the other share and direct members.
-	if _, err := RemoveCollectionTeam(ctx, db, log, coll.ID, owner.ID, teamA.ID); err != nil {
+	if _, err := RemoveCollectionTeam(ctx, db, log, coll.ID, owner.ID, teamA.ID, nil); err != nil {
 		t.Fatalf("RemoveCollectionTeam(A): %v", err)
 	}
 	assertMemberAccess(t, db, both, coll.ID, models.CollectionRoleMember)
@@ -763,7 +763,7 @@ func TestCollectionTeamShareOverlapAndRemoval(t *testing.T) {
 	}
 
 	// Deleting the last shared team cleans up the share and revokes access.
-	if _, err := DeleteTeam(ctx, db, log, teamB.ID); err != nil {
+	if _, err := DeleteTeam(ctx, db, log, teamB.ID, nil); err != nil {
 		t.Fatalf("DeleteTeam(B): %v", err)
 	}
 	assertNoCollectionAccess(t, db, both, coll.ID)
@@ -790,32 +790,32 @@ func TestCollectionTeamShareAuthorization(t *testing.T) {
 	ownTeam := newTestTeam(t, db, "auth-own", models.TeamRoleMember, owner, editor, admin)
 	foreignTeam := newTestTeam(t, db, "auth-foreign", models.TeamRoleMember)
 
-	coll, err := CreateCollection(ctx, db, log, "Auth", "", owner.ID)
+	coll, err := CreateCollection(ctx, db, log, "Auth", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
-	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, editor.ID, models.CollectionRoleEditor); err != nil {
+	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, editor.ID, models.CollectionRoleEditor, nil); err != nil {
 		t.Fatalf("AddCollectionMember(editor): %v", err)
 	}
 
 	// Non-member owners cannot share with teams they do not belong to, and
 	// cannot tell a missing team from a foreign one.
-	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), foreignTeam.ID); !errors.Is(err, ErrCollectionTeamNotMember) {
+	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), foreignTeam.ID, nil); !errors.Is(err, ErrCollectionTeamNotMember) {
 		t.Errorf("AddCollectionTeam(foreign) err = %v, want ErrCollectionTeamNotMember", err)
 	}
-	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), 999999); !errors.Is(err, ErrCollectionTeamNotMember) {
+	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), 999999, nil); !errors.Is(err, ErrCollectionTeamNotMember) {
 		t.Errorf("AddCollectionTeam(missing, non-admin) err = %v, want ErrCollectionTeamNotMember", err)
 	}
 	// Direct editors are not owners.
-	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(editor), ownTeam.ID); !errors.Is(err, ErrCollectionForbidden) {
+	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(editor), ownTeam.ID, nil); !errors.Is(err, ErrCollectionForbidden) {
 		t.Errorf("AddCollectionTeam(editor) err = %v, want ErrCollectionForbidden", err)
 	}
 	// A global admin with no participation cannot see or mutate the collection.
-	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(admin), ownTeam.ID); !errors.Is(err, ErrCollectionNotFound) {
+	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(admin), ownTeam.ID, nil); !errors.Is(err, ErrCollectionNotFound) {
 		t.Errorf("AddCollectionTeam(non-participant admin) err = %v, want ErrCollectionNotFound", err)
 	}
 
-	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), ownTeam.ID); err != nil {
+	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), ownTeam.ID, nil); err != nil {
 		t.Fatalf("AddCollectionTeam(own): %v", err)
 	}
 
@@ -827,10 +827,10 @@ func TestCollectionTeamShareAuthorization(t *testing.T) {
 	if _, err := ListCollectionMembers(ctx, db, log, coll.ID, access.SessionPrincipal(admin)); err != nil {
 		t.Errorf("ListCollectionMembers(participating admin): %v", err)
 	}
-	if _, err := RemoveCollectionTeam(ctx, db, log, coll.ID, admin.ID, ownTeam.ID); !errors.Is(err, ErrCollectionForbidden) {
+	if _, err := RemoveCollectionTeam(ctx, db, log, coll.ID, admin.ID, ownTeam.ID, nil); !errors.Is(err, ErrCollectionForbidden) {
 		t.Errorf("RemoveCollectionTeam(participating admin) err = %v, want ErrCollectionForbidden", err)
 	}
-	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(admin), foreignTeam.ID); !errors.Is(err, ErrCollectionForbidden) {
+	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(admin), foreignTeam.ID, nil); !errors.Is(err, ErrCollectionForbidden) {
 		t.Errorf("AddCollectionTeam(participating admin) err = %v, want ErrCollectionForbidden", err)
 	}
 	// Through OAuth the admin role does not apply, so the roster stays hidden.
@@ -849,25 +849,25 @@ func TestCollectionTeamShareAuthorization(t *testing.T) {
 	if teams, err := ListCollectionTeams(ctx, db, log, coll.ID, access.SessionPrincipal(owner)); err != nil || len(teams) != 1 {
 		t.Errorf("ListCollectionTeams(owner after leaving) = %d / %v, want 1", len(teams), err)
 	}
-	if _, err := RemoveCollectionTeam(ctx, db, log, coll.ID, owner.ID, ownTeam.ID); err != nil {
+	if _, err := RemoveCollectionTeam(ctx, db, log, coll.ID, owner.ID, ownTeam.ID, nil); err != nil {
 		t.Errorf("RemoveCollectionTeam(owner after leaving): %v", err)
 	}
 	assertNoCollectionAccess(t, db, admin, coll.ID)
 
 	// A global admin who owns a collection may share with any existing team.
-	adminColl, err := CreateCollection(ctx, db, log, "Admin owned", "", adminOwner.ID)
+	adminColl, err := CreateCollection(ctx, db, log, "Admin owned", "", adminOwner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection(admin): %v", err)
 	}
-	if _, err := AddCollectionTeam(ctx, db, log, adminColl.ID, access.SessionPrincipal(adminOwner), foreignTeam.ID); err != nil {
+	if _, err := AddCollectionTeam(ctx, db, log, adminColl.ID, access.SessionPrincipal(adminOwner), foreignTeam.ID, nil); err != nil {
 		t.Errorf("AddCollectionTeam(admin owner, foreign team): %v", err)
 	}
-	if _, err := AddCollectionTeam(ctx, db, log, adminColl.ID, access.SessionPrincipal(adminOwner), 999999); !errors.Is(err, ErrTeamNotFound) {
+	if _, err := AddCollectionTeam(ctx, db, log, adminColl.ID, access.SessionPrincipal(adminOwner), 999999, nil); !errors.Is(err, ErrTeamNotFound) {
 		t.Errorf("AddCollectionTeam(admin owner, missing team) err = %v, want ErrTeamNotFound", err)
 	}
 	// Through OAuth an admin owner is limited to their own teams, like any owner.
 	adminOwnerOAuth := access.OAuthPrincipal(adminOwner, 1, "test-client", []models.TokenScope{models.TokenScopeCollectionsWrite})
-	if _, err := AddCollectionTeam(ctx, db, log, adminColl.ID, adminOwnerOAuth, ownTeam.ID); !errors.Is(err, ErrCollectionTeamNotMember) {
+	if _, err := AddCollectionTeam(ctx, db, log, adminColl.ID, adminOwnerOAuth, ownTeam.ID, nil); !errors.Is(err, ErrCollectionTeamNotMember) {
 		t.Errorf("AddCollectionTeam(admin owner via OAuth, foreign team) err = %v, want ErrCollectionTeamNotMember", err)
 	}
 
@@ -879,10 +879,10 @@ func TestCollectionTeamShareAuthorization(t *testing.T) {
 	if err := db.AddTeamMember(ctx, ownTeam.ID, owner.ID, models.TeamRoleMember); err != nil {
 		t.Fatalf("re-add owner to team: %v", err)
 	}
-	if _, err := AddCollectionTeam(ctx, db, log, personal.ID, access.SessionPrincipal(owner), ownTeam.ID); !errors.Is(err, ErrPersonalCollectionImmutable) {
+	if _, err := AddCollectionTeam(ctx, db, log, personal.ID, access.SessionPrincipal(owner), ownTeam.ID, nil); !errors.Is(err, ErrPersonalCollectionImmutable) {
 		t.Errorf("AddCollectionTeam(personal) err = %v, want ErrPersonalCollectionImmutable", err)
 	}
-	if _, err := RemoveCollectionTeam(ctx, db, log, personal.ID, owner.ID, ownTeam.ID); !errors.Is(err, ErrPersonalCollectionImmutable) {
+	if _, err := RemoveCollectionTeam(ctx, db, log, personal.ID, owner.ID, ownTeam.ID, nil); !errors.Is(err, ErrPersonalCollectionImmutable) {
 		t.Errorf("RemoveCollectionTeam(personal) err = %v, want ErrPersonalCollectionImmutable", err)
 	}
 }
@@ -915,7 +915,7 @@ BEGIN SELECT RAISE(ABORT, 'collection deletion rejected'); END;`)
 				if personal {
 					return EnsurePersonalCollection(ctx, db, discardLogger(), user)
 				}
-				return CreateCollection(ctx, db, discardLogger(), "Shared", "", user.ID)
+				return CreateCollection(ctx, db, discardLogger(), "Shared", "", user.ID, nil)
 			}
 			if collection, err := create(); err == nil || collection != nil {
 				t.Fatalf("creation = %+v / %v, want failure", collection, err)
@@ -952,16 +952,16 @@ func TestUpdateCollectionMemberRole(t *testing.T) {
 	member := newTestUser(t, db, "role-member@example.com", "Member")
 	stranger := newTestUser(t, db, "role-stranger@example.com", "Stranger")
 
-	coll, err := CreateCollection(ctx, db, log, "Roles", "", owner.ID)
+	coll, err := CreateCollection(ctx, db, log, "Roles", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
-	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleMember); err != nil {
+	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleMember, nil); err != nil {
 		t.Fatalf("AddCollectionMember: %v", err)
 	}
 
 	// The owner promotes a member to editor.
-	before, after, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleEditor)
+	before, after, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleEditor, nil)
 	if err != nil {
 		t.Fatalf("promote: %v", err)
 	}
@@ -970,40 +970,40 @@ func TestUpdateCollectionMemberRole(t *testing.T) {
 	}
 
 	// Setting the same role again changes nothing.
-	before, after, err = UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleEditor)
+	before, after, err = UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleEditor, nil)
 	if err != nil || before.Role != after.Role {
 		t.Errorf("same role = %v, before %s after %s", err, before.Role, after.Role)
 	}
 
 	// An editor cannot change roles.
-	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, member.ID, owner.ID, models.CollectionRoleMember); !errors.Is(err, ErrCollectionForbidden) {
+	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, member.ID, owner.ID, models.CollectionRoleMember, nil); !errors.Is(err, ErrCollectionForbidden) {
 		t.Errorf("editor changing a role err = %v, want ErrCollectionForbidden", err)
 	}
 
 	// A user without a direct membership has no role to change.
-	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, stranger.ID, models.CollectionRoleEditor); !errors.Is(err, ErrCollectionMemberNotFound) {
+	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, stranger.ID, models.CollectionRoleEditor, nil); !errors.Is(err, ErrCollectionMemberNotFound) {
 		t.Errorf("non-member err = %v, want ErrCollectionMemberNotFound", err)
 	}
 
 	// Unknown roles are rejected.
-	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRole("bogus")); !errors.Is(err, ErrInvalidCollectionRole) {
+	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRole("bogus"), nil); !errors.Is(err, ErrInvalidCollectionRole) {
 		t.Errorf("bogus role err = %v, want ErrInvalidCollectionRole", err)
 	}
 
 	// The only owner cannot step down.
-	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, owner.ID, models.CollectionRoleEditor); !errors.Is(err, ErrLastOwnerDemotion) {
+	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, owner.ID, models.CollectionRoleEditor, nil); !errors.Is(err, ErrLastOwnerDemotion) {
 		t.Errorf("last owner demotion err = %v, want ErrLastOwnerDemotion", err)
 	}
 
 	// With a second owner, the first may step down, and then loses the right
 	// to change roles.
-	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleOwner); err != nil {
+	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleOwner, nil); err != nil {
 		t.Fatalf("promote to owner: %v", err)
 	}
-	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, owner.ID, models.CollectionRoleMember); err != nil {
+	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, owner.ID, models.CollectionRoleMember, nil); err != nil {
 		t.Fatalf("owner steps down: %v", err)
 	}
-	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleEditor); !errors.Is(err, ErrCollectionForbidden) {
+	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, coll.ID, owner.ID, member.ID, models.CollectionRoleEditor, nil); !errors.Is(err, ErrCollectionForbidden) {
 		t.Errorf("former owner changing a role err = %v, want ErrCollectionForbidden", err)
 	}
 
@@ -1012,7 +1012,7 @@ func TestUpdateCollectionMemberRole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsurePersonalCollection: %v", err)
 	}
-	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, personal.ID, owner.ID, owner.ID, models.CollectionRoleEditor); !errors.Is(err, ErrPersonalCollectionImmutable) {
+	if _, _, err := UpdateCollectionMemberRole(ctx, db, log, personal.ID, owner.ID, owner.ID, models.CollectionRoleEditor, nil); !errors.Is(err, ErrPersonalCollectionImmutable) {
 		t.Errorf("personal collection err = %v, want ErrPersonalCollectionImmutable", err)
 	}
 }

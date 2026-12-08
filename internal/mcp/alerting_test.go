@@ -153,10 +153,10 @@ func TestListCollectionsTool(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	s := w.server()
-	if _, err := core.CreateCollection(t.Context(), w.db, discardLogger(), "payments on-call", "", w.member.ID); err != nil {
+	if _, err := core.CreateCollection(t.Context(), w.db, discardLogger(), "payments on-call", "", w.member.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := core.CreateCollection(t.Context(), w.db, discardLogger(), "someone else's", "", w.outsider.ID); err != nil {
+	if _, err := core.CreateCollection(t.Context(), w.db, discardLogger(), "someone else's", "", w.outsider.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 

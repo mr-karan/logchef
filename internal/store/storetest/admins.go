@@ -21,15 +21,15 @@ func testConcurrentAdminRemovals(t *testing.T, s store.Store) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	removals := map[string]func(ctx context.Context, id models.UserID) error{
 		"demote": func(ctx context.Context, id models.UserID) error {
-			_, _, err := core.UpdateUser(ctx, s, log, access.SystemPrincipal(), id, models.User{Role: models.UserRoleMember})
+			_, _, err := core.UpdateUser(ctx, s, log, access.SystemPrincipal(), id, models.User{Role: models.UserRoleMember}, nil)
 			return err
 		},
 		"deactivate": func(ctx context.Context, id models.UserID) error {
-			_, _, err := core.UpdateUser(ctx, s, log, access.SystemPrincipal(), id, models.User{Status: models.UserStatusInactive})
+			_, _, err := core.UpdateUser(ctx, s, log, access.SystemPrincipal(), id, models.User{Status: models.UserStatusInactive}, nil)
 			return err
 		},
 		"delete": func(ctx context.Context, id models.UserID) error {
-			_, err := core.DeleteUser(ctx, s, log, id)
+			_, err := core.DeleteUser(ctx, s, log, id, nil)
 			return err
 		},
 	}

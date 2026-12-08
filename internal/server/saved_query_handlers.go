@@ -6,6 +6,7 @@ import (
 
 	"github.com/mr-karan/logchef/internal/audit"
 	core "github.com/mr-karan/logchef/internal/core"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 
 	"github.com/gofiber/fiber/v3"
@@ -161,14 +162,22 @@ func (s *Server) handleCreateSavedQuery(c fiber.Ctx) error {
 		}
 	}
 
-	created, err := core.CreateSavedQuery(c.Context(), s.store, s.datasources, s.log, req.SourceID, req.CreatedFromTeamID, req.Name, req.Description, req.QueryContent, req.QueryLanguage, req.EditorMode, user.ID)
+	var created *models.SavedQuery
+	err = s.auditedTx(c, fiber.StatusCreated, func(tx store.StoreOps) error {
+		var err error
+		created, err = core.CreateSavedQuery(c.Context(), tx, s.datasources, s.log, req.SourceID, req.CreatedFromTeamID, req.Name, req.Description, req.QueryContent, req.QueryLanguage, req.EditorMode, user.ID)
+		if err != nil {
+			return err
+		}
+		auditSet(c, audit.SavedQueryTarget(created), nil, audit.SavedQueryFields(created))
+		return nil
+	})
 	if err != nil {
 		if errors.Is(err, core.ErrQueryLanguageRequired) || errors.Is(err, core.ErrInvalidQueryDefinition) || errors.Is(err, core.ErrUnsupportedSavedQueryDefinition) || errors.Is(err, core.ErrInvalidQueryContent) {
 			return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 		}
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to create saved query", models.GeneralErrorType)
 	}
-	auditSet(c, audit.SavedQueryTarget(created), nil, audit.SavedQueryFields(created))
 	return SendSuccess(c, fiber.StatusCreated, created)
 }
 
@@ -230,8 +239,12 @@ func (s *Server) handleUpdateSavedQuery(c fiber.Ctx) error {
 		queryContent = *req.QueryContent
 	}
 
-	before, updated, updateErr := core.UpdateSavedQuery(c.Context(), s.store, s.datasources, s.log, query.ID, name, description, queryContent, queryLanguage, editorMode)
-	if updateErr != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, updated, updateErr := core.UpdateSavedQuery(c.Context(), s.store, s.datasources, s.log, query.ID, name, description, queryContent, queryLanguage, editorMode, func(tx store.StoreOps, before, updated *models.SavedQuery) error {
+		auditSet(c, audit.SavedQueryTarget(updated), audit.SavedQueryFields(before), audit.SavedQueryFields(updated))
+		return w.record(tx)
+	})
+	if updateErr := w.done(updateErr); updateErr != nil {
 		if errors.Is(updateErr, core.ErrQueryNotFound) {
 			return SendErrorWithType(c, fiber.StatusNotFound, "Saved query not found", models.NotFoundErrorType)
 		}
@@ -240,7 +253,6 @@ func (s *Server) handleUpdateSavedQuery(c fiber.Ctx) error {
 		}
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to update saved query", models.GeneralErrorType)
 	}
-	auditSet(c, audit.SavedQueryTarget(updated), audit.SavedQueryFields(before), audit.SavedQueryFields(updated))
 	return SendSuccess(c, fiber.StatusOK, updated)
 }
 
@@ -254,15 +266,19 @@ func (s *Server) handleDeleteSavedQuery(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can delete this query", models.AuthorizationErrorType)
 	}
 
-	deleted, reports, delErr := core.DeleteSavedQuery(c.Context(), s.store, s.log, query.ID)
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, _, delErr := core.DeleteSavedQuery(c.Context(), s.store, s.log, query.ID, func(tx store.StoreOps, deleted *models.SavedQuery, reports int) error {
+		auditSet(c, audit.SavedQueryTarget(deleted), audit.SavedQueryFields(deleted), nil)
+		auditDetail(c, "reports_removed", reports)
+		return w.record(tx)
+	})
+	delErr = w.done(delErr)
 	if errors.Is(delErr, core.ErrQueryNotFound) {
 		return SendErrorWithType(c, fiber.StatusNotFound, "Saved query not found", models.NotFoundErrorType)
 	}
 	if delErr != nil {
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to delete saved query", models.GeneralErrorType)
 	}
-	auditSet(c, audit.SavedQueryTarget(deleted), audit.SavedQueryFields(deleted), nil)
-	auditDetail(c, "reports_removed", reports)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Saved query deleted successfully"})
 }
 

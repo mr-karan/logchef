@@ -52,7 +52,7 @@ func TestAdminDemotionDoesNotDeadlockWithProvisioning(t *testing.T) {
 	demoted := make(chan error, 1)
 	demoteDone := make(chan struct{})
 	go func() {
-		_, _, err := core.UpdateUser(ctx, s, discardLogger(), access.SystemPrincipal(), a.ID, models.User{Role: models.UserRoleMember})
+		_, _, err := core.UpdateUser(ctx, s, discardLogger(), access.SystemPrincipal(), a.ID, models.User{Role: models.UserRoleMember}, nil)
 		demoted <- err
 		close(demoteDone)
 	}()
@@ -73,7 +73,7 @@ func TestAdminDemotionDoesNotDeadlockWithProvisioning(t *testing.T) {
 func TestConcurrentEditCannotReactivateUser(t *testing.T) {
 	edits := map[string]func(ctx context.Context, s store.Store, id models.UserID) error{
 		"name edit": func(ctx context.Context, s store.Store, id models.UserID) error {
-			_, _, err := core.UpdateUser(ctx, s, discardLogger(), access.SystemPrincipal(), id, models.User{FullName: "Renamed User"})
+			_, _, err := core.UpdateUser(ctx, s, discardLogger(), access.SystemPrincipal(), id, models.User{FullName: "Renamed User"}, nil)
 			return err
 		},
 		"last login": func(ctx context.Context, s store.Store, id models.UserID) error {
@@ -189,7 +189,7 @@ func TestAdminTransitionUsesLockedState(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		principal := access.APITokenPrincipal(nil, &models.APIToken{Scopes: []models.TokenScope{models.TokenScopeUsersWrite}})
-		_, _, err := core.UpdateUser(ctx, s, discardLogger(), principal, user.ID, models.User{Status: models.UserStatusActive})
+		_, _, err := core.UpdateUser(ctx, s, discardLogger(), principal, user.ID, models.User{Status: models.UserStatusActive}, nil)
 		result <- err
 		close(done)
 	}()
