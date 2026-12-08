@@ -78,6 +78,7 @@ func (s *Server) handleWindowedQuery(c fiber.Ctx) (err error) {
 		return SendErrorWithType(c, fiber.StatusUnprocessableEntity, "Windowed search requires a VictoriaLogs source", models.ValidationErrorType)
 	}
 	var params datasource.QueryRequest
+	var fieldsUsed []string
 	if req.QueryLanguage == models.QueryLanguageLogchefQL {
 		prepared, err := core.PrepareLogchefQLQuery(c.Context(), s.datasources, s.config.Query, src, core.LogchefQLQueryRequest{
 			Query: req.QueryText, StartTime: req.StartTime, EndTime: req.EndTime, Timezone: req.Timezone, Limit: req.Limit, QueryTimeout: req.QueryTimeout, Variables: req.Variables,
@@ -86,6 +87,7 @@ func (s *Server) handleWindowedQuery(c fiber.Ctx) (err error) {
 			return s.sendQueryError(c, src.SourceID(), err, windowedQueryFailure, "Windowed search")
 		}
 		params = prepared.Params
+		fieldsUsed = prepared.Compiled.FieldsUsed
 	} else {
 		if req.QueryLanguage != models.QueryLanguageLogsQL {
 			return SendErrorWithType(c, fiber.StatusBadRequest, "query_language must be logchefql or logsql", models.ValidationErrorType)
@@ -120,12 +122,13 @@ func (s *Server) handleWindowedQuery(c fiber.Ctx) (err error) {
 	if run != nil {
 		run.handedOff = true
 	}
-	return s.streamWindowedResponse(ctx, c, src.SourceID(), plan, cancel, queryID, run)
+	return s.streamWindowedResponse(ctx, c, src.SourceID(), plan, fieldsUsed, cancel, queryID, run)
 }
 
 // streamWindowedResponse streams the windows of a search as server-sent
-// events and finishes run, which is nil for a count request.
-func (s *Server) streamWindowedResponse(ctx context.Context, c fiber.Ctx, sourceID models.SourceID, plan *datasource.WindowedPlan, cancel context.CancelFunc, queryID string, run *queryRun) error {
+// events and finishes run, which is nil for a count request. The plan event
+// carries fieldsUsed, the fields a LogchefQL query compares.
+func (s *Server) streamWindowedResponse(ctx context.Context, c fiber.Ctx, sourceID models.SourceID, plan *datasource.WindowedPlan, fieldsUsed []string, cancel context.CancelFunc, queryID string, run *queryRun) error {
 	c.Set("Content-Type", "text/event-stream")
 	c.Set("Cache-Control", "no-cache")
 	c.Set("X-Accel-Buffering", "no")
@@ -161,14 +164,7 @@ func (s *Server) streamWindowedResponse(ctx context.Context, c fiber.Ctx, source
 			close(events)
 		}()
 		writeEvent := func(event datasource.WindowedEvent) error {
-			data, err := json.Marshal(event)
-			if err != nil {
-				return err
-			}
-			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Type, data); err != nil {
-				return err
-			}
-			return w.Flush()
+			return writeWindowedEvent(w, event, fieldsUsed)
 		}
 		if _, err := w.WriteString(": ok\n\n"); err != nil {
 			runErr = context.Canceled
@@ -215,4 +211,20 @@ func (s *Server) streamWindowedResponse(ctx context.Context, c fiber.Ctx, source
 		}
 	})
 	return nil
+}
+
+// writeWindowedEvent writes event as a server-sent event. A plan event
+// carries fieldsUsed.
+func writeWindowedEvent(w *bufio.Writer, event datasource.WindowedEvent, fieldsUsed []string) error {
+	if event.Type == datasource.WindowPlan {
+		event.FieldsUsed = fieldsUsed
+	}
+	data, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Type, data); err != nil {
+		return err
+	}
+	return w.Flush()
 }

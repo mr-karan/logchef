@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { createPinia, setActivePinia } from 'pinia';
 import { sourcesApi, type Source } from '@/api/sources';
+import { logchefqlApi } from '@/api/logchefql';
 import { useSourcesStore } from '../sources';
 import { useExploreStore } from '../explore';
 import { useExploreRuns } from '../exploreRuns';
@@ -391,6 +392,33 @@ describe('windowed explorer over HTTP', () => {
     sessions.push(store);
     await store.start();
     expect(seen.at(-1)).toMatchObject({ limit_source: 'request', truncation, rows_returned: events[0].logs?.length });
+  });
+
+  it('reports the fields that the server compiled a windowed LogchefQL search with', async () => {
+    const source: Source = {
+      id: 1, name: 'logs', source_type: 'victorialogs', _meta_is_auto_created: false,
+      _meta_ts_field: '_time', connection: { base_url: 'http://logs.test', optimizer: { enabled: true, histogram_enabled: false } },
+      ttl_days: 1, created_at: '', updated_at: '', is_connected: true,
+    };
+    vi.spyOn(sourcesApi, 'listTeamSources').mockResolvedValue({ status: 'success', data: [source] });
+    vi.spyOn(sourcesApi, 'getTeamSource').mockResolvedValue({ status: 'success', data: source });
+    vi.spyOn(logchefqlApi, 'validate').mockResolvedValue({ status: 'success', data: { valid: true } });
+    const context = useContextStore();
+    context.selectTeam(1);
+    context.selectSource(1);
+    const sources = useSourcesStore();
+    await vi.waitFor(() => expect(sources.currentSourceDetails?.id).toBe(1));
+    const explore = useExploreStore();
+    explore.open({ teamId: 1, sourceId: 1, content: { kind: 'query', mode: 'logchefql', text: '"http.status"=500', window: { kind: 'relative', spec: '1h' }, limit: 2 } });
+    respond = req => req.count ? [event({ type: 'end' })] : [
+      event({ type: 'plan', windows, fields_used: ['http'] }),
+      event({ type: 'rows', window: windows[0], status: 'complete', logs: [row('one')] }),
+      event({ type: 'end', complete: true }),
+    ];
+    const runs = useExploreRuns();
+    runs.run(explore.editorQuery);
+    await vi.waitFor(() => expect(runs.results?.compilation).toEqual({ conditions: [], fieldsUsed: ['http'] }));
+    expect(requests[0]).toMatchObject({ query_language: 'logchefql', query_text: '"http.status"=500' });
   });
 
   // The same rows and calendar buckets as TestIntegrationWindowedCountsUseTimezone, so row and count histograms agree.

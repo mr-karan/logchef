@@ -18,6 +18,7 @@ import {
   Database,
   Plus,
   Minus,
+  Filter,
   RefreshCw,
   Tag,
   X,
@@ -28,7 +29,7 @@ import { toRfc3339 } from '@/utils/timeWindow'
 import { cn } from '@/lib/utils'
 import { useFieldValuesLoader } from '@/composables/useFieldValuesLoader'
 import { getNativeQueryLanguageForSource, supportsQueryLanguage, type QueryLanguage } from '@/lib/queryMetadata'
-import { buildSourceFieldGroups, type SourceFieldGroup } from '@/lib/sourceFields'
+import { buildSourceFieldGroups, isFilterableField, type SourceFieldGroup, type SourceFieldGroupId } from '@/lib/sourceFields'
 import FieldSidebarRow from './FieldSidebarRow.vue'
 import ColumnToggleButton from './ColumnToggleButton.vue'
 import { getCleanType, getTypeColorClass, getTypeIcon, skipsValueLoading, type FieldInfo } from './fieldDisplay'
@@ -44,10 +45,16 @@ const props = withDefaults(defineProps<{
   source?: Pick<Source, 'source_type' | '_meta_ts_field' | '_meta_severity_field' | 'query_languages'> | null
   // Columns the results table shows; their fields offer to hide the column.
   shownColumns?: string[]
+  // Fields the query on screen filters on; they are listed first, under "In query".
+  queryFields?: string[]
+  // The language the query fields are named in.
+  queryFieldsLanguage?: 'logchefql' | 'logsql'
 }>(), {
   expanded: false,
   source: null,
   shownColumns: () => [],
+  queryFields: () => [],
+  queryFieldsLanguage: 'logchefql',
 })
 
 const exploreStore = useExploreStore()
@@ -123,12 +130,36 @@ watch([fieldSearch, () => props.fields, () => props.sourceId], () => {
   fieldRenderLimit.value = FIELD_RENDER_STEP
 })
 
-const allFieldGroups = computed((): SourceFieldGroup<FieldInfo>[] => {
-  return buildSourceFieldGroups<FieldInfo>(filteredFields.value, props.source)
+type SidebarGroupId = SourceFieldGroupId | 'query'
+type SidebarGroup = Omit<SourceFieldGroup<FieldInfo>, 'id'> & { id: SidebarGroupId }
+
+// A query field matches a field by name or, for a LogchefQL nested path such
+// as log.level, by its top-level column. A LogsQL name such as http.method is
+// a field of its own.
+const queryFieldNames = computed(() => new Set(props.queryFieldsLanguage === 'logchefql'
+  ? props.queryFields.flatMap(name => [name, name.split('.')[0]])
+  : props.queryFields))
+
+// Fields the query filters on come first, then the usual groups of the rest.
+const allFieldGroups = computed((): SidebarGroup[] => {
+  const inQuery: FieldInfo[] = []
+  const rest: FieldInfo[] = []
+  for (const field of filteredFields.value) {
+    (queryFieldNames.value.has(field.name) ? inQuery : rest).push(field)
+  }
+  const queryGroup: SidebarGroup[] = inQuery.length === 0 ? [] : [{
+    id: 'query',
+    label: 'query',
+    description: 'query',
+    fields: inQuery,
+    filterableFields: inQuery.filter(field => isFilterableField(field.type)),
+    plainFields: inQuery.filter(field => !isFilterableField(field.type)),
+  }]
+  return [...queryGroup, ...buildSourceFieldGroups<FieldInfo>(rest, props.source)]
 })
 
 // Group counts stay complete; only the rows rendered inside groups are capped.
-const fieldGroups = computed((): SourceFieldGroup<FieldInfo>[] => {
+const fieldGroups = computed((): SidebarGroup[] => {
   let budget = fieldRenderLimit.value
   const take = (fields: FieldInfo[]): FieldInfo[] => {
     const taken = fields.slice(0, Math.max(0, budget))
@@ -150,8 +181,10 @@ const showMoreFields = () => {
   fieldRenderLimit.value += FIELD_RENDER_STEP
 }
 
-const getGroupHeaderIconClass = (groupId: SourceFieldGroup['id']): string => {
+const getGroupHeaderIconClass = (groupId: SidebarGroupId): string => {
   switch (groupId) {
+    case 'query':
+      return 'text-primary'
     case 'core':
       return 'text-blue-500'
     case 'context':
@@ -333,10 +366,10 @@ onUnmounted(() => {
         <div class="p-2 space-y-1">
 
           <template v-for="group in fieldGroups" :key="group.id">
-            <div class="mb-2">
+            <div class="mb-2" :data-field-group="group.id">
               <div class="flex items-center gap-1.5 px-2 py-1 text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
                 <component
-                  :is="group.id === 'system' || group.id === 'other' ? Database : Tag"
+                  :is="group.id === 'query' ? Filter : group.id === 'system' || group.id === 'other' ? Database : Tag"
                   :class="cn('h-3 w-3', getGroupHeaderIconClass(group.id))"
                 />
                 <span>{{ t(`fields.${group.id}.label`) }}</span>

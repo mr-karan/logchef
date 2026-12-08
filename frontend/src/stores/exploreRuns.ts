@@ -260,7 +260,9 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
         variables,
         extra_stream_filters: streamFilters,
       },
-      onRows: (rows, stats) => publish(execution, results(rows, null, stats, { sql: query.mode === "native" ? query.text : "" })),
+      onRows: (rows, stats, fieldsUsed) => publish(execution, results(rows, null, stats, query.mode === "native"
+        ? { sql: query.text }
+        : { sql: "", compilation: { conditions: [], fieldsUsed } })),
     });
     if (await search.start()) finish(execution, search.error ? "failed" : "succeeded", execution.results ? null : search.error);
   }

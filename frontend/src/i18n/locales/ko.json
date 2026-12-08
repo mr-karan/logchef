@@ -690,6 +690,8 @@
   "query.filterExample": "로그 필터, 예: {example}",
   "query.logsQLExample": "LogsQL 쿼리 입력, 예: {example}",
   "query.logQLExample": "LogQL 쿼리를 입력하세요. 예: {example}",
+  "fields.query.label": "쿼리에 사용",
+  "fields.query.description": "현재 필터가 사용하는 필드입니다.",
   "fields.core.label": "핵심 필드",
   "fields.context.label": "컨텍스트 필드",
   "fields.filterable.label": "필터 가능 필드",
