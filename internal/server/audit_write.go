@@ -43,11 +43,10 @@ type auditedWrite struct {
 	status   int
 	batch    *audit.Batch
 	recorded bool
-	// requestTarget and requestDetail are what the handler staged before
-	// the write began. They describe the request, not the write, so a
-	// failure event keeps them.
-	requestTarget *audit.Target
-	requestDetail *audit.Fields
+	// auditErr is the failure of record. A core function may map the
+	// transaction's error to one of its own, so done takes the audit
+	// failure from here.
+	auditErr error
 }
 
 // beginAuditedWrite starts the audited write of the request. status is the
@@ -56,38 +55,52 @@ type auditedWrite struct {
 // leaves with a rollback.
 func (s *Server) beginAuditedWrite(c fiber.Ctx, status int) *auditedWrite {
 	st := auditStageFor(c)
-	st.write = true
-	return &auditedWrite{s: s, c: c, status: status, requestTarget: st.target, requestDetail: st.detail.Clone()}
+	st.write, st.writeTarget, st.writeDetail = true, st.target, st.detail.Clone()
+	return &auditedWrite{s: s, c: c, status: status}
 }
 
 // record inserts the event built from what the handler staged through tx.
-// A request that staged auditNoChange inserts nothing.
+// A request that staged auditNoChange inserts nothing, and so does a route
+// with no registered action, which has no event. Any other request that
+// has no event to build fails with an *audit.Error.
 func (w *auditedWrite) record(tx store.AuditStore) error {
 	w.recorded = true
-	if st := stagedAudit(w.c); st != nil && st.skip {
+	st := auditStageFor(w.c)
+	if _, named := audit.Lookup(w.c.Route().Name); !named || st.skip {
 		return nil
 	}
+	ev, ok := w.s.routeEvent(w.c, st, w.status)
+	if !ok {
+		w.auditErr = missingEvent(w.c, w.status)
+		return w.auditErr
+	}
 	w.batch = w.s.audit.Batch(tx)
-	return w.s.addRouteEvent(w.c.Context(), w.c, w.batch, w.status)
+	if err := w.batch.Add(w.c.Context(), ev); err != nil {
+		w.auditErr = err
+		return err
+	}
+	return nil
 }
 
-// done ends the write with the transaction's error and returns that error.
-// After a commit it writes the log lines and tells the middleware the event
-// is stored. After a rollback it drops what the handler staged, so the
-// failure event does not claim the change, and an audit failure makes the
-// middleware answer 503.
+// done ends the write with the transaction's error and returns that error,
+// or the audit failure that caused it. After a commit it writes the log
+// lines and tells the middleware the event is stored. After a rollback it
+// drops what the write staged, so the failure event does not claim the
+// change, and an audit failure makes the middleware answer 503.
 func (w *auditedWrite) done(err error) error {
 	st := auditStageFor(w.c)
-	st.write = false
 	if err != nil {
-		clearAuditStage(w.c)
-		st.target, st.detail, st.skip = w.requestTarget, w.requestDetail, false
+		st.rollbackWrite()
+		if w.auditErr != nil {
+			err = w.auditErr
+		}
 		if audit.IsError(err) {
 			st.auditErr = err
 			w.s.log.Error("change rolled back: audit event not stored", "route", w.c.Route().Path, "method", w.c.Method(), "error", err)
 		}
 		return err
 	}
+	st.write = false
 	if !w.recorded {
 		return nil
 	}

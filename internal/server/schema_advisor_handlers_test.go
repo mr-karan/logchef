@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
 	"github.com/mr-karan/logchef/internal/advisor"
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/core"
@@ -461,16 +463,19 @@ func TestSchemaFindingDismissals(t *testing.T) {
 }
 
 // TestSchemaFindingDismissalSnapshots dismisses one finding from 24
-// concurrent requests, twice. Each event's previous reason must be the reason
-// that the write replaced, so in a serial history every committed reason but
-// the last is replaced exactly once.
+// concurrent requests in three rounds, with nine audit inserts failing in
+// each. In the committed history each event's previous reason is the reason
+// of the event before it, and the last event's reason is the stored one.
 //
-// The first round fails nine root-store audit inserts. Before the event moved
-// into the write's transaction, that lost nine events of 24 committed writes
-// (the 24 writes and 15 events once seen under load). Now the root store
-// holds no success event, so all 24 writes commit with 24 events. The second
-// round fails nine inserts inside the transaction: nine writes roll back with
-// 503, and the 15 that commit have exactly 15 events.
+// Round "old" runs the dismissal through the path it had before the event
+// moved into the write's transaction: the write commits, then the
+// middleware records on the root store. Nine failed root inserts there lose
+// nine events of 24 committed writes, the 24 writes and 15 events once seen
+// under load. Round "a" fails nine root inserts on the real route: no
+// success event goes through the root store any more, so all 24 writes
+// commit with 24 events. Round "b" fails nine inserts inside the
+// transaction: nine writes roll back with 503, and the 15 that commit have
+// exactly 15 events.
 func TestSchemaFindingDismissalSnapshots(t *testing.T) {
 	t.Parallel()
 	forEachBackend(t, func(t *testing.T, _ string, db store.Store, _ *sql.DB) {
@@ -481,9 +486,30 @@ func TestSchemaFindingDismissalSnapshots(t *testing.T) {
 		const writes, failures = 24, 9
 		action := string(audit.SchemaAdvisorDismissalCreate)
 
+		// The pre-M2 handler: commit, then stage for the middleware.
+		const oldPath = "/test/audit/old-dismissal"
+		e.s.app.Put(oldPath, e.s.requireAuth, func(c fiber.Ctx) error {
+			var req schemaFindingDismissalRequest
+			if err := c.Bind().Body(&req); err != nil {
+				return err
+			}
+			before, after, rule, err := core.DismissSchemaFinding(c.Context(), e.s.store, e.s.datasources, principalFromLocals(c), src.ID, advisorFinding, req.Reason, nil)
+			if err != nil {
+				return err
+			}
+			var beforeFields *audit.Fields
+			if before != nil {
+				beforeFields = audit.SchemaAdvisorDismissalFields(before)
+			}
+			auditSet(c, audit.SourceIDTarget(src.ID), beforeFields, audit.SchemaAdvisorDismissalFields(after))
+			auditDetail(c, "finding_id", after.FindingID)
+			auditDetail(c, "rule", rule)
+			return SendSuccess(c, fiber.StatusOK, after)
+		}).Name(action)
+
 		// round dismisses the finding with one reason per request and
 		// returns the reasons whose request succeeded.
-		round := func(prefix string, wantFailed int) []string {
+		round := func(path, prefix string, wantFailed int) []string {
 			t.Helper()
 			e.reset()
 			var (
@@ -514,65 +540,92 @@ func TestSchemaFindingDismissalSnapshots(t *testing.T) {
 			}
 			return ok
 		}
-		// checkChain checks the success events against the committed
-		// writes, given the reason stored before the round.
-		checkChain := func(committed []string, previous string) string {
+		// successes returns the round's success events in commit order.
+		// The source row lock serializes the writes, and each event's ID,
+		// a UUIDv7, is made inside the write's transaction.
+		type change struct{ from, to string }
+		successes := func() []change {
 			t.Helper()
-			final, err := e.db.GetSchemaAdvisorDismissal(ctx, src.ID, advisorFinding)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Contains(committed, final.Reason) {
-				t.Fatalf("stored reason %q is not one that a successful request wrote", final.Reason)
-			}
 			events, err := e.db.ListAuditEvents(ctx, models.AuditFilter{Ascending: true, Limit: 1000})
 			if err != nil {
 				t.Fatal(err)
 			}
-			replaced := map[string]int{}
-			successes := 0
+			var ok []models.AuditEvent
 			for _, ev := range events {
-				if ev.Action != action || ev.Outcome != models.AuditOutcomeSuccess {
-					continue
+				if ev.Action == action && ev.Outcome == models.AuditOutcomeSuccess {
+					ok = append(ok, ev)
 				}
-				successes++
+			}
+			slices.SortFunc(ok, func(a, b models.AuditEvent) int { return strings.Compare(a.ID, b.ID) })
+			out := make([]change, 0, len(ok))
+			for _, ev := range ok {
 				var changes struct {
 					Reason struct {
 						From *string `json:"from"`
+						To   *string `json:"to"`
 					} `json:"reason"`
 				}
 				if err := json.Unmarshal(ev.Changes, &changes); err != nil {
 					t.Fatal(err)
 				}
-				from := "<none>"
+				c := change{from: "<none>", to: "<none>"}
 				if changes.Reason.From != nil {
-					from = *changes.Reason.From
+					c.from = *changes.Reason.From
 				}
-				replaced[from]++
-			}
-			if successes != len(committed) {
-				t.Fatalf("%d success events for %d committed writes", successes, len(committed))
-			}
-			want := map[string]int{previous: 1}
-			for _, reason := range committed {
-				if reason != final.Reason {
-					want[reason] = 1
+				if changes.Reason.To != nil {
+					c.to = *changes.Reason.To
 				}
+				out = append(out, c)
 			}
-			if fmt.Sprint(replaced) != fmt.Sprint(want) {
-				t.Fatalf("previous reasons across events = %v\nwant each replaced reason once: %v", replaced, want)
+			return out
+		}
+		stored := func() string {
+			t.Helper()
+			d, err := e.db.GetSchemaAdvisorDismissal(ctx, src.ID, advisorFinding)
+			if err != nil {
+				t.Fatal(err)
 			}
-			return final.Reason
+			return d.Reason
+		}
+		// checkChain checks that the success events form one unbroken chain
+		// from previous to the stored reason, one link per committed write.
+		checkChain := func(committed []string, previous string) string {
+			t.Helper()
+			final := stored()
+			chain := successes()
+			if len(chain) != len(committed) {
+				t.Fatalf("%d success events for %d committed writes", len(chain), len(committed))
+			}
+			for i, c := range chain {
+				if c.from != previous {
+					t.Fatalf("event %d replaced %q, want %q (chain %v)", i, c.from, previous, chain)
+				}
+				if !slices.Contains(committed, c.to) {
+					t.Fatalf("event %d wrote %q, which no successful request sent", i, c.to)
+				}
+				previous = c.to
+			}
+			if previous != final {
+				t.Fatalf("chain ends at %q, stored reason is %q", previous, final)
+			}
+			return final
 		}
 
 		faults.arm(auditFault{root: true, action: action, n: failures})
-		final := checkChain(round("a", 0), "<none>")
+		committed := round(oldPath, "o", 0)
+		if got := len(successes()); len(committed) != writes || got != writes-failures {
+			t.Fatalf("old path: %d writes committed with %d events, want %d with %d", len(committed), got, writes, writes-failures)
+		}
+		previous := stored()
+
+		faults.arm(auditFault{root: true, action: action, n: failures})
+		previous = checkChain(round(path, "a", 0), previous)
 		if n := faults.failed(); n != 0 {
 			t.Errorf("round a: %d root inserts of %s ran, want none", n, action)
 		}
 
 		faults.arm(auditFault{tx: true, action: action, n: failures})
-		checkChain(round("b", failures), final)
+		checkChain(round(path, "b", failures), previous)
 		failureEvents := 0
 		for _, ev := range e.events() {
 			if ev.Action == action && ev.Outcome == models.AuditOutcomeFailure {

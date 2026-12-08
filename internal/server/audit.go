@@ -40,8 +40,12 @@ type auditStage struct {
 	// signInFailure puts the event under failedSignInEventsPerMinute.
 	signInFailure bool
 	// write is set while an auditedWrite runs, so a panic drops what the
-	// rolled-back write staged.
-	write bool
+	// rolled-back write staged. writeTarget and writeDetail are what was
+	// staged before the write began: they describe the request, so a
+	// failure event keeps them.
+	write       bool
+	writeTarget *audit.Target
+	writeDetail *audit.Fields
 	// auditErr is the audit failure that rolled the change back; the
 	// middleware answers 503 unless auditAnswered says the handler did.
 	auditErr      error
@@ -77,14 +81,11 @@ func clearAuditFields(c fiber.Ctx) {
 	}
 }
 
-// clearAuditStage drops the staged target, fields and detail, for a change
-// that rolled back after the handler staged its event: the failure event the
-// middleware records must not describe effects that did not happen.
-func clearAuditStage(c fiber.Ctx) {
-	clearAuditFields(c)
-	if st := stagedAudit(c); st != nil {
-		st.detail = nil
-	}
+// rollbackWrite drops what a rolled-back auditedWrite staged and restores
+// what the handler staged before it began.
+func (st *auditStage) rollbackWrite() {
+	st.target, st.before, st.after, st.fields = st.writeTarget, nil, nil, false
+	st.detail, st.skip, st.write = st.writeDetail, false, false
 }
 
 // auditTarget stages the target without fields.
@@ -243,8 +244,7 @@ func (s *Server) auditMiddleware(c fiber.Ctx) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			if st := stagedAudit(c); st != nil && st.write {
-				clearAuditStage(c)
-				st.skip = false
+				st.rollbackWrite()
 			}
 			s.recordRouteEvent(c, fiber.StatusInternalServerError)
 			panic(p)
@@ -314,9 +314,15 @@ func (s *Server) stagedRouteEvent(c fiber.Ctx, status int) (audit.Event, error) 
 	}
 	ev, ok := s.routeEvent(c, st, status)
 	if !ok {
-		return audit.Event{}, errors.New("audit: route " + c.Route().Name + " has no event for status " + strconv.Itoa(status))
+		return audit.Event{}, missingEvent(c, status)
 	}
 	return ev, nil
+}
+
+// missingEvent is the audit failure of a route that must store an event and
+// has none to store, such as a request with no actor.
+func missingEvent(c fiber.Ctx, status int) error {
+	return &audit.Error{Action: audit.Action(c.Route().Name), Err: errors.New("route " + c.Route().Name + " has no event for status " + strconv.Itoa(status))}
 }
 
 // markAuditRecorded tells the middleware that the handler stored the event.
