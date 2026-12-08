@@ -1,6 +1,6 @@
 # RFC 0004: Log patterns and window compare in Explorer
 
-Status: Proposed
+Status: Accepted on 2026-12-08. Not built yet.
 Date: 2026-10-23
 Revised: 2026-11-22
 Authors: Karan Sharma
@@ -27,7 +27,7 @@ A user opens Explorer on `service="checkout" and level="error"` for the last hou
 What the code offers today:
 
 - The provider interface has search, histogram, field values and alert evaluation. It has no operation that groups rows by a derived key (`internal/datasource/service.go:19`).
-- Field values count one field over one window (`internal/datasource/discovery.go:22`). On ClickHouse the query is one `GROUP BY value` over a `BETWEEN` window (`internal/clickhouse/field_values.go:120`). It has no second window and no share.
+- Field values count one field over one window (`internal/datasource/discovery.go:25`). On ClickHouse the query is one `GROUP BY value` over a `BETWEEN` window (`internal/clickhouse/field_values.go:125`). It has no second window and no share.
 - The only comparison is the MCP tool `compare_windows`. It runs one filter in two windows with at most 500 rows each and subtracts the row counts (`internal/mcp/analysis.go:83`). Its schema says that `row_count` is the "Number of returned rows, not total matching logs" (`internal/mcp/analysis.go:55`). The percentage is null as soon as a sample reaches its limit (`internal/mcp/analysis.go:132`).
 - A source records its timestamp field and its severity field, and nothing about its message (`pkg/models/source.go:290`). Explorer guesses the message column in the browser from a list of names (`frontend/src/lib/sourceFields.ts:27`). The server cannot answer "which field is the message".
 - A LogchefQL aggregation (RFC 0005) counts by the value of a field. It cannot mask the value first, so it cannot group messages into templates.
@@ -67,7 +67,7 @@ Explorer gains a tab bar above the results: **Logs**, **Patterns** and **Compare
 
 **Patterns.** The header reads "37 patterns, top 50 shown, 1,210 other (0.1%), 4,002 without a message". The `other` share is always shown, so a long tail is visible. Each row has a sparkline, the count, the share of the window and the template. Placeholders (`<*>`, `<IP>`, `<UUID>`) render as muted chips. A row expands to show one raw sample line. A click on a row adds a filter for that template and switches to **Logs**.
 
-When a source has no message field, **Patterns** says why it is empty. A global admin sees a button such as "Use `body`", and other users see "Ask an admin to set the message field". On a provisioned source the button is replaced by "Set `meta_message_field` in the provisioning file", because the update route refuses a managed source (`internal/server/server.go:414`). **Compare** works on these sources.
+When a source has no message field, **Patterns** says why it is empty. A global admin sees a button such as "Use `body`", and other users see "Ask an admin to set the message field". On a provisioned source the button is replaced by "Set `meta_message_field` in the provisioning file", because the update route refuses a managed source (`internal/server/server.go:415`). **Compare** works on these sources.
 
 **Compare.** A baseline select offers **Previous period**, **Same time yesterday** and **Same time last week**. Both windows appear as concrete timestamps. The report has three parts:
 
@@ -94,7 +94,7 @@ Storage and wire:
 - `queries.sql` of both stores names the two columns in `CreateSource` and `UpdateSource` (`internal/store/sqlite/queries.sql:6`, `internal/store/postgres/queries.sql:6`). `sqlc.yaml` reads the migrations directory, so it needs no edit (`sqlc.yaml:5`).
 - `models.Source` gains `MetaMessageField string` and `MetaMessageFormat logpattern.MessageFormat`, with the JSON keys `_meta_message_field` and `_meta_message_format`. `SourceResponse` carries both (`pkg/models/source.go:595`). The store parses the format once when it reads the row, and an unknown value is an error.
 - `CreateSourceRequest` and `UpdateSourceRequest` gain `meta_message_field` and `meta_message_format` (`pkg/models/source.go:658`, `pkg/models/source.go:680`). `ApplyCommonSourceUpdates` applies them with `validateOptionalColumnName` (`internal/datasource/source_updates.go:15`).
-- Provider rules. ClickHouse checks that the column exists and has a string type, in the check that `validateColumnTypes` runs for the timestamp and severity fields (`internal/datasource/clickhouse_provider.go:838`). VictoriaLogs and Loki default an empty field to `_msg` on create (`internal/victorialogs/provider.go:165`, `internal/loki/provider.go:138`). On Loki the field is `_msg` or a label name. An update with an empty string clears the field on every backend.
+- Provider rules. ClickHouse checks that the column exists and has a string type, in the check that `validateColumnTypes` runs for the timestamp and severity fields (`internal/datasource/clickhouse_provider.go:858`). VictoriaLogs and Loki default an empty field to `_msg` on create (`internal/victorialogs/provider.go:165`, `internal/loki/provider.go:138`). On Loki the field is `_msg` or a label name. An update with an empty string clears the field on every backend.
 - Provisioning TOML accepts `meta_message_field` and `meta_message_format` on a source (`internal/config/provisioning.go:74`). Validation, the reconciler's change check and export carry them (`internal/provisioning/validate.go:140`, `internal/provisioning/reconciler.go:613`, `internal/provisioning/export.go:129`).
 - The audit view `SourceFields` records both (`internal/audit/views.go:115`).
 - The source form prefills the field from `MESSAGE_FIELD_ALIASES`, the list Explorer already uses to pick a message column (`frontend/src/lib/sourceFields.ts:27`). Logchef keeps one alias list. The server never guesses.
@@ -186,7 +186,7 @@ The renderers differ per backend. ClickHouse gets nested `replaceRegexpAll` call
 
 We use our own list instead of each backend's normalizer for three reasons. The template text is the same on all backends, and a conformance test proves it against `Mask`. The word rule masks IDs that `collapse_nums` and digit-only rules leave in place. When a mask is wrong, one file changes.
 
-`internal/logchefql` owns LogchefQL syntax, so two additions land there. `Condition(field string, op Operator, value string) string` formats one comparison with the quoting rules of the grammar, as `buildCondition` does in the browser (`frontend/src/utils/logchefql/filters.ts:51`). `Clause` uses it, Compare uses it for field rows, and RFC 0006 uses it for triage. `FieldSQL`, `FieldLogsQL` and `FieldLogQL` export the field compilers that the generators already have (`internal/logchefql/sql_generator.go:265`, `internal/logchefql/logsql_generator.go:406`, `internal/logchefql/logql_generator.go:545`), so a key such as `attrs.method` reads a JSON path the same way the query editor does.
+`internal/logchefql` owns LogchefQL syntax, so two additions land there. `Condition(field string, op Operator, value string) string` formats one comparison with the quoting rules of the grammar, as `buildCondition` does in the browser (`frontend/src/utils/logchefql/filters.ts:51`). `Clause` uses it, Compare uses it for field rows, and RFC 0006 uses it for triage. `FieldSQL`, `FieldLogsQL` and `FieldLogQL` export the field compilers that the generators already have (`internal/logchefql/sql_generator.go:306`, `internal/logchefql/logsql_generator.go:406`, `internal/logchefql/logql_generator.go:545`), so a key such as `attrs.method` reads a JSON path the same way the query editor does.
 
 ### Data shape: the provider contract
 
@@ -273,7 +273,7 @@ func (s *Service) Patterns(ctx context.Context, id models.SourceID, req Patterns
 func (s *Service) ComparePeriods(ctx context.Context, id models.SourceID, req CompareRequest) (*CompareResult, error)
 ```
 
-`PatternsResult` and `CompareResult` hold the fields of the two responses under "HTTP API". `Service` owns the policy: the top 50 templates, 30 sparkline buckets, the top 20 compare rows, up to 8 compared fields, the minimum count of 5, baseline resolution, statuses and the click filter. If each provider owned `Patterns()` and `Compare()`, three providers would contain the same rules, and the copies would drift. Both methods take no user. RFC 0006 calls them from a job, as `EvaluateAlert` is called today (`internal/datasource/service.go:471`).
+`PatternsResult` and `CompareResult` hold the fields of the two responses under "HTTP API". `Service` owns the policy: the top 50 templates, 30 sparkline buckets, the top 20 compare rows, up to 8 compared fields, the minimum count of 5, baseline resolution, statuses and the click filter. If each provider owned `Patterns()` and `Compare()`, three providers would contain the same rules, and the copies would drift. Both methods take no user. RFC 0006 calls them from a job, as `EvaluateAlert` is called today (`internal/datasource/service.go:473`).
 
 `Patterns` returns `ErrMessageFieldNotSet` for a source without a message field, calls `CountGroups` once with the `message` key, and computes `other` as the total minus the returned counts and the excluded rows.
 
@@ -286,7 +286,7 @@ func (s *Service) ComparePeriods(ctx context.Context, id models.SourceID, req Co
 
 The volume totals come from the first query that returns. All queries count the same matching rows, so their totals agree. When no query returns, the request fails with the first error. When the source has no message field and no field to compare, the request is a 400 that asks the user to add a field.
 
-`core` adds `GetPatterns` and `ComparePeriods` next to `GetAllFieldValues` (`internal/core/logs.go:87`). Each takes an `access.AuthorizedSource`, prepares the filter and maps a missing source to `ErrSourceNotFound`. `PrepareAnalysisFilter` does the preparation for every caller. A LogchefQL query loses its aggregation pipe through `logchefql.WithoutAggregation`, as field values do (`internal/core/logs.go:57`), and gets its variables from `template.SubstituteLogchefQLVariables` (`internal/template/logchefql.go:13`). A native query goes through the dialect substitution that the histogram uses (`internal/core/query.go:450`). `core.AnalysisTimeout` is 30 seconds, next to `HistogramTimeout` (`internal/core/query.go:27`).
+`core` adds `GetPatterns` and `ComparePeriods` next to `GetAllFieldValues` (`internal/core/logs.go:87`). Each takes an `access.AuthorizedSource`, prepares the filter and maps a missing source to `ErrSourceNotFound`. `PrepareAnalysisFilter` does the preparation for every caller. A LogchefQL query loses its aggregation pipe through `logchefql.WithoutAggregation`, as field values do (`internal/core/logs.go:57`), and gets its variables from `template.SubstituteLogchefQLVariables` (`internal/template/logchefql.go:13`). A native query goes through the dialect substitution that the histogram uses (`internal/core/query.go:453`). `core.AnalysisTimeout` is 30 seconds, next to `HistogramTimeout` (`internal/core/query.go:27`).
 
 ### Compare semantics
 
@@ -322,7 +322,7 @@ POST /api/v1/teams/:teamID/sources/:sourceID/logs/patterns
 POST /api/v1/teams/:teamID/sources/:sourceID/logs/compare
 ```
 
-Both routes sit next to `/logs/histogram` (`internal/server/server.go:526`). Each uses `registerLimited` with `queryLimiter` and `requireTeamHasSource(models.TokenScopeLogsRead)`. No new token scope exists. The handlers live in a new `internal/server/analysis_handlers.go`.
+Both routes sit next to `/logs/histogram` (`internal/server/server.go:529`). Each uses `registerLimited` with `queryLimiter` and `requireTeamHasSource(models.TokenScopeLogsRead)`. No new token scope exists. The handlers live in a new `internal/server/analysis_handlers.go`.
 
 The request names its fields as the other log routes do:
 
@@ -386,7 +386,7 @@ The Compare response:
 
 `patterns` is absent when the source has no message field. A share or a shift is `null` when its window has no matching rows. A field row of the `path` transform has no `filter`. Counts are JSON numbers. Log counts per window stay far below 2^53, so the frontend needs no `bigint`. Templates and samples are cut to 2,000 characters.
 
-Errors go through `classifyQueryError` (`internal/server/query_errors.go:35`). It gains one case for each new error. A `ValidationError` already maps to 400.
+Errors go through `classifyQueryError` (`internal/server/query_errors.go:36`). It gains one case for each new error. A `ValidationError` already maps to 400.
 
 | Error | Status | Message |
 |---|---|---|
@@ -401,7 +401,7 @@ Timeouts, cancellations, admission limits, upstream errors and a missing source 
 
 ### ClickHouse queries
 
-The SQL is built and run in a new `internal/clickhouse/analysis.go`, next to the field-values queries. A thin `CountGroups` in `internal/datasource/clickhouse_analysis.go` maps the request, as `GetFieldValues` does (`internal/datasource/clickhouse_provider.go:478`). Identifiers go through `ValidateIdentifier` and `queryescape.ClickHouseIdentifier`. The regex literals are constants from `logpattern`. The only user text in the SQL is the `WHERE` fragment that `logchefql.Translate` compiles (`internal/clickhouse/field_values.go:50`). Windows use `>= start AND < end`, not the `BETWEEN` of the field-values query, so adjacent windows never count a boundary row twice.
+The SQL is built and run in a new `internal/clickhouse/analysis.go`, next to the field-values queries. A thin `CountGroups` in `internal/datasource/clickhouse_analysis.go` maps the request, as `GetFieldValues` does (`internal/datasource/clickhouse_provider.go:478`). Identifiers go through `ValidateIdentifier` and `queryescape.ClickHouseIdentifier`. The regex literals are constants from `logpattern`. The only user text in the SQL is the `WHERE` fragment that `logchefql.Translate` compiles (`internal/clickhouse/field_values.go:55`). Windows use `>= start AND < end`, not the `BETWEEN` of the field-values query, so adjacent windows never count a boundary row twice.
 
 Patterns and Compare share one statement. `m` is `ifNull(<message field>, '')`, `text` is the extracted message, and `logpattern.ClickHouseKeyExpr` renders `kind` and `k`:
 
@@ -489,11 +489,11 @@ Loki fails a metric query that returns more series than the tenant's `max_query_
 
 ### How a click filters
 
-The server returns each row's `filter` as LogchefQL. All three backends compile LogchefQL, and Explorer already appends LogchefQL when the user adds a filter from the field sidebar (`frontend/src/views/explore/LogExplorer.vue:723`). A field row of the `value` transform gets `logchefql.Condition(field, "=", value)`.
+The server returns each row's `filter` as LogchefQL. All three backends compile LogchefQL, and Explorer already appends LogchefQL when the user adds a filter from the field sidebar (`frontend/src/views/explore/LogExplorer.vue:719`). A field row of the `value` transform gets `logchefql.Condition(field, "=", value)`.
 
 `logpattern.Clause` builds a template's filter from the literal text between placeholders. Each literal run of three or more characters becomes `field~"text"` on the source's message field, and the six longest runs are kept in template order. A run that contains a quote or a backslash is dropped, because JSON and logfmt escape those characters in the stored field. A template with no usable run, such as `<*> <*>`, has no click.
 
-LogchefQL `~` is a case-insensitive substring match on all three backends (`internal/logchefql/sql_generator.go:439`, `internal/logchefql/logsql_generator.go:345`, `internal/logchefql/logql_generator.go:337`). Every message that masks to a template contains each literal run of that template, and the stored field contains the message, so the filter matches every row of the pattern. It can also match a few similar rows. The Logs view after a click can therefore show more rows than the template's count. The row says so: "Filters by the template's text. Similar lines can match."
+LogchefQL `~` is a case-insensitive substring match on all three backends (`internal/logchefql/sql_generator.go:480`, `internal/logchefql/logsql_generator.go:345`, `internal/logchefql/logql_generator.go:337`). Every message that masks to a template contains each literal run of that template, and the stored field contains the message, so the filter matches every row of the pattern. It can also match a few similar rows. The Logs view after a click can therefore show more rows than the template's count. The row says so: "Filters by the template's text. Similar lines can match."
 
 The click also freezes the window. Explorer replaces a relative window such as "last 1h" with the run's resolved absolute window, so the count after the click is from the same period as the template.
 
@@ -531,7 +531,7 @@ export function tabParams(tab: ExploreTab): Record<string, string>
 
 `normalizeQueryParams` does not read `tab` and `vs`, so `sameExploreLocation` ignores them (`frontend/src/lib/exploreLocation.ts:111`). A tab change is never a new location and never runs the query. The navigator stays the only URL writer. It exposes `tab` as a computed value from the route and `setTab(tab)`, which pushes a history entry with the current query plus `tabParams(tab)`. The route watcher then finds the location already shown and returns. `record()` merges `tabParams` of the current tab into every query it writes (`frontend/src/composables/useExplorerNavigator.ts:275`), so Run, zoom, window changes and copied links keep the tab.
 
-**The data hangs off the shown run.** A new composable, `useRunAnalysis(execution, tab, compareFields)`, fetches Patterns or Compare for `runs.shown` and the tab. It builds the request from the `Execution`, not from the editor: the query text and mode, `variables`, `streamFilters`, and the resolved start and end (`frontend/src/stores/exploreRuns.ts:36`). A new run, a zoom, a window change or a tab change aborts the request in flight. It keeps one result per tab for the current execution, so switching back does not fetch again. It aborts on KeepAlive deactivation and on scope dispose (`frontend/src/views/explore/LogExplorer.vue:822`). No Pinia store is added, and nothing copies the singleton pattern of the histogram store (`frontend/src/stores/exploreHistogram.ts:17`).
+**The data hangs off the shown run.** A new composable, `useRunAnalysis(execution, tab, compareFields)`, fetches Patterns or Compare for `runs.shown` and the tab. It builds the request from the `Execution`, not from the editor: the query text and mode, `variables`, `streamFilters`, and the resolved start and end (`frontend/src/stores/exploreRuns.ts:36`). A new run, a zoom, a window change or a tab change aborts the request in flight. It keeps one result per tab for the current execution, so switching back does not fetch again. It aborts on KeepAlive deactivation and on scope dispose (`frontend/src/views/explore/LogExplorer.vue:813`). No Pinia store is added, and nothing copies the singleton pattern of the histogram store (`frontend/src/stores/exploreHistogram.ts:17`).
 
 The state is a discriminated union:
 
@@ -553,12 +553,12 @@ export type RunAnalysis =
 
 ### MCP and Ask Chef
 
-MCP gets two tools in `internal/mcp/analysis.go`, each with `logs:read` in `toolScopes` (`internal/mcp/server.go:155`):
+MCP gets two tools in `internal/mcp/analysis.go`, each with `logs:read` in `toolScopes` (`internal/mcp/server.go:160`):
 
 - `log_patterns` takes `team_id`, `source_id`, `query`, `start_time`, `end_time` and `limit` (default 20, at most 50). It returns the totals and the templates with count, share, sample and filter. It asks for no sparkline.
 - `what_changed` takes the same window and filter, plus `baseline` and `fields`. It returns the Compare result.
 
-Each tool calls the `core` wrapper inside one admission slot of a new `QueryClassAnalysis` (`internal/mcp/server.go:30`), and records its read through `startRead` (`internal/mcp/reads.go:17`). `query` is a LogchefQL filter, as in the other tools.
+Each tool calls the `core` wrapper inside one admission slot of a new `QueryClassAnalysis` (`internal/mcp/server.go:30`), and records its read through `startRead` (`internal/mcp/reads.go:50`). `query` is a LogchefQL filter, as in the other tools.
 
 Ask Chef adds both names to `allowedTools` with a reading function that returns `Evidence` for the filter and window (`internal/askchef/tools.go:43`). The existing `compare_windows` tool compares two samples of at most 500 rows. The new tool replaces it, and `compare_windows` is deleted in the same change, with its entry in `toolScopes`, its Ask Chef reading and its mention in the prompt. LP13 updates the docs pages that name it.
 
@@ -601,8 +601,8 @@ Patterns sorts by count, so the top row is usually the busiest healthy log line.
 
 ## Access and security
 
-- **Who can read.** Both routes need a member of a team that has the source, and a token with `logs:read`. The check is `requireTeamHasSource`, the same as for a log query. The MCP tools and Ask Chef apply the same rule through `authorizeSource` (`internal/mcp/server.go:229`).
-- **Who can set the message field.** A global admin with `sources:write`, through the existing source routes (`internal/server/server.go:414`). A provisioned source takes it from the TOML file.
+- **Who can read.** Both routes need a member of a team that has the source, and a token with `logs:read`. The check is `requireTeamHasSource`, the same as for a log query. The MCP tools and Ask Chef apply the same rule through `authorizeSource` (`internal/mcp/server.go:241`).
+- **Who can set the message field.** A global admin with `sources:write`, through the existing source routes (`internal/server/server.go:415`). A provisioned source takes it from the TOML file.
 - **Restricted sources (RFC 0002).** A restricted view is its own source with its own connection user, and the log database enforces the row filter. Every analysis query reads only the source's table, tenant or selector with that user. The ClickHouse statement contains no user SQL. Its filter is compiled LogchefQL, which emits no subquery, join or table function. Templates, samples and field values therefore come only from rows the source can read.
 - **Injection.** ClickHouse identifiers pass `ValidateIdentifier` and are quoted (`internal/clickhouse/validate.go:33`). VictoriaLogs field names are quoted with `strconv.Quote`, as the optimized field values do (`internal/victorialogs/stream_fields.go:64`). A Loki label must match `labelNamePattern` (`internal/loki/histogram.go:26`). A `fields` entry in a request goes through the LogchefQL field compiler of its backend.
 - **Regex cost.** Every rule is RE2, which runs in linear time on all three engines. A field longer than 4,096 bytes is never masked.
@@ -677,9 +677,9 @@ P0 can start when LP3 and LP4 are merged. P2 needs LP6 and LP9.
 - On ClickHouse and VictoriaLogs the place is the `ok` sort key. A "new only" request sets it to `base = 0 AND cur >= <min>`, and one more window total counts the rows whose `ok` is 1.
 - On Loki the place is the Go code that ranks the merged groups.
 
-**Conflict to settle: Loki.** RFC 0006 says that new-pattern rules and triage are "Not in RFC 0004" for Loki (`rfcs/0006-alerting-v2.md:956`), and P0 names "both providers" (`rfcs/0006-alerting-v2.md:1140`). This revision gives Loki `GroupCounter` and the `analysis` capability. P1 validates a rule by that capability, so it would accept a Loki source. Either P0 implements its options on Loki as well, or P1 also checks the source type. See open question 2.
+**Loki in RFC 0006, settled.** RFC 0006 says that new-pattern rules and triage are "Not in RFC 0004" for Loki (`rfcs/0006-alerting-v2.md:956`), and P0 names "both providers" (`rfcs/0006-alerting-v2.md:1140`). This revision gives Loki `GroupCounter` and the `analysis` capability. P1 validates a rule by that capability, so it would accept a Loki source. Decision 2 settles it: P0 implements its options on Loki as well, so P1 needs no source-type check, and RFC 0006's backend table gets a one-line edit when P0 lands.
 
-**Requires from RFC 0005 (LogchefQL aggregations).** `logchefql.WithoutAggregation`, which exists. This RFC changes no grammar. A regex operator such as `=~` would be a grammar change under RFC 0005's rules. See open question 1.
+**Requires from RFC 0005 (LogchefQL aggregations).** `logchefql.WithoutAggregation`, which exists. This RFC changes no grammar. A regex operator such as `=~` would be a grammar change under RFC 0005's rules. See decision 1.
 
 **Requires from RFC 0007 (saved views).** Nothing. The URL parameter `view` belongs to saved views, so this RFC uses `tab`. A saved view definition does not store the tab.
 
@@ -700,7 +700,7 @@ This RFC adds no action. It adds detail to two existing ones.
 | `source.create`, `source.update` | The admin | The source | `SourceFields` records `meta_message_field` and `meta_message_format` |
 | `query.run` | The user, or the caller of an MCP or Ask Chef tool | The source | Two new modes, `patterns` and `compare` |
 
-Patterns returns raw sample lines, and both operations return values from log rows. They are reads of log data, so each request records one `query.run` event, as a tail session and a log context read do. The handler calls `newQueryRun` with a nil user (`internal/server/query_run.go:100`), so the run writes no query history row and counts in no rollup. The event holds the filter text, the language, the window from the current start to the current end, and the number of rows returned. A Compare event also holds the baseline kind in `detail`. The MCP tools record through `StartRead`, with the tool name (`internal/server/mcp_handlers.go:138`).
+Patterns returns raw sample lines, and both operations return values from log rows. They are reads of log data, so each request records one `query.run` event, as a tail session and a log context read do. The handler calls `newQueryRun` with a nil user (`internal/server/query_run.go:100`), so the run writes no query history row and counts in no rollup. The event holds the filter text, the language, the window from the current start to the current end, and the number of rows returned. A Compare event also holds the baseline kind in `detail`. The MCP tools record through `StartRead`, with the tool name (`internal/server/mcp_handlers.go:145`).
 
 Both `POST` routes get an entry in `auditExemptRoutes` with the reason "the query record writer stores query.run", as `/logs/query` has (`internal/server/audit_routes_test.go:43`).
 
@@ -858,24 +858,26 @@ The revision of 2026-11-22 keeps the design of the merged version and brings it 
 - **Requests record `query.run`.** The audit log of RFC 0009 now records every read of log data. Patterns returns raw sample lines.
 - **The admission caps are fixed numbers**, 2 per user and 8 in total. The merged version gave no numbers.
 - **Each Compare field has an 8-second budget.** Without it one slow field uses the whole 30 seconds and every later field is skipped.
-- **The histogram pre-check is gone.** See the last row of "Alternatives rejected" and open question 5.
+- **The histogram pre-check is gone.** See the last row of "Alternatives rejected" and decision 5.
 - **MCP, Ask Chef and the CLI are units.** The merged version left them as follow-ups. The alert rule moved to RFC 0006, and its count-only sketch is removed.
 - **`logchefql.Condition` and the exported field compilers are new.** RFC 0006 asks for the first. The second keeps one field compiler per backend.
 - **The frontend fallback list does not gain `analysis`.** The list applies only to a response without capabilities, which a server with this feature never sends.
 - **Template labels are shorter** and are a non-goal of this plan. Their direction is unchanged.
 
-## Open questions for Karan
+## Decisions
 
-1. **Is a click filter that can match similar lines acceptable, or should a LogchefQL regex operator ship first?** Default: ship the literal-text filter. Add `=~` later as its own grammar change.
-2. **Does RFC 0006 phase 2 cover Loki?** Default: yes. P0 implements its options on all three providers, and RFC 0006's backend table gets a one-line edit when P0 lands. The alternative keeps new-pattern rules and triage on ClickHouse and VictoriaLogs, with a source-type check in P1.
-3. **Should the message keys be configurable per source?** Default: no. `msg` and `message` only, until a user asks.
-4. **Are 20M rows read and 1 GiB read the right ClickHouse caps?** Default: yes, as fixed values that a source's own lower setting can reduce. The alternative adds two keys under `[query]` in the config.
-5. **Should the browser skip the request when the histogram total is above the row cap?** Default: no. The server's 422 shows the same message, and the alternative needs the cap in the source response.
-6. **Should Loki rows have a sample line?** Default: no. The alternative reads the newest 200 rows of the window with one log query, masks them in Go and attaches the first match per template.
-7. **Should the table's default message column and the log detail view read `_meta_message_field`?** Default: not in this plan. Both guess from `MESSAGE_FIELD_ALIASES` today, and using the setting would remove two guesses.
-8. **Should VictoriaLogs `DimensionFields` prefer stream fields over facet order?** Default: no, keep facet order.
-9. **Should Patterns and Compare requests appear in the audit log?** Default: yes, as `query.run` with their own modes. The alternative exempts both routes, as the histogram is exempt.
-10. **Which classifier ships first for template labels?** Not needed for this plan. Default when labels are built: the chat fallback that works with every configured provider.
+Karan settled the open questions on 2026-12-08 and accepted every default.
+
+1. **Is a click filter that can match similar lines acceptable, or should a LogchefQL regex operator ship first?** Decided: ship the literal-text filter. Add `=~` later as its own grammar change.
+2. **Does RFC 0006 phase 2 cover Loki?** Decided: yes. P0 implements its options on all three providers, and RFC 0006's backend table gets a one-line edit when P0 lands. The rejected alternative kept new-pattern rules and triage on ClickHouse and VictoriaLogs, with a source-type check in P1.
+3. **Should the message keys be configurable per source?** Decided: no. `msg` and `message` only, until a user asks.
+4. **Are 20M rows read and 1 GiB read the right ClickHouse caps?** Decided: yes, as fixed values that a source's own lower setting can reduce. The rejected alternative added two keys under `[query]` in the config.
+5. **Should the browser skip the request when the histogram total is above the row cap?** Decided: no. The server's 422 shows the same message, and the alternative needs the cap in the source response.
+6. **Should Loki rows have a sample line?** Decided: no. The rejected alternative read the newest 200 rows of the window with one log query, masked them in Go and attached the first match per template.
+7. **Should the table's default message column and the log detail view read `_meta_message_field`?** Decided: not in this plan. Both guess from `MESSAGE_FIELD_ALIASES` today, and using the setting would remove two guesses.
+8. **Should VictoriaLogs `DimensionFields` prefer stream fields over facet order?** Decided: no, keep facet order.
+9. **Should Patterns and Compare requests appear in the audit log?** Decided: yes, as `query.run` with their own modes. The rejected alternative exempted both routes, as the histogram is exempt.
+10. **Which classifier ships first for template labels?** Not needed for this plan. Decided for when labels are built: the chat fallback that works with every configured provider.
 
 ## Unverified claims
 
