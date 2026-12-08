@@ -22,7 +22,7 @@ func TestSourcePublisherAppliesWritesInCommitOrder(t *testing.T) {
 		t.Helper()
 		for i, c := range calls {
 			got := "skip"
-			p.publish(id, c.seq, c.action, func() { got = "apply" }, func() { got = "evict" }, nil)
+			p.publish(id, c.seq, c.action, func() { got = "apply" }, func() { got = "evict" })
 			if got != c.want {
 				t.Errorf("call %d (seq %d): %s, want %s", i, c.seq, got, c.want)
 			}
@@ -58,14 +58,19 @@ func TestSourcePublisherAppliesWritesInCommitOrder(t *testing.T) {
 		plain := p.take(id, false)
 		run(t, p, []call{{plain, keepEntry, "skip"}})
 	})
-	t.Run("work after a write is skipped once a newer write was applied", func(t *testing.T) {
+	t.Run("a write published after a newer one is not the newest", func(t *testing.T) {
 		p := newSourcePublisher()
 		update, del := p.take(id, false), p.take(id, false)
-		p.publish(id, del, evictEntry, func() {}, func() {}, nil)
-		ran := false
-		p.publish(id, update, keepEntry, func() {}, func() {}, func() { ran = true })
-		if ran {
-			t.Error("work after an update ran after a newer delete")
+		if !p.publish(id, del, evictEntry, func() {}, func() {}) {
+			t.Error("the newest write reported a newer one")
+		}
+		if p.publish(id, update, keepEntry, func() {}, func() {}) {
+			t.Error("an update published after a newer delete reported itself the newest")
+		}
+		evicted := false
+		p.settle(id, func() { evicted = true })
+		if !evicted {
+			t.Error("settle after a delete did not evict")
 		}
 	})
 	t.Run("a plain update with nothing pending", func(t *testing.T) {

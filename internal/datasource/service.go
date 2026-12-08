@@ -171,7 +171,7 @@ func (s *Service) CreateSource(ctx context.Context, req *models.CreateSourceRequ
 		return nil, err
 	}
 
-	s.publishSource(ctx, provider, source, seq, reinitEntry, nil)
+	s.publishSource(ctx, provider, source, seq, reinitEntry)
 	// Enrichment after the commit cannot undo it, so it only logs.
 	if err := s.ApplySourceMetadata(source); err != nil {
 		s.log.Warn("failed to apply metadata to a created source", "source_id", source.ID, "error", err)
@@ -181,10 +181,9 @@ func (s *Service) CreateSource(ctx context.Context, req *models.CreateSourceRequ
 }
 
 // publishSource applies a committed write of source to its provider entry,
-// in commit order and on a context the request cannot cancel. after, when
-// set, runs under the same per-source lock unless a newer write was applied
-// first.
-func (s *Service) publishSource(ctx context.Context, provider Provider, source *models.Source, seq uint64, action publishAction, after func()) {
+// in commit order and on a context the request cannot cancel. It reports
+// whether the write is the newest applied.
+func (s *Service) publishSource(ctx context.Context, provider Provider, source *models.Source, seq uint64, action publishAction) bool {
 	if s.committed != nil {
 		s.committed(source.ID)
 	}
@@ -204,7 +203,7 @@ func (s *Service) publishSource(ctx context.Context, provider Provider, source *
 			s.log.Warn("failed to remove datasource connection after delete", "source_id", source.ID, "error", err)
 		}
 	}
-	s.published.publish(source.ID, seq, action, apply, evict, after)
+	return s.published.publish(source.ID, seq, action, apply, evict)
 }
 
 func (s *Service) ValidateConnection(ctx context.Context, req *models.ValidateConnectionRequest) (*models.ConnectionValidationResult, error) {
