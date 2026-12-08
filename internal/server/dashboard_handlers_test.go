@@ -24,9 +24,15 @@ import (
 // newDashboardTestServer builds a Server backed by a fresh temp SQLite store.
 func newDashboardTestServer(t *testing.T) *Server {
 	t.Helper()
+	return newDashboardTestServerAt(t, sqlitetest.Path(t))
+}
+
+// newDashboardTestServerAt is newDashboardTestServer on the database file at path.
+func newDashboardTestServerAt(t *testing.T, path string) *Server {
+	t.Helper()
 	s, err := sqlite.New(context.Background(), sqlite.Options{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config: config.SQLiteConfig{Path: sqlitetest.Path(t)},
+		Config: config.SQLiteConfig{Path: path},
 	})
 	if err != nil {
 		t.Fatalf("sqlite.New: %v", err)

@@ -155,14 +155,19 @@ func TestQueryShareLargestLayoutFitsDefaultLimit(t *testing.T) {
 	for i := range models.MaxSavedViewSortEntries {
 		def.Sort = append(def.Sort, models.SavedViewSort{Column: fmt.Sprintf("%d%s", i, strings.Repeat("s", models.MaxSavedViewColumnNameBytes-1)), Desc: true})
 	}
-	// Grow the column names one byte at a time until one more would break
-	// the definition's byte limit.
-	for i := 0; ; i = (i + 1) % len(def.Columns) {
-		def.Columns[i].Name += "c"
-		if def.Validate() != nil {
-			def.Columns[i].Name = def.Columns[i].Name[:len(def.Columns[i].Name)-1]
-			break
+	// Grow the column names round-robin until one more byte would break the
+	// definition's byte limit. Each "c" adds one byte to the encoding.
+	encoded, err := json.Marshal(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spare := models.MaxSavedViewDefinitionBytes - len(encoded)
+	for i := range def.Columns {
+		n := spare / len(def.Columns)
+		if i < spare%len(def.Columns) {
+			n++
 		}
+		def.Columns[i].Name += strings.Repeat("c", n)
 	}
 	layout, err := json.Marshal(def)
 	if err != nil {

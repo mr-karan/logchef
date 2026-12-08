@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/store"
+	"github.com/mr-karan/logchef/internal/store/sqlite/sqlitetest"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -500,7 +502,8 @@ func TestDashboardListSummaries(t *testing.T) {
 	}
 	sets := make([]*set, 0, 2)
 	for i, pad := range []bool{false, true} {
-		s := newDashboardTestServer(t)
+		path := sqlitetest.Path(t)
+		s := newDashboardTestServerAt(t, path)
 		creator := mkTestUser(t, s.store, "owner@test.dev", models.UserRoleMember)
 		team, src := mkTestTeam(t, s.store, "team", creator)
 		query := "SELECT 1"
@@ -515,18 +518,14 @@ func TestDashboardListSummaries(t *testing.T) {
 		if err := models.ValidateDashboardPanels(json.RawMessage(text)); err != nil {
 			t.Fatalf("set %d fixture blob invalid: %v", i, err)
 		}
-		err := s.store.WithTx(ctx, func(tx store.StoreOps) error {
-			for n := range perSet {
-				d := &models.Dashboard{Name: fmt.Sprintf("dashboard %03d", n), Description: strings.Repeat("d", 40), PanelsJSON: json.RawMessage(text), CreatedBy: &creator.ID}
-				if err := tx.CreateDashboard(ctx, d); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
+		// The store writes the first dashboard and its derived list columns;
+		// the rest copy its row in one statement. Writing 300 near-limit
+		// blobs through the store takes most of a minute under -race.
+		first := &models.Dashboard{Name: "dashboard 000", Description: strings.Repeat("d", 40), PanelsJSON: json.RawMessage(text), CreatedBy: &creator.ID}
+		if err := s.store.CreateDashboard(ctx, first); err != nil {
 			t.Fatalf("seed set %d: %v", i, err)
 		}
+		copyDashboardRow(t, path, first.ID, perSet-1)
 		app := dashboardApp(s, creator)
 		status, resp, raw := call(t, app, http.MethodGet, "/dashboards", "", schema2)
 		if status != http.StatusOK {
@@ -575,6 +574,24 @@ func TestDashboardListSummaries(t *testing.T) {
 				t.Fatalf("backfill pass %d wrote %d rows, %v; want 0 for rows written by this server", pass, n, err)
 			}
 		}
+	}
+}
+
+// copyDashboardRow stores n copies of dashboard id, named "dashboard 001"
+// onward, in the database file at path.
+func copyDashboardRow(t *testing.T, path string, id, n int) {
+	t.Helper()
+	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	_, err = raw.Exec(`WITH RECURSIVE copies(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM copies WHERE n < ?)
+		INSERT INTO dashboards (name, description, panels_json, created_by, panel_count, tab_count, panel_types, panel_team_ids, panels_corrupt, summary_revision, summary_version)
+		SELECT printf('dashboard %03d', copies.n), d.description, d.panels_json, d.created_by, d.panel_count, d.tab_count, d.panel_types, d.panel_team_ids, d.panels_corrupt, d.summary_revision, d.summary_version
+		FROM copies, dashboards AS d WHERE d.id = ? ORDER BY copies.n`, n, id)
+	if err != nil {
+		t.Fatalf("copy dashboard %d: %v", id, err)
 	}
 }
 
