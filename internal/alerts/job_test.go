@@ -170,8 +170,10 @@ func TestTwoReplicasEvaluateEachTickOnce(t *testing.T) {
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 			first := open()
 			alert := createManagerTestAlert(t, first)
-			// Only the kicks make the job due while the test runs.
-			alert.FrequencySeconds = 3600
+			// Only the kicks make the job due while the test runs; each run
+			// still schedules the next one a frequency later.
+			const frequency = 5 * time.Minute
+			alert.FrequencySeconds = int(frequency / time.Second)
 			if err := first.UpdateAlert(t.Context(), alert); err != nil {
 				t.Fatal(err)
 			}
@@ -210,6 +212,12 @@ func TestTwoReplicasEvaluateEachTickOnce(t *testing.T) {
 						t.Fatal(err)
 					}
 					if ran >= n && job.LeaseOwner == "" && job.LastFinishedAt != nil {
+						// The run scheduled the next tick one frequency
+						// after the tick it ran, which was due at most a
+						// few seconds before its claim.
+						if ahead := job.NextRunAt.Sub(*job.LastStartedAt); ahead > frequency || ahead < frequency-10*time.Second {
+							t.Fatalf("tick %d scheduled the next run %v after its claim, want about %v", n, ahead, frequency)
+						}
 						return
 					}
 					if time.Now().After(deadline) {
