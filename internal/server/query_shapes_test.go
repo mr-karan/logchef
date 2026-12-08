@@ -44,7 +44,7 @@ func TestQueryShapeRollup(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/teams/%d/sources/%d/%s", src.TeamID(), source.ID, endpoint), strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
+		resp, err := doTest(app, req)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -82,7 +82,7 @@ func (e *collectionRouteEnv) do(token, method, path, body string) (status int, d
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := e.s.app.Test(req)
+	resp, err := doTest(e.s.app, req)
 	if err != nil {
 		e.t.Fatalf("%s %s: %v", method, path, err)
 	}

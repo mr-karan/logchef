@@ -13,9 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
-
-	"github.com/gofiber/fiber/v3"
 
 	"github.com/mr-karan/logchef/internal/auth"
 	"github.com/mr-karan/logchef/internal/config"
@@ -203,7 +200,7 @@ func (e *auditRouteEnv) doRaw(method, path, contentType, body string, headers ma
 	for _, c := range cookies {
 		req.AddCookie(c)
 	}
-	resp, err := e.s.app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
+	resp, err := doTest(e.s.app, req)
 	if err != nil {
 		e.t.Fatalf("%s %s: %v", method, path, err)
 	}
@@ -476,7 +473,7 @@ func TestChangeOwnPasswordNeedsBrowserSession(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/me/password", strings.NewReader(`{"current_password":"current-password-1","new_password":"next-password-22"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := e.s.app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
+	resp, err := doTest(e.s.app, req)
 	if err != nil {
 		t.Fatal(err)
 	}

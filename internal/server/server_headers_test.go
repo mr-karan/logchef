@@ -57,7 +57,7 @@ func TestExplorerRequestHeaders(t *testing.T) {
 			if tc.cookie != "" {
 				req.Header.Set("Cookie", tc.cookie)
 			}
-			resp, err := s.app.Test(req)
+			resp, err := doTest(s.app, req)
 			if tc.want == http.StatusRequestHeaderFieldsTooLarge {
 				if _, ok := errors.AsType[*fasthttp.ErrSmallBuffer](err); !ok {
 					t.Fatalf("expected bounded parser rejection, got %v", err)

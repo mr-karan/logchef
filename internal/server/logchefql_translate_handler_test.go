@@ -121,7 +121,7 @@ func postTranslate(t *testing.T, app *fiber.App, body map[string]any) (status in
 	req := httptest.NewRequest(http.MethodPost, "/teams/1/sources/1/logchefql/translate", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := app.Test(req)
+	resp, err := doTest(app, req)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}

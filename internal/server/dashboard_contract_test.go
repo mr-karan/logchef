@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -70,7 +69,7 @@ func call(t *testing.T, app *fiber.App, method, path, body string, h dashboardHe
 	if h.features != nil {
 		req.Header.Set(models.DashboardFeaturesHeader, *h.features)
 	}
-	resp, err := app.Test(req, fiber.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+	resp, err := doTest(app, req)
 	if err != nil {
 		t.Fatalf("app.Test(%s %s): %v", method, path, err)
 	}
@@ -741,7 +740,7 @@ func TestDashboardListRepairExhaustedHTTP(t *testing.T) {
 	race := &perpetuallyStaleDashboardStore{Store: s.store}
 	s.store = race
 	req := httptest.NewRequest(http.MethodGet, "/dashboards", http.NoBody)
-	resp, err := dashboardApp(s, owner).Test(req)
+	resp, err := doTest(dashboardApp(s, owner), req)
 	if err != nil {
 		t.Fatal(err)
 	}

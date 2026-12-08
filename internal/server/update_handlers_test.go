@@ -89,7 +89,7 @@ func getUpdateStatus(t *testing.T, s *Server, auth func(*http.Request)) (updateS
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, updateStatusPath, http.NoBody)
 	auth(req)
-	resp, err := s.app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
+	resp, err := doTest(s.app, req)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -117,7 +117,7 @@ func createStatsSource(t *testing.T, db *sqlite.DB, table string) *models.Source
 
 func (f queryStatsFixture) get(t *testing.T, query string) (int, core.QueryActivity) {
 	t.Helper()
-	res, err := f.app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/admin/query-stats"+query, http.NoBody))
+	res, err := doTest(f.app, httptest.NewRequest(http.MethodGet, "/api/v1/admin/query-stats"+query, http.NoBody))
 	if err != nil {
 		t.Fatal(err)
 	}

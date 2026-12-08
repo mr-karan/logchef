@@ -50,7 +50,7 @@ func BenchmarkWindowLimiterHTTP(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		resp, err := app.Test(req)
+		resp, err := doTest(app, req)
 		if err != nil {
 			b.Fatal(err)
 		}

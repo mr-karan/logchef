@@ -338,7 +338,7 @@ func TestCollectionItemRoutesBusy(t *testing.T) {
 		req := httptest.NewRequest(rt.method, rt.path, body)
 		req.Header.Set("Authorization", "Bearer "+tok.Token)
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := s.app.Test(req)
+		resp, err := doTest(s.app, req)
 		if err != nil {
 			t.Fatalf("%s %s: %v", rt.method, rt.path, err)
 		}

@@ -52,7 +52,7 @@ func TestSettingsSensitiveValuesByPrincipal(t *testing.T) {
 				} else {
 					req.AddCookie(cookie)
 				}
-				resp, err := s.app.Test(req)
+				resp, err := doTest(s.app, req)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -201,7 +201,7 @@ func TestManagedGuardsFailClosed(t *testing.T) {
 					mutated = true
 					return c.SendStatus(http.StatusNoContent)
 				})
-				resp, err := app.Test(httptest.NewRequest(http.MethodPut, fmt.Sprintf("/%d", id), http.NoBody))
+				resp, err := doTest(app, httptest.NewRequest(http.MethodPut, fmt.Sprintf("/%d", id), http.NoBody))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -247,7 +247,7 @@ func TestCredentialErrorsDoNotLeakInHandlerLogs(t *testing.T) {
 			}
 			req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
 			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: credential})
-			resp, err := app.Test(req)
+			resp, err := doTest(app, req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -284,7 +284,7 @@ func TestSettingsPreserveSensitivityOnUpdate(t *testing.T) {
 				req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/settings/"+key, strings.NewReader(`{"value":"new-secret-value","value_type":"string","category":"ai"`+sensitivity+`}`))
 				req.Header.Set("Content-Type", "application/json")
 				req.AddCookie(cookie)
-				resp, err := e.s.app.Test(req)
+				resp, err := doTest(e.s.app, req)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -319,7 +319,7 @@ func TestTestEmailRequiresBrowserSession(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/settings/test-email", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(sessionCookie(t, e.s.store, admin))
-	resp, err := e.s.app.Test(req)
+	resp, err := doTest(e.s.app, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +418,7 @@ func TestSettingsSecretDestinationsRequireSession(t *testing.T) {
 					} else {
 						req.AddCookie(cookie)
 					}
-					resp, err := s.app.Test(req)
+					resp, err := doTest(s.app, req)
 					if err != nil {
 						t.Fatal(err)
 					}

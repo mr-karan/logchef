@@ -168,7 +168,7 @@ func TestClickHousePreviewContextCancellation(t *testing.T) {
 			path := fmt.Sprintf("/teams/%d/sources/%d/query", env.team, env.chSource)
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"query_text":"SELECT sleep(2)"}`))
 			req.Header.Set("Content-Type", "application/json")
-			resp, err := app.Test(req)
+			resp, err := doTest(app, req)
 			if err != nil {
 				t.Fatal(err)
 			}

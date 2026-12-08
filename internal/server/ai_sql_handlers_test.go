@@ -34,7 +34,7 @@ func TestGenerateAISQLAuthorization(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
 			req.Header.Set("Content-Type", "application/json")
 			req.AddCookie(sessionCookie(t, s.store, tc.user))
-			resp, err := s.app.Test(req)
+			resp, err := doTest(s.app, req)
 			if err != nil {
 				t.Fatalf("app.Test: %v", err)
 			}
@@ -60,7 +60,7 @@ func TestGenerateAISQLRejectsUnavailableSourceProvider(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"natural_language_query":"show logs"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(sessionCookie(t, s.store, w.member))
-	resp, err := s.app.Test(req)
+	resp, err := doTest(s.app, req)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}

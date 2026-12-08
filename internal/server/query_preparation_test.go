@@ -64,7 +64,7 @@ func TestQueryPreparationErrorStatus(t *testing.T) {
 				body := fmt.Sprintf(`{"query_text":"SELECT {{v}}","variables":[{"name":%q,"type":"string","value":"safe"}]}`, variableName)
 				req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/teams/%d/sources/%d/query", src.TeamID(), source.ID), strings.NewReader(body))
 				req.Header.Set("Content-Type", "application/json")
-				resp, err := app.Test(req)
+				resp, err := doTest(app, req)
 				if err != nil {
 					t.Fatal(err)
 				}

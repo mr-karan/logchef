@@ -47,7 +47,7 @@ func TestRawQueryRejectsStreamFiltersBeforeStreaming(t *testing.T) {
 	withAuthorizedSource(app, s, "/teams/:teamID/sources/:sourceID/query", user, s.handleQueryLogs)
 	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/teams/%d/sources/%d/query", src.TeamID(), source.ID), strings.NewReader(`{"query_text":"SELECT * FROM logs","extra_stream_filters":["{app=\"api\"}"]}`))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
+	resp, err := doTest(app, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestDashboardCacheQueryEndpointFailures(t *testing.T) {
 						}
 						req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(payload+"}"))
 						req.Header.Set("Content-Type", "application/json")
-						resp, err := app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
+						resp, err := doTest(app, req)
 						if err != nil {
 							t.Error(err)
 							return result{}
@@ -286,7 +286,7 @@ func TestUncachedDashboardPanelsUseTheDashboardCap(t *testing.T) {
 					t.Helper()
 					req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body+extra+"}"))
 					req.Header.Set("Content-Type", "application/json")
-					resp, err := app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
+					resp, err := doTest(app, req)
 					if err != nil {
 						t.Fatal(err)
 					}

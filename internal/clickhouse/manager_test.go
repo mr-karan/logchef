@@ -314,7 +314,8 @@ func TestOldHealthCannotOverwriteReplacementClickHouse(t *testing.T) {
 	}
 	proxy.silent.Store(false)
 	addTestSource(t, m, id, proxy.addr)
-	waitForHealth(t, m, id, 500*time.Millisecond, healthHealthy)
+	// Stay inside the old probe's HealthCheckTimeout so it is still in flight.
+	waitForHealth(t, m, id, HealthCheckTimeout-time.Second, healthHealthy)
 	metric := fmt.Sprintf(`logchef_clickhouse_connection_status{source_id="%d",source_name=%q,database="system",table="tables",host=%q}`, id, t.Name(), proxy.addr)
 	assertHealthyMetric := func() {
 		t.Helper()

@@ -108,7 +108,7 @@ func TestHandleCreateDashboardValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/dashboards", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
-			resp, err := app.Test(req)
+			resp, err := doTest(app, req)
 			if err != nil {
 				t.Fatalf("app.Test: %v", err)
 			}
@@ -168,7 +168,7 @@ func TestHandleUpdateDashboardAuthz(t *testing.T) {
 	} {
 		req := httptest.NewRequest(m.method, path, m.reader)
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := newApp(stranger).Test(req)
+		resp, err := doTest(newApp(stranger), req)
 		if err != nil {
 			t.Fatalf("app.Test(%s): %v", m.method, err)
 		}
@@ -181,7 +181,7 @@ func TestHandleUpdateDashboardAuthz(t *testing.T) {
 	// Creator can update.
 	req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := newApp(creator).Test(req)
+	resp, err := doTest(newApp(creator), req)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestHandleUpdateDashboardAuthz(t *testing.T) {
 
 	// Global admin can delete even though they are not the creator.
 	req = httptest.NewRequest(http.MethodDelete, path, http.NoBody)
-	resp, err = newApp(admin).Test(req)
+	resp, err = doTest(newApp(admin), req)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestHandleGetDashboardForbidden(t *testing.T) {
 	}
 
 	// Stranger is forbidden.
-	resp, err := newApp(stranger).Test(httptest.NewRequest(http.MethodGet, path, http.NoBody))
+	resp, err := doTest(newApp(stranger), httptest.NewRequest(http.MethodGet, path, http.NoBody))
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -247,7 +247,7 @@ func TestHandleGetDashboardForbidden(t *testing.T) {
 	}
 
 	// Creator can read it.
-	resp, err = newApp(creator).Test(httptest.NewRequest(http.MethodGet, path, http.NoBody))
+	resp, err = doTest(newApp(creator), httptest.NewRequest(http.MethodGet, path, http.NoBody))
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -294,7 +294,7 @@ func TestHandleGetDashboardRedaction(t *testing.T) {
 	} {
 		app := fiber.New()
 		withUser(app, http.MethodGet, "/dashboards/:dashboardID", u, s.handleGetDashboard)
-		resp, err := app.Test(httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		resp, err := doTest(app, httptest.NewRequest(http.MethodGet, path, http.NoBody))
 		if err != nil {
 			t.Fatalf("app.Test: %v", err)
 		}
@@ -387,7 +387,7 @@ func TestHandleUpdateDashboardRevision(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := app.Test(req)
+		resp, err := doTest(app, req)
 		if err != nil {
 			t.Fatalf("app.Test: %v", err)
 		}
@@ -458,7 +458,7 @@ func TestHandleGetDashboardNotFound(t *testing.T) {
 	app := fiber.New()
 	withUser(app, http.MethodGet, "/dashboards/:dashboardID", user, s.handleGetDashboard)
 
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/dashboards/99999", http.NoBody))
+	resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/dashboards/99999", http.NoBody))
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}

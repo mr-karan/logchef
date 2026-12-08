@@ -48,7 +48,7 @@ func TestSendSourceActivityErrorTypes(t *testing.T) {
 				return s.sendSourceActivity(c, 1, nil, tt.err)
 			})
 
-			resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/activity", http.NoBody))
+			resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/activity", http.NoBody))
 			if err != nil {
 				t.Fatalf("app.Test: %v", err)
 			}
@@ -93,7 +93,7 @@ func TestSendSourceInspectionErrorTypes(t *testing.T) {
 				return s.sendSourceInspectionError(c, 1, tt.err)
 			})
 
-			resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/stats", http.NoBody))
+			resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/stats", http.NoBody))
 			if err != nil {
 				t.Fatalf("app.Test: %v", err)
 			}
@@ -148,7 +148,7 @@ func TestViewActivityCapResponseClickHouse(t *testing.T) {
 		activity, err := provider.InspectSourceActivity(ctx, source)
 		return s.sendSourceActivity(c, source.ID, activity, err)
 	})
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/activity", http.NoBody))
+	resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/activity", http.NoBody))
 	if err != nil {
 		t.Fatal(err)
 	}

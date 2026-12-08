@@ -20,7 +20,7 @@ func TestExportJobHandlersRejectMissingJobs(t *testing.T) {
 			path := fmt.Sprintf("/api/v1/teams/%d/sources/%d/exports/missing%s", w.team, w.source, suffix)
 			req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
 			req.AddCookie(cookie)
-			resp, err := s.app.Test(req)
+			resp, err := doTest(s.app, req)
 			if err != nil {
 				t.Fatalf("app.Test: %v", err)
 			}

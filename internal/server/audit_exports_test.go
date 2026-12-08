@@ -263,7 +263,7 @@ func TestAuditExportDownloadRecordsOncePerDownload(t *testing.T) {
 		if rangeHeader != "" {
 			req.Header.Set(fiber.HeaderRange, rangeHeader)
 		}
-		resp, err := e.s.app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
+		resp, err := doTest(e.s.app, req)
 		if err != nil {
 			t.Fatal(err)
 		}

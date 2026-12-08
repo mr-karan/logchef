@@ -23,7 +23,7 @@ func TestRecoverMiddlewareConvertsPanicToHTTPError(t *testing.T) {
 		panic("boom")
 	})
 
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/panic", http.NoBody))
+	resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/panic", http.NoBody))
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}

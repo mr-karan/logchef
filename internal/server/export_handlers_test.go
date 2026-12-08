@@ -206,7 +206,7 @@ func TestExportQueriesClickHouse(t *testing.T) {
 				req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/teams/%d/sources/%d/export", src.TeamID(), source.ID),
 					strings.NewReader(tc.body))
 				req.Header.Set("Content-Type", "application/json")
-				resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
+				resp, err := doTest(app, req)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -332,7 +332,7 @@ func TestExportRequestValidation(t *testing.T) {
 				if tc.accept != "" {
 					req.Header.Set("Accept", tc.accept)
 				}
-				resp, err := app.Test(req)
+				resp, err := doTest(app, req)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -379,7 +379,7 @@ func TestExportSourceLoadFailureLogs(t *testing.T) {
 			path := fmt.Sprintf("/teams/%d/sources/%d/export", src.TeamID(), source.ID)
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"raw_sql":"SELECT 1"}`))
 			req.Header.Set("Content-Type", "application/json")
-			resp, err := app.Test(req)
+			resp, err := doTest(app, req)
 			if err != nil {
 				t.Fatal(err)
 			}

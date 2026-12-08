@@ -199,7 +199,7 @@ func TestAlertRequestRejectsLegacyTargets(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/alerts", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := e.s.app.Test(req)
+		resp, err := doTest(e.s.app, req)
 		if err != nil {
 			t.Fatal(err)
 		}

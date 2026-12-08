@@ -40,7 +40,7 @@ func TestHandleGetMetaAlertsEnabled(t *testing.T) {
 			app := fiber.New()
 			app.Get("/api/v1/meta", s.handleGetMeta)
 
-			resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/meta", http.NoBody))
+			resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/api/v1/meta", http.NoBody))
 			if err != nil {
 				t.Fatalf("app.Test: %v", err)
 			}
@@ -97,7 +97,7 @@ func TestHandleGetMetaAdvertisesDemoReadOnly(t *testing.T) {
 	app := fiber.New()
 	app.Get("/api/v1/meta", s.handleGetMeta)
 
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/meta", http.NoBody))
+	resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/api/v1/meta", http.NoBody))
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestHandleGetMetaDemoLoginCredentials(t *testing.T) {
 			app := fiber.New()
 			app.Get("/api/v1/meta", s.handleGetMeta)
 
-			resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/meta", http.NoBody))
+			resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/api/v1/meta", http.NoBody))
 			if err != nil {
 				t.Fatalf("app.Test: %v", err)
 			}

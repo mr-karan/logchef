@@ -126,7 +126,7 @@ func TestOIDCNonceRoundTrip(t *testing.T) {
 			app.Get("/callback", s.handleCallback)
 			startLogin := func() (loginCookies, string, string) {
 				t.Helper()
-				resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/login", http.NoBody), fiber.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
+				resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/login", http.NoBody))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -193,7 +193,7 @@ func TestOIDCNonceRoundTrip(t *testing.T) {
 					req.AddCookie(cookie)
 				}
 			}
-			resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
+			resp, err := doTest(app, req)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -306,7 +306,7 @@ func TestClickHouseQueryFailureResponses(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, path+"/query", strings.NewReader(`{"query_text":"SELECT number FROM numbers(3)"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(env.cookie)
-		resp, err := env.s.app.Test(req)
+		resp, err := doTest(env.s.app, req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -370,15 +370,16 @@ func TestDeadClickHouseQueryResponse(t *testing.T) {
 	if got.status != 500 || got.message != logsQueryFailure {
 		t.Fatalf("status=%d message=%q, want 500 with generic message", got.status, got.message)
 	}
-	if count := strings.Count(logs.String(), "level=ERROR"); count != 2 {
+	// The background health check can log the dead source at any point during
+	// the request, so count only the request's own lines.
+	requestLogs := regexp.MustCompile(`(?m)^.*msg="source (un)?healthy".*\n`).ReplaceAllString(logs.String(), "")
+	if count := strings.Count(requestLogs, "level=ERROR"); count != 2 {
 		t.Fatalf("failure logged %d times, want 1 mapper + 1 query hook\n%s", count, logs.String())
 	}
-	// The background health check can log the dead source at any point during the request.
-	requestLogs := regexp.MustCompile(`(?m)^.*msg="source unhealthy".*\n`).ReplaceAllString(logs.String(), "")
 	if count := strings.Count(requestLogs, "source_id="); count != 2 {
 		t.Fatalf("want mapper and access log with source_id\n%s", logs.String())
 	}
-	if !strings.Contains(logs.String(), "level=WARN msg=http") || !strings.Contains(logs.String(), "status=500") {
+	if !strings.Contains(requestLogs, "level=WARN msg=http") || !strings.Contains(requestLogs, "status=500") {
 		t.Fatalf("want access log at Warn with status 500\n%s", logs.String())
 	}
 }
@@ -532,7 +533,7 @@ func TestQueryTransportTimeoutResponses(t *testing.T) {
 			app.Use(requestLogger(log))
 			app.Post("/query", func(c fiber.Ctx) error { return s.sendQueryError(c, 1, tc.err, logsQueryFailure, logsQueryOperation) })
 			req := httptest.NewRequest(http.MethodPost, "/query", http.NoBody)
-			response, err := app.Test(req)
+			response, err := doTest(app, req)
 			if err != nil {
 				t.Fatal(err)
 			}

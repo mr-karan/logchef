@@ -112,7 +112,7 @@ func postJSON(t *testing.T, app *fiber.App, path, body string) (status int, head
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
+	resp, err := doTest(app, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestLogchefQLAggregationPaths(t *testing.T) {
 		t.Helper()
 		gotQuery = ""
 		params := url.Values{"type": {"String"}, "start_time": {"2026-09-01T00:00:00Z"}, "end_time": {"2026-09-01T01:00:00Z"}, "query_language": {"logchefql"}, "query": {query}}
-		resp, err := app.Test(httptest.NewRequest(http.MethodGet, base+path+"?"+params.Encode(), http.NoBody))
+		resp, err := doTest(app, httptest.NewRequest(http.MethodGet, base+path+"?"+params.Encode(), http.NoBody))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -354,7 +354,7 @@ func TestLogchefQLAggregationPaths(t *testing.T) {
 			}
 			return nil
 		})
-		resp, err := tail.Test(httptest.NewRequest(http.MethodGet, "/tail?query=x%3D1%20%7C%20count()", http.NoBody))
+		resp, err := doTest(tail, httptest.NewRequest(http.MethodGet, "/tail?query=x%3D1%20%7C%20count()", http.NoBody))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -391,7 +391,7 @@ func TestClickHouseFieldValuesWithoutQueryLanguage(t *testing.T) {
 	fieldValues := func(t *testing.T, path, query string) (int, map[string]any) {
 		t.Helper()
 		params := url.Values{"type": {"String"}, "start_time": {end.Add(-time.Hour).Format(time.RFC3339)}, "end_time": {end.Format(time.RFC3339)}, "query": {query}}
-		resp, err := app.Test(httptest.NewRequest(http.MethodGet, base+path+"?"+params.Encode(), http.NoBody), fiber.TestConfig{Timeout: 20 * time.Second, FailOnTimeout: true})
+		resp, err := doTest(app, httptest.NewRequest(http.MethodGet, base+path+"?"+params.Encode(), http.NoBody))
 		if err != nil {
 			t.Fatal(err)
 		}

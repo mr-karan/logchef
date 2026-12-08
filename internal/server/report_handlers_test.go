@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
-
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/datasource"
 	"github.com/mr-karan/logchef/internal/store/sqlite"
@@ -73,7 +71,7 @@ func (e *reportRouteEnv) do(user *models.User, token, method, path, body string)
 	} else {
 		req.AddCookie(sessionCookie(e.t, e.db, user))
 	}
-	resp, err := e.s.app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
+	resp, err := doTest(e.s.app, req)
 	if err != nil {
 		e.t.Fatalf("%s %s: %v", method, path, err)
 	}

@@ -206,7 +206,7 @@ func (e *auditRouteEnv) do(method, path, body string, cookies ...*http.Cookie) a
 			req.AddCookie(c)
 		}
 	}
-	resp, err := e.s.app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
+	resp, err := doTest(e.s.app, req)
 	if err != nil {
 		e.t.Fatalf("%s %s: %v", method, path, err)
 	}

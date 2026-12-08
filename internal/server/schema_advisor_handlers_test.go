@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
-
 	"github.com/mr-karan/logchef/internal/advisor"
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/datasource"
@@ -209,7 +207,7 @@ func TestSchemaAdviceRefresh(t *testing.T) {
 		for k, v := range sameOriginJSON {
 			req.Header.Set(k, v)
 		}
-		r, err := e.srv.app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
+		r, err := doTest(e.srv.app, req)
 		if err != nil {
 			statuses <- 0
 			return
@@ -275,7 +273,7 @@ func TestSchemaAdviceJoinedRefreshKeepsRunLabels(t *testing.T) {
 		for k, v := range sameOriginJSON {
 			req.Header.Set(k, v)
 		}
-		r, err := e.srv.app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
+		r, err := doTest(e.srv.app, req)
 		if err != nil {
 			out <- result{}
 			return
