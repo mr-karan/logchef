@@ -268,7 +268,7 @@ func (rr *ReportRunner) acquire(ctx context.Context) (release func(), err error)
 // pause is a pause by the system, outside HTTP, so it records its audit
 // event itself. It disables the report's job in the same write.
 func (rr *ReportRunner) pause(ctx context.Context, run *models.ReportRun, r *models.Report, reason models.ReportPauseReason, claim *jobs.Job) error {
-	if _, err := writeReport(ctx, rr.DB, r, claim, func(tx store.StoreOps) error { return tx.PauseReport(ctx, r.ID, reason) }); err != nil {
+	if _, err := writeReport(ctx, rr.DB, r, claim, func(tx store.StoreOps) error { return tx.PauseReport(ctx, r.ID, reason) }, nil); err != nil {
 		return fmt.Errorf("pausing report %d with reason %s: %w", r.ID, reason, err)
 	}
 	rr.Audit.Record(ctx, audit.Event{

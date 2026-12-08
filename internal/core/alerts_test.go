@@ -108,7 +108,7 @@ func TestClickHouseAlertQueryValidation(t *testing.T) {
 	ds.Register(datasource.NewClickHouseProvider(nil, log))
 
 	req := newTestCreateAlertRequest()
-	alert, err := CreateAlert(ctx, db, ds, log, source.ID, owner, req)
+	alert, err := CreateAlert(ctx, db, ds, log, source.ID, owner, req, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,10 +124,10 @@ func TestClickHouseAlertQueryValidation(t *testing.T) {
 		t.Run(query, func(t *testing.T) {
 			badRequest := newTestCreateAlertRequest()
 			badRequest.Query = query
-			if _, err := CreateAlert(ctx, db, ds, log, source.ID, owner, badRequest); !isInvalidAlertQuery(err) {
+			if _, err := CreateAlert(ctx, db, ds, log, source.ID, owner, badRequest, nil); !isInvalidAlertQuery(err) {
 				t.Errorf("CreateAlert() error = %v, want invalid alert query", err)
 			}
-			if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{Query: &query}); !isInvalidAlertQuery(err) {
+			if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{Query: &query}, nil); !isInvalidAlertQuery(err) {
 				t.Errorf("UpdateAlert() error = %v, want invalid alert query", err)
 			}
 			stored, err := db.GetAlert(ctx, alert.ID)
@@ -142,7 +142,7 @@ func TestClickHouseAlertQueryValidation(t *testing.T) {
 
 	blank := newTestCreateAlertRequest()
 	blank.Query = "   "
-	if _, err := CreateAlert(ctx, db, ds, log, source.ID, owner, blank); err == nil || !strings.Contains(err.Error(), "query is required for native alerts") {
+	if _, err := CreateAlert(ctx, db, ds, log, source.ID, owner, blank, nil); err == nil || !strings.Contains(err.Error(), "query is required for native alerts") {
 		t.Errorf("CreateAlert(blank query) error = %v, want query is required", err)
 	}
 
@@ -152,7 +152,7 @@ func TestClickHouseAlertQueryValidation(t *testing.T) {
 			conditionRequest.EditorMode = models.AlertEditorModeCondition
 			conditionRequest.ConditionJSON = `severity = "ERROR"`
 			conditionRequest.Query = "SELECT " + aggregate + " as value\nFROM default.logs\nWHERE (severity = 'ERROR') AND `timestamp` >= now() - toIntervalSecond(300)"
-			created, err := CreateAlert(ctx, db, ds, log, source.ID, owner, conditionRequest)
+			created, err := CreateAlert(ctx, db, ds, log, source.ID, owner, conditionRequest, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -193,7 +193,7 @@ func TestUpdateAlertWithUnparseableStoredQuery(t *testing.T) {
 
 	inactive := false
 	renamed := "legacy (paused)"
-	_, updated, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{Name: &renamed, IsActive: &inactive, Query: &legacyQuery})
+	_, updated, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{Name: &renamed, IsActive: &inactive, Query: &legacyQuery}, nil)
 	if err != nil {
 		t.Fatalf("UpdateAlert(pause, unchanged query) error = %v", err)
 	}
@@ -202,7 +202,7 @@ func TestUpdateAlertWithUnparseableStoredQuery(t *testing.T) {
 	}
 
 	edited := "SELECT count() FROM logs # edited"
-	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{Query: &edited}); !isInvalidAlertQuery(err) {
+	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{Query: &edited}, nil); !isInvalidAlertQuery(err) {
 		t.Errorf("UpdateAlert(changed query) error = %v, want invalid alert query", err)
 	}
 }
@@ -270,7 +270,7 @@ func TestCreateAlertFullLifecycle(t *testing.T) {
 	ds := newFakeDatasourceService(db, log, nil)
 
 	req := newTestCreateAlertRequest()
-	alert, err := CreateAlert(ctx, db, ds, log, src.ID, owner, req)
+	alert, err := CreateAlert(ctx, db, ds, log, src.ID, owner, req, nil)
 	if err != nil {
 		t.Fatalf("CreateAlert: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestCreateAlertFullLifecycle(t *testing.T) {
 	_, updated, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{
 		Name:           &newName,
 		ThresholdValue: &newThreshold,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("UpdateAlert: %v", err)
 	}
@@ -308,7 +308,7 @@ func TestCreateAlertFullLifecycle(t *testing.T) {
 		t.Fatalf("ListAlertsBySource: %v / %d", err, len(bySrc))
 	}
 
-	if _, err := DeleteAlert(ctx, db, log, alert.ID); err != nil {
+	if _, err := DeleteAlert(ctx, db, log, alert.ID, nil); err != nil {
 		t.Fatalf("DeleteAlert: %v", err)
 	}
 	if _, err := GetAlert(ctx, db, log, alert.ID); !errors.Is(err, ErrAlertNotFound) {
@@ -365,7 +365,7 @@ func TestCreateAlertValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := newTestCreateAlertRequest()
 			tc.mutate(req)
-			_, err := CreateAlert(ctx, db, ds, log, src.ID, owner, req)
+			_, err := CreateAlert(ctx, db, ds, log, src.ID, owner, req, nil)
 			if tc.wantErr {
 				if !errors.Is(err, ErrInvalidAlertConfiguration) {
 					t.Errorf("CreateAlert(%s) err = %v, want ErrInvalidAlertConfiguration", tc.name, err)
@@ -396,7 +396,7 @@ func TestCreateAlertUnsupportedByProvider(t *testing.T) {
 	})
 
 	req := newTestCreateAlertRequest()
-	if _, err := CreateAlert(ctx, db, ds, log, src.ID, owner, req); err == nil {
+	if _, err := CreateAlert(ctx, db, ds, log, src.ID, owner, req, nil); err == nil {
 		t.Error("expected CreateAlert to fail for a query language the provider does not support")
 	}
 }
@@ -409,7 +409,7 @@ func TestUpdateAlertNotFound(t *testing.T) {
 
 	name := "new name"
 	admin := &models.User{ID: 1, Role: models.UserRoleAdmin}
-	_, _, err := UpdateAlert(context.Background(), db, ds, log, admin, models.AlertID(999999), &models.UpdateAlertRequest{Name: &name})
+	_, _, err := UpdateAlert(context.Background(), db, ds, log, admin, models.AlertID(999999), &models.UpdateAlertRequest{Name: &name}, nil)
 	if !errors.Is(err, ErrAlertNotFound) {
 		t.Errorf("UpdateAlert(missing) err = %v, want ErrAlertNotFound", err)
 	}
@@ -428,18 +428,18 @@ func TestUpdateAlertRejectsInvalidPartialFields(t *testing.T) {
 	src := newTestSource(t, db, "update-src")
 	ds := newFakeDatasourceService(db, log, nil)
 
-	alert, err := CreateAlert(ctx, db, ds, log, src.ID, owner, newTestCreateAlertRequest())
+	alert, err := CreateAlert(ctx, db, ds, log, src.ID, owner, newTestCreateAlertRequest(), nil)
 	if err != nil {
 		t.Fatalf("CreateAlert: %v", err)
 	}
 
 	zero := 0
-	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{FrequencySeconds: &zero}); !errors.Is(err, ErrInvalidAlertConfiguration) {
+	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{FrequencySeconds: &zero}, nil); !errors.Is(err, ErrInvalidAlertConfiguration) {
 		t.Errorf("UpdateAlert(zero frequency) err = %v, want ErrInvalidAlertConfiguration", err)
 	}
 
 	badOp := models.AlertThresholdOperator("nonsense")
-	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{ThresholdOperator: &badOp}); !errors.Is(err, ErrInvalidAlertConfiguration) {
+	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{ThresholdOperator: &badOp}, nil); !errors.Is(err, ErrInvalidAlertConfiguration) {
 		t.Errorf("UpdateAlert(bad operator) err = %v, want ErrInvalidAlertConfiguration", err)
 	}
 
@@ -471,11 +471,11 @@ func TestAlertJobFollowsTheRule(t *testing.T) {
 
 	tooFast := newTestCreateAlertRequest()
 	tooFast.FrequencySeconds = 9
-	if _, err := CreateAlert(ctx, db, ds, log, src.ID, owner, tooFast); !errors.Is(err, ErrInvalidAlertConfiguration) {
+	if _, err := CreateAlert(ctx, db, ds, log, src.ID, owner, tooFast, nil); !errors.Is(err, ErrInvalidAlertConfiguration) {
 		t.Errorf("CreateAlert(9s) err = %v, want ErrInvalidAlertConfiguration", err)
 	}
 
-	alert, err := CreateAlert(ctx, db, ds, log, src.ID, owner, newTestCreateAlertRequest())
+	alert, err := CreateAlert(ctx, db, ds, log, src.ID, owner, newTestCreateAlertRequest(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,18 +485,18 @@ func TestAlertJobFollowsTheRule(t *testing.T) {
 	}
 
 	paused, ten := false, 10
-	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{IsActive: &paused, FrequencySeconds: &ten}); err != nil {
+	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{IsActive: &paused, FrequencySeconds: &ten}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if updated, err := job(alert.ID); err != nil || updated.ScheduleExpr != "10" || updated.Enabled {
 		t.Fatalf("job after pause = %+v, %v; want a disabled 10s interval", updated, err)
 	}
 	nine := 9
-	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{FrequencySeconds: &nine}); !errors.Is(err, ErrInvalidAlertConfiguration) {
+	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{FrequencySeconds: &nine}, nil); !errors.Is(err, ErrInvalidAlertConfiguration) {
 		t.Errorf("UpdateAlert(9s) err = %v, want ErrInvalidAlertConfiguration", err)
 	}
 
-	if _, err := DeleteAlert(ctx, db, log, alert.ID); err != nil {
+	if _, err := DeleteAlert(ctx, db, log, alert.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := job(alert.ID); !errors.Is(err, models.ErrNotFound) {
@@ -508,7 +508,7 @@ func TestDeleteAlertNotFound(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	log := discardLogger()
-	if _, err := DeleteAlert(context.Background(), db, log, models.AlertID(999999)); !errors.Is(err, ErrAlertNotFound) {
+	if _, err := DeleteAlert(context.Background(), db, log, models.AlertID(999999), nil); !errors.Is(err, ErrAlertNotFound) {
 		t.Errorf("DeleteAlert(missing) err = %v, want ErrAlertNotFound", err)
 	}
 }
@@ -522,7 +522,7 @@ func TestResolveAlertNoUnresolvedHistory(t *testing.T) {
 	owner := newTestUser(t, db, "resolve-owner@example.com", "Owner")
 	src := newTestSource(t, db, "resolve-src")
 	ds := newFakeDatasourceService(db, log, nil)
-	alert, err := CreateAlert(ctx, db, ds, log, src.ID, owner, newTestCreateAlertRequest())
+	alert, err := CreateAlert(ctx, db, ds, log, src.ID, owner, newTestCreateAlertRequest(), nil)
 	if err != nil {
 		t.Fatalf("CreateAlert: %v", err)
 	}
@@ -690,7 +690,7 @@ func TestAlertDestinationUse(t *testing.T) {
 	ds := newFakeDatasourceService(db, log, nil)
 	private := func(user *models.User) models.DestinationID {
 		d, err := CreateDestination(ctx, db, user, &models.DestinationRequest{Name: "hook", Type: models.DestinationTypeWebhook,
-			Scope: models.DestinationScopePrivate, Secret: "https://hooks.example.com/" + user.Email})
+			Scope: models.DestinationScopePrivate, Secret: "https://hooks.example.com/" + user.Email}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -700,11 +700,11 @@ func TestAlertDestinationUse(t *testing.T) {
 
 	req := newTestCreateAlertRequest()
 	req.DestinationIDs = []models.DestinationID{otherDest}
-	if _, err := CreateAlert(ctx, db, ds, log, src.ID, owner, req); !errors.Is(err, ErrDestinationForbidden) {
+	if _, err := CreateAlert(ctx, db, ds, log, src.ID, owner, req, nil); !errors.Is(err, ErrDestinationForbidden) {
 		t.Fatalf("create with another user's private destination: %v, want ErrDestinationForbidden", err)
 	}
 	req.DestinationIDs = []models.DestinationID{ownerDest, ownerDest}
-	alert, err := CreateAlert(ctx, db, ds, log, src.ID, owner, req)
+	alert, err := CreateAlert(ctx, db, ds, log, src.ID, owner, req, nil)
 	if err != nil || !slices.Equal(alert.DestinationIDs, []models.DestinationID{ownerDest}) {
 		t.Fatalf("create with own destination = %+v, %v", alert, err)
 	}
@@ -712,19 +712,19 @@ func TestAlertDestinationUse(t *testing.T) {
 	// An admin edits the rule: the owner's destination stays, the admin's own
 	// is added, another user's private one is refused.
 	keep := []models.DestinationID{ownerDest, adminDest}
-	_, updated, err := UpdateAlert(ctx, db, ds, log, admin, alert.ID, &models.UpdateAlertRequest{DestinationIDs: &keep})
+	_, updated, err := UpdateAlert(ctx, db, ds, log, admin, alert.ID, &models.UpdateAlertRequest{DestinationIDs: &keep}, nil)
 	if err != nil || !slices.Equal(updated.DestinationIDs, []models.DestinationID{ownerDest, adminDest}) {
 		t.Fatalf("admin edit = %+v, %v", updated, err)
 	}
 	add := []models.DestinationID{ownerDest, adminDest, otherDest}
-	if _, _, err := UpdateAlert(ctx, db, ds, log, admin, alert.ID, &models.UpdateAlertRequest{DestinationIDs: &add}); !errors.Is(err, ErrDestinationForbidden) {
+	if _, _, err := UpdateAlert(ctx, db, ds, log, admin, alert.ID, &models.UpdateAlertRequest{DestinationIDs: &add}, nil); !errors.Is(err, ErrDestinationForbidden) {
 		t.Errorf("admin adding another user's private destination: %v, want ErrDestinationForbidden", err)
 	}
 	name := "renamed"
-	if _, renamed, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{Name: &name}); err != nil || len(renamed.DestinationIDs) != 2 {
+	if _, renamed, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{Name: &name}, nil); err != nil || len(renamed.DestinationIDs) != 2 {
 		t.Errorf("an edit without destination_ids = %+v, %v; want the destinations kept", renamed, err)
 	}
-	if _, err := DeleteDestination(ctx, db, owner, ownerDest); !errors.Is(err, ErrDestinationInUse) {
+	if _, err := DeleteDestination(ctx, db, owner, ownerDest, nil); !errors.Is(err, ErrDestinationInUse) {
 		t.Errorf("delete a destination in use: %v, want ErrDestinationInUse", err)
 	}
 }

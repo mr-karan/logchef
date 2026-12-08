@@ -46,7 +46,10 @@ func ListSilencesForPrincipal(ctx context.Context, db store.StoreOps, log *slog.
 // CreateSilenceForPrincipal creates a silence on a source the principal can
 // see. Anyone who sees the source and holds alerts:write may silence it, so
 // an on-call engineer can mute a rule they did not write.
-func CreateSilenceForPrincipal(ctx context.Context, db store.Store, log *slog.Logger, p access.Principal, req *models.AlertSilenceRequest, now time.Time) (*models.AlertSilence, error) {
+// record, when set, runs last in the transaction with the result.
+func CreateSilenceForPrincipal(ctx context.Context, db store.Store, log *slog.Logger, p access.Principal, req *models.AlertSilenceRequest, now time.Time,
+	record func(tx store.StoreOps, created *models.AlertSilence) error,
+) (*models.AlertSilence, error) {
 	if err := p.Require(models.TokenScopeAlertsWrite); err != nil {
 		return nil, err
 	}
@@ -62,7 +65,7 @@ func CreateSilenceForPrincipal(ctx context.Context, db store.Store, log *slog.Lo
 	}
 	owner := p.User.ID
 	silence.CreatedBy = &owner
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		// The source lock makes the count and the insert one step, so two
 		// requests cannot both pass the per-source limit.
 		if _, err := tx.GetSourceForUpdate(ctx, silence.SourceID); err != nil {
@@ -79,7 +82,12 @@ func CreateSilenceForPrincipal(ctx context.Context, db store.Store, log *slog.Lo
 			return fmt.Errorf("%w: a source has at most %d silences; delete an old one first", ErrInvalidSilence, models.MaxSilencesPerSource)
 		}
 		return tx.CreateAlertSilence(ctx, silence)
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, silence)
+	}))
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +98,10 @@ func CreateSilenceForPrincipal(ctx context.Context, db store.Store, log *slog.Lo
 // UpdateSilenceForPrincipal replaces a silence's rule, matchers, comment and
 // schedule. The creator and global admins may change it; it keeps its source.
 // It returns the silence before and after the change.
-func UpdateSilenceForPrincipal(ctx context.Context, db store.Store, log *slog.Logger, p access.Principal, id models.AlertSilenceID, req *models.AlertSilenceRequest, now time.Time) (before, after *models.AlertSilence, err error) {
+// record, when set, runs last in the transaction with the result.
+func UpdateSilenceForPrincipal(ctx context.Context, db store.Store, log *slog.Logger, p access.Principal, id models.AlertSilenceID, req *models.AlertSilenceRequest, now time.Time,
+	record func(tx store.StoreOps, before, after *models.AlertSilence) error,
+) (before, after *models.AlertSilence, err error) {
 	before, err = editableSilence(ctx, db, p, id)
 	if err != nil {
 		return nil, nil, err
@@ -105,12 +116,17 @@ func UpdateSilenceForPrincipal(ctx context.Context, db store.Store, log *slog.Lo
 	if err := applySilenceRequest(after, req, now); err != nil {
 		return nil, nil, err
 	}
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		if err := checkSilenceRule(ctx, tx, after); err != nil {
 			return err
 		}
 		return tx.UpdateAlertSilence(ctx, after)
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, before, after)
+	}))
 	if models.IsNotFound(err) {
 		return nil, nil, ErrSilenceNotFound
 	}
@@ -122,13 +138,22 @@ func UpdateSilenceForPrincipal(ctx context.Context, db store.Store, log *slog.Lo
 }
 
 // DeleteSilenceForPrincipal deletes a silence the principal may change and
-// returns it.
-func DeleteSilenceForPrincipal(ctx context.Context, db store.Store, p access.Principal, id models.AlertSilenceID) (*models.AlertSilence, error) {
+// returns it. record, when set, runs last in the transaction of the delete.
+func DeleteSilenceForPrincipal(ctx context.Context, db store.Store, p access.Principal, id models.AlertSilenceID, record func(tx store.StoreOps, deleted *models.AlertSilence) error) (*models.AlertSilence, error) {
 	silence, err := editableSilence(ctx, db, p, id)
 	if err != nil {
 		return nil, err
 	}
-	if err := db.DeleteAlertSilence(ctx, id); err != nil {
+	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+		if err := tx.DeleteAlertSilence(ctx, id); err != nil {
+			return err
+		}
+		if record != nil {
+			return record(tx, silence)
+		}
+		return nil
+	})
+	if err != nil {
 		if models.IsNotFound(err) {
 			return nil, ErrSilenceNotFound
 		}

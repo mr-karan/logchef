@@ -388,7 +388,9 @@ type SavedReport struct {
 // job row with its claim; any other writer writes the job from r. The job
 // is then written from the report as stored, which also corrects a job
 // written from an r that a concurrent write made stale.
-func writeReport(ctx context.Context, db store.Store, r *models.Report, claim *jobs.Job, change func(tx store.StoreOps) error) (*models.Report, error) {
+//
+// record, when set, runs last in the transaction with the stored report.
+func writeReport(ctx context.Context, db store.Store, r *models.Report, claim *jobs.Job, change func(tx store.StoreOps) error, record func(tx store.StoreOps, after *models.Report) error) (*models.Report, error) {
 	var after *models.Report
 	err := db.WithTx(ctx, func(tx store.StoreOps) error {
 		var err error
@@ -406,7 +408,13 @@ func writeReport(ctx context.Context, db store.Store, r *models.Report, claim *j
 		if after, err = tx.GetReport(ctx, r.ID); err != nil {
 			return err
 		}
-		return reports.UpsertJob(ctx, tx, after)
+		if err := reports.UpsertJob(ctx, tx, after); err != nil {
+			return err
+		}
+		if record != nil {
+			return record(tx, after)
+		}
+		return nil
 	})
 	if models.IsNotFound(err) {
 		return nil, ErrReportNotFound
@@ -433,7 +441,7 @@ func SyncReportJobs(ctx context.Context, db store.Store) error {
 		if !models.IsNotFound(err) {
 			return fmt.Errorf("loading the job of report %d: %w", r.ID, err)
 		}
-		_, err = writeReport(ctx, db, r, nil, func(store.StoreOps) error { return nil })
+		_, err = writeReport(ctx, db, r, nil, func(store.StoreOps) error { return nil }, nil)
 		if err != nil && !errors.Is(err, ErrReportNotFound) {
 			return fmt.Errorf("writing the job of report %d: %w", r.ID, err)
 		}
@@ -442,8 +450,9 @@ func SyncReportJobs(ctx context.Context, db store.Store) error {
 }
 
 // CreateReport validates in and stores an active report owned by the
-// caller, with its job and its recipients.
-func CreateReport(ctx context.Context, db store.Store, p access.Principal, in *ReportInput) (*SavedReport, error) {
+// caller, with its job and its recipients, in one transaction. record, when
+// set, runs last in it with the saved report.
+func CreateReport(ctx context.Context, db store.Store, p access.Principal, in *ReportInput, record func(tx store.StoreOps, created *SavedReport) error) (*SavedReport, error) {
 	r, err := validateReport(ctx, db, p.User, in, time.Now())
 	if err != nil {
 		return nil, err
@@ -456,26 +465,35 @@ func CreateReport(ctx context.Context, db store.Store, p access.Principal, in *R
 		return nil, err
 	}
 	r.OwnerID = &p.User.ID
+	saved := &SavedReport{Report: r, Recipients: recipients}
 	err = db.WithTx(ctx, func(tx store.StoreOps) error {
 		if err := tx.CreateReport(ctx, r); err != nil {
 			return err
 		}
-		return reports.UpsertJob(ctx, tx, r)
+		if err := reports.UpsertJob(ctx, tx, r); err != nil {
+			return err
+		}
+		if err := tx.ReplaceReportRecipients(ctx, r.ID, recipients); err != nil {
+			return fmt.Errorf("storing recipients of report %d: %w", r.ID, err)
+		}
+		if record != nil {
+			return record(tx, saved)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("creating report: %w", err)
 	}
-	if err := db.ReplaceReportRecipients(ctx, r.ID, recipients); err != nil {
-		return nil, fmt.Errorf("storing recipients of report %d: %w", r.ID, err)
-	}
-	return &SavedReport{Report: r, Recipients: recipients}, nil
+	return saved, nil
 }
 
 // UpdateReport replaces the edited fields and the recipients of a report
 // the caller may edit. The source check uses the owner, also when a global
 // admin edits; a recipient row the save adds must be one the caller may
-// add. It returns the report before and after the change.
-func UpdateReport(ctx context.Context, db store.Store, p access.Principal, id models.ReportID, in *ReportInput) (before, after *SavedReport, err error) {
+// add. It returns the report before and after the change. The report, its
+// job and its recipients change in one transaction; record, when set, runs
+// last in it with the same reports.
+func UpdateReport(ctx context.Context, db store.Store, p access.Principal, id models.ReportID, in *ReportInput, record func(tx store.StoreOps, before, after *SavedReport) error) (before, after *SavedReport, err error) {
 	existing, err := GetReportForEditor(ctx, db, p, id)
 	if err != nil {
 		return nil, nil, err
@@ -502,20 +520,30 @@ func UpdateReport(ctx context.Context, db store.Store, p access.Principal, id mo
 		return nil, nil, err
 	}
 	r.ID = existing.ID
-	stored, err := writeReport(ctx, db, existing, nil, func(tx store.StoreOps) error { return tx.UpdateReport(ctx, r) })
+	before = &SavedReport{Report: existing, Recipients: held}
+	change := func(tx store.StoreOps) error {
+		if err := tx.UpdateReport(ctx, r); err != nil {
+			return err
+		}
+		if err := tx.ReplaceReportRecipients(ctx, id, recipients); err != nil {
+			return fmt.Errorf("storing recipients of report %d: %w", id, err)
+		}
+		return nil
+	}
+	_, err = writeReport(ctx, db, existing, nil, change, func(tx store.StoreOps, stored *models.Report) error {
+		after = &SavedReport{Report: stored, Recipients: recipients}
+		if record != nil {
+			return record(tx, before, after)
+		}
+		return nil
+	})
 	if err != nil {
 		if errors.Is(err, ErrReportNotFound) {
 			return nil, nil, err
 		}
 		return nil, nil, fmt.Errorf("updating report %d: %w", id, err)
 	}
-	if err := db.ReplaceReportRecipients(ctx, id, recipients); err != nil {
-		if models.IsNotFound(err) {
-			return nil, nil, ErrReportNotFound
-		}
-		return nil, nil, fmt.Errorf("storing recipients of report %d: %w", id, err)
-	}
-	return &SavedReport{Report: existing, Recipients: held}, &SavedReport{Report: stored, Recipients: recipients}, nil
+	return before, after, nil
 }
 
 // GetReportForViewer returns the report to its owner, a global admin or a
@@ -539,8 +567,8 @@ func GetReportForViewer(ctx context.Context, db store.StoreOps, p access.Princip
 }
 
 // DeleteReport deletes a report the caller may edit, with its job, and
-// returns it.
-func DeleteReport(ctx context.Context, db store.Store, p access.Principal, id models.ReportID) (*models.Report, error) {
+// returns it. record, when set, runs last in the transaction of the delete.
+func DeleteReport(ctx context.Context, db store.Store, p access.Principal, id models.ReportID, record func(tx store.StoreOps, deleted *models.Report) error) (*models.Report, error) {
 	r, err := GetReportForEditor(ctx, db, p, id)
 	if err != nil {
 		return nil, err
@@ -550,7 +578,13 @@ func DeleteReport(ctx context.Context, db store.Store, p access.Principal, id mo
 		if err := reports.DeleteJob(ctx, tx, id); err != nil {
 			return err
 		}
-		return tx.DeleteReport(ctx, id)
+		if err := tx.DeleteReport(ctx, id); err != nil {
+			return err
+		}
+		if record != nil {
+			return record(tx, r)
+		}
+		return nil
 	})
 	if err != nil {
 		if models.IsNotFound(err) {
@@ -562,13 +596,14 @@ func DeleteReport(ctx context.Context, db store.Store, p access.Principal, id mo
 }
 
 // PauseReport pauses a report the caller may edit, with reason user, and
-// disables its job.
-func PauseReport(ctx context.Context, db store.Store, p access.Principal, id models.ReportID) (*models.Report, error) {
+// disables its job. record, when set, runs last in the transaction with the
+// stored report.
+func PauseReport(ctx context.Context, db store.Store, p access.Principal, id models.ReportID, record func(tx store.StoreOps, after *models.Report) error) (*models.Report, error) {
 	r, err := GetReportForEditor(ctx, db, p, id)
 	if err != nil {
 		return nil, err
 	}
-	after, err := writeReport(ctx, db, r, nil, func(tx store.StoreOps) error { return tx.PauseReport(ctx, id, models.ReportPauseUser) })
+	after, err := writeReport(ctx, db, r, nil, func(tx store.StoreOps) error { return tx.PauseReport(ctx, id, models.ReportPauseUser) }, record)
 	if err != nil && !errors.Is(err, ErrReportNotFound) {
 		return nil, fmt.Errorf("pausing report %d: %w", id, err)
 	}
@@ -576,13 +611,14 @@ func PauseReport(ctx context.Context, db store.Store, p access.Principal, id mod
 }
 
 // ResumeReport makes a report the caller may edit active, clears its
-// failure streak and enables its job.
-func ResumeReport(ctx context.Context, db store.Store, p access.Principal, id models.ReportID) (*models.Report, error) {
+// failure streak and enables its job. record, when set, runs last in the
+// transaction with the stored report.
+func ResumeReport(ctx context.Context, db store.Store, p access.Principal, id models.ReportID, record func(tx store.StoreOps, after *models.Report) error) (*models.Report, error) {
 	r, err := GetReportForEditor(ctx, db, p, id)
 	if err != nil {
 		return nil, err
 	}
-	after, err := writeReport(ctx, db, r, nil, func(tx store.StoreOps) error { return tx.ResumeReport(ctx, id) })
+	after, err := writeReport(ctx, db, r, nil, func(tx store.StoreOps) error { return tx.ResumeReport(ctx, id) }, record)
 	if err != nil && !errors.Is(err, ErrReportNotFound) {
 		return nil, fmt.Errorf("resuming report %d: %w", id, err)
 	}
@@ -593,8 +629,9 @@ func ResumeReport(ctx context.Context, db store.Store, p access.Principal, id mo
 // whose owner is inactive, and enables its job when the claim ends a pause.
 // A global admin may claim any such report; anyone else must reach its
 // source, because the claim lends the caller's access. It returns the
-// report before the claim and after it.
-func ClaimReport(ctx context.Context, db store.Store, p access.Principal, id models.ReportID) (before, after *models.Report, err error) {
+// report before the claim and after it. record, when set, runs last in the
+// transaction with the same reports.
+func ClaimReport(ctx context.Context, db store.Store, p access.Principal, id models.ReportID, record func(tx store.StoreOps, before, after *models.Report) error) (before, after *models.Report, err error) {
 	r, err := db.GetReport(ctx, id)
 	if err != nil {
 		if models.IsNotFound(err) {
@@ -615,7 +652,12 @@ func ClaimReport(ctx context.Context, db store.Store, p access.Principal, id mod
 	if !claimable {
 		return nil, nil, fmt.Errorf("%w: the report has an active owner", ErrReportForbidden)
 	}
-	after, err = writeReport(ctx, db, r, nil, func(tx store.StoreOps) error { return tx.ClaimReport(ctx, id, p.User.ID) })
+	after, err = writeReport(ctx, db, r, nil, func(tx store.StoreOps) error { return tx.ClaimReport(ctx, id, p.User.ID) }, func(tx store.StoreOps, after *models.Report) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, r, after)
+	})
 	switch {
 	case errors.Is(err, models.ErrReportOwned):
 		return nil, nil, fmt.Errorf("%w: the report has an active owner", ErrReportForbidden)

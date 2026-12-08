@@ -198,7 +198,10 @@ func normalizeGroupingAndPolicy(alert *models.Alert) error {
 // CreateAlert creates a new alert rule for the specified source, owned by the
 // user, with the destinations the user may use, together with the job that
 // evaluates it.
-func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, sourceID models.SourceID, user *models.User, req *models.CreateAlertRequest) (*models.Alert, error) {
+// record, when set, runs last in the transaction with the result.
+func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, sourceID models.SourceID, user *models.User, req *models.CreateAlertRequest,
+	record func(tx store.StoreOps, created *models.Alert) error,
+) (*models.Alert, error) {
 	if req == nil {
 		return nil, ErrInvalidAlertConfiguration
 	}
@@ -232,7 +235,7 @@ func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 		return nil, fmt.Errorf("%w: %w", ErrInvalidAlertConfiguration, err)
 	}
 
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		ids, err := resolveAlertDestinations(ctx, tx, user, req.DestinationIDs, nil)
 		if err != nil {
 			return err
@@ -245,7 +248,12 @@ func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 		}
 		alert.DestinationIDs = ids
 		return jobs.Upsert(ctx, tx, alerts.EvaluationJob(alert))
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, alert)
+	}))
 	if err != nil {
 		if errors.Is(err, ErrInvalidAlertConfiguration) || errors.Is(err, ErrDestinationForbidden) {
 			return nil, err
@@ -277,7 +285,10 @@ func GetAlert(ctx context.Context, db store.StoreOps, log *slog.Logger, alertID 
 // usable by the editor; the ones the rule has stay. It returns the rule before
 // and after the write, both read in the write's transaction under the row
 // lock.
-func UpdateAlert(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, user *models.User, alertID models.AlertID, req *models.UpdateAlertRequest) (before, after *models.Alert, err error) {
+// record, when set, runs last in the transaction with the result.
+func UpdateAlert(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, user *models.User, alertID models.AlertID, req *models.UpdateAlertRequest,
+	record func(tx store.StoreOps, before, after *models.Alert) error,
+) (before, after *models.Alert, err error) {
 	if req == nil {
 		return nil, nil, ErrInvalidAlertConfiguration
 	}
@@ -308,14 +319,19 @@ func UpdateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 
 	groupByChanged := !slices.Equal(existing.GroupBy, previous.GroupBy)
 	enqueued := 0
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		var err error
 		if before, enqueued, err = writeAlertUpdate(ctx, tx, log, user, existing, previous.DestinationIDs, req.DestinationIDs, groupByChanged); err != nil {
 			return err
 		}
 		after, err = tx.GetAlert(ctx, alertID)
 		return err
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, before, after)
+	}))
 	if err != nil {
 		if errors.Is(err, ErrInvalidAlertConfiguration) || errors.Is(err, ErrDestinationForbidden) {
 			return nil, nil, err
@@ -480,10 +496,13 @@ func validateFrequency(seconds int) error {
 
 // DeleteAlert removes an alert rule and its job, and returns the rule it
 // deleted, read under the row lock of the delete.
-func DeleteAlert(ctx context.Context, db store.Store, log *slog.Logger, alertID models.AlertID) (*models.Alert, error) {
+// record, when set, runs last in the transaction with the result.
+func DeleteAlert(ctx context.Context, db store.Store, log *slog.Logger, alertID models.AlertID,
+	record func(tx store.StoreOps, deleted *models.Alert) error,
+) (*models.Alert, error) {
 	var deleted *models.Alert
 	// Job row first, as in UpdateAlert.
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		if err := alerts.DeleteEvaluationJob(ctx, tx, alertID); err != nil {
 			return err
 		}
@@ -492,7 +511,12 @@ func DeleteAlert(ctx context.Context, db store.Store, log *slog.Logger, alertID 
 			return err
 		}
 		return tx.DeleteAlert(ctx, alertID)
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, deleted)
+	}))
 	if err != nil {
 		if models.IsNotFound(err) {
 			return nil, ErrAlertNotFound

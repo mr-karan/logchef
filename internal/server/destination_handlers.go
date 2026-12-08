@@ -12,6 +12,7 @@ import (
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/core/access"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -64,11 +65,14 @@ func (s *Server) handleCreateDestination(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
-	d, err := core.CreateDestination(c.Context(), s.store, currentUser(c), &req)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusCreated)
+	d, err := core.CreateDestination(c.Context(), s.store, currentUser(c), &req, func(tx store.StoreOps, d *models.NotificationDestination) error {
+		auditSet(c, audit.NotificationDestinationTarget(d), nil, audit.NotificationDestinationFields(d))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendDestinationError(c, err, "create")
 	}
-	auditSet(c, audit.NotificationDestinationTarget(d), nil, audit.NotificationDestinationFields(d))
 	return SendSuccess(c, fiber.StatusCreated, d)
 }
 
@@ -81,11 +85,14 @@ func (s *Server) handleUpdateDestination(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
-	before, after, err := core.UpdateDestination(c.Context(), s.store, currentUser(c), id, &req)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, after, err := core.UpdateDestination(c.Context(), s.store, currentUser(c), id, &req, func(tx store.StoreOps, before, after *models.NotificationDestination) error {
+		auditSet(c, audit.NotificationDestinationTarget(after), audit.NotificationDestinationFields(before), audit.NotificationDestinationFields(after))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendDestinationError(c, err, "update")
 	}
-	auditSet(c, audit.NotificationDestinationTarget(after), audit.NotificationDestinationFields(before), audit.NotificationDestinationFields(after))
 	return SendSuccess(c, fiber.StatusOK, after)
 }
 
@@ -94,11 +101,14 @@ func (s *Server) handleDeleteDestination(c fiber.Ctx) error {
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
-	d, err := core.DeleteDestination(c.Context(), s.store, currentUser(c), id)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, err = core.DeleteDestination(c.Context(), s.store, currentUser(c), id, func(tx store.StoreOps, d *models.NotificationDestination) error {
+		auditSet(c, audit.NotificationDestinationTarget(d), audit.NotificationDestinationFields(d), nil)
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendDestinationError(c, err, "delete")
 	}
-	auditSet(c, audit.NotificationDestinationTarget(d), audit.NotificationDestinationFields(d), nil)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Notification destination deleted"})
 }
 

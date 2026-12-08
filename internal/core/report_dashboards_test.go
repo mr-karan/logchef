@@ -86,7 +86,7 @@ func (e *dashboardReportEnv) input(tab string) *ReportInput {
 
 func (e *dashboardReportEnv) createDashboardReport(tab string) *models.Report {
 	e.t.Helper()
-	r, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), e.input(tab))
+	r, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), e.input(tab), nil)
 	if err != nil {
 		e.t.Fatalf("CreateReport: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestDashboardReportCountStat(t *testing.T) {
 
 	in := e.input("ops")
 	in.SkipIfEmpty = true
-	if _, _, err := UpdateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), r.ID, in); err != nil {
+	if _, _, err := UpdateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), r.ID, in, nil); err != nil {
 		t.Fatal(err)
 	}
 	run = e.run(r, e.owner, ReportRunToMe)
@@ -263,7 +263,7 @@ func TestDashboardReportUpgradesASchema1Blob(t *testing.T) {
 	saved, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), &ReportInput{
 		Name: "Old dashboard", Source: ReportSourceRef{Kind: models.ReportSourceDashboard, DashboardID: &d.ID, TabID: models.DashboardMainTabID},
 		Schedule: json.RawMessage(`{"frequency":"hourly","minute":5}`), Timezone: "UTC",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("CreateReport: %v", err)
 	}
@@ -306,7 +306,7 @@ func TestDashboardReportValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			in := e.input("main")
 			tc.mutate(in)
-			_, err := CreateReport(ctx, e.db, p, in)
+			_, err := CreateReport(ctx, e.db, p, in, nil)
 			if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.field) {
 				t.Fatalf("CreateReport = %v, want %v naming %s", err, tc.want, tc.field)
 			}
@@ -314,12 +314,12 @@ func TestDashboardReportValidation(t *testing.T) {
 	}
 
 	t.Run("an owner who cannot view the dashboard", func(t *testing.T) {
-		if _, err := CreateReport(ctx, e.db, access.SessionPrincipal(outsider), e.input("main")); !errors.Is(err, ErrReportForbidden) {
+		if _, err := CreateReport(ctx, e.db, access.SessionPrincipal(outsider), e.input("main"), nil); !errors.Is(err, ErrReportForbidden) {
 			t.Fatalf("CreateReport = %v, want ErrReportForbidden", err)
 		}
 	})
 	t.Run("no time range keeps the dashboard default", func(t *testing.T) {
-		saved, err := CreateReport(ctx, e.db, p, e.input("main"))
+		saved, err := CreateReport(ctx, e.db, p, e.input("main"), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -337,14 +337,14 @@ func TestDashboardReportClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	outsider := newTestUser(t, e.db, "outsider@example.com", "Outsider")
-	if _, _, err := ClaimReport(ctx, e.db, access.SessionPrincipal(outsider), r.ID); !errors.Is(err, ErrReportNotFound) {
+	if _, _, err := ClaimReport(ctx, e.db, access.SessionPrincipal(outsider), r.ID, nil); !errors.Is(err, ErrReportNotFound) {
 		t.Fatalf("claim by a user who cannot view the dashboard = %v, want ErrReportNotFound", err)
 	}
 	member := newTestUser(t, e.db, "member@example.com", "Member")
 	if err := e.db.AddTeamMember(ctx, e.team.ID, member.ID, models.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
-	if _, after, err := ClaimReport(ctx, e.db, access.SessionPrincipal(member), r.ID); err != nil || after.OwnerID == nil || *after.OwnerID != member.ID {
+	if _, after, err := ClaimReport(ctx, e.db, access.SessionPrincipal(member), r.ID, nil); err != nil || after.OwnerID == nil || *after.OwnerID != member.ID {
 		t.Fatalf("claim by a team member = %+v, %v", after, err)
 	}
 }
@@ -370,7 +370,7 @@ func TestDashboardReportCountChartBars(t *testing.T) {
 		in := e.input("main")
 		in.TimeRange = &tc.timeRange
 		in.RangeAnchor = models.ReportAnchorDayStart
-		if _, _, err := UpdateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), r.ID, in); err != nil {
+		if _, _, err := UpdateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), r.ID, in, nil); err != nil {
 			t.Fatal(err)
 		}
 		windows = nil

@@ -132,7 +132,7 @@ func TestNotifyOnResolveOff(t *testing.T) {
 	expectSent(t, "fire", f.tick(t, groupedResult(row("checkout", 12), row("search", 30))), "triggered checkout", "triggered search")
 	expectSent(t, "resolve", f.tick(t, groupedResult(row("checkout", 1), row("search", 30))))
 	f.queue.take()
-	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "fixed"); err != nil {
+	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "fixed", nil); err != nil {
 		t.Fatal(err)
 	}
 	f.sent = f.queue.take()

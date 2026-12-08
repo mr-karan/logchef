@@ -103,7 +103,7 @@ func (e *pgReportEnv) createDaily(i int) (*models.Report, time.Time) {
 		Name:     fmt.Sprintf("daily %d", i),
 		Source:   ReportSourceRef{Kind: models.ReportSourceSavedQuery, SavedQueryID: &e.sq.ID},
 		Schedule: schedule, Timezone: "UTC", TimeRange: &timeRange,
-	})
+	}, nil)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestReportEditWaitsForRunCommit(t *testing.T) {
 	edit := e.open()
 	paused := make(chan error, 1)
 	go func() {
-		_, err := PauseReport(ctx, edit, access.SessionPrincipal(e.owner), r.ID)
+		_, err := PauseReport(ctx, edit, access.SessionPrincipal(e.owner), r.ID, nil)
 		paused <- err
 	}()
 	select {

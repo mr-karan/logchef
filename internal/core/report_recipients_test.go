@@ -82,7 +82,7 @@ func TestDashboardReportLocksPanelsPerRecipient(t *testing.T) {
 
 	in := e.input("")
 	in.Recipients = []json.RawMessage{userRow(mainOnly), userRow(both), userRow(neither), teamRow(e.team)}
-	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in)
+	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in, nil)
 	if err != nil {
 		t.Fatalf("CreateReport: %v", err)
 	}
@@ -170,7 +170,7 @@ func TestSavedQueryReportReachedThroughDifferentTeams(t *testing.T) {
 	r := e.create()
 	in := e.input()
 	in.Recipients = []json.RawMessage{userRow(viaPayments), userRow(viaBilling), userRow(outsider)}
-	if _, _, err := UpdateReport(ctx, e.db, access.SessionPrincipal(admin), r.ID, in); err != nil {
+	if _, _, err := UpdateReport(ctx, e.db, access.SessionPrincipal(admin), r.ID, in, nil); err != nil {
 		t.Fatalf("an admin adds three users: %v", err)
 	}
 
@@ -202,7 +202,7 @@ func TestReportRecipientSaveRules(t *testing.T) {
 	otherTeam := newTestTeam(t, e.db, "other", models.TeamRoleMember, stranger)
 	admin := newTestAdmin(t, e.db, "admin@example.com")
 
-	saved, err := CreateReport(ctx, e.db, owner, e.input())
+	saved, err := CreateReport(ctx, e.db, owner, e.input(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,22 +226,22 @@ func TestReportRecipientSaveRules(t *testing.T) {
 	} {
 		in := e.input()
 		in.Recipients = rows
-		if _, _, err := UpdateReport(ctx, e.db, owner, id, in); !errors.Is(err, ErrInvalidReport) {
+		if _, _, err := UpdateReport(ctx, e.db, owner, id, in, nil); !errors.Is(err, ErrInvalidReport) {
 			t.Errorf("%s: err = %v, want ErrInvalidReport", name, err)
 		}
 	}
 
 	in := e.input()
 	in.Recipients = []json.RawMessage{userRow(teammate), teamRow(e.team)}
-	if _, _, err := UpdateReport(ctx, e.db, owner, id, in); err != nil {
+	if _, _, err := UpdateReport(ctx, e.db, owner, id, in, nil); err != nil {
 		t.Fatalf("the owner adds a teammate and their own team: %v", err)
 	}
 	in.Recipients = append(in.Recipients, userRow(stranger))
-	if _, _, err := UpdateReport(ctx, e.db, access.SessionPrincipal(admin), id, in); err != nil {
+	if _, _, err := UpdateReport(ctx, e.db, access.SessionPrincipal(admin), id, in, nil); err != nil {
 		t.Fatalf("an admin adds a stranger: %v", err)
 	}
 	// A row the report holds stays when the owner saves, whoever added it.
-	before, after, err := UpdateReport(ctx, e.db, owner, id, in)
+	before, after, err := UpdateReport(ctx, e.db, owner, id, in, nil)
 	if err != nil {
 		t.Fatalf("the owner saves with the admin's row: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestReportRecipientViewAndRemoval(t *testing.T) {
 	in := e.input()
 	in.Variables = map[string]any{"day": "yesterday"}
 	in.Recipients = []json.RawMessage{userRow(direct), teamRow(e.team)}
-	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in)
+	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestReportRecipientCap(t *testing.T) {
 	}
 	in := e.input()
 	in.Recipients = []json.RawMessage{teamRow(e.team)}
-	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in)
+	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestOwnerLockedPanelNamesNoSource(t *testing.T) {
 	}
 	in := e.input("")
 	in.Recipients = []json.RawMessage{userRow(both)}
-	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in)
+	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +461,7 @@ func TestRecipientLockHidesEveryPanelKind(t *testing.T) {
 		Timezone:   "UTC",
 		Recipients: []json.RawMessage{userRow(e.owner), userRow(mainOnly)},
 	}
-	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in)
+	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in, nil)
 	if err != nil {
 		t.Fatalf("CreateReport: %v", err)
 	}

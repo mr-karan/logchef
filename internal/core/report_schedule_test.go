@@ -38,7 +38,7 @@ func (e *reportEnv) createDaily(ago time.Duration) (*models.Report, time.Time) {
 	in.Timezone = "UTC"
 	var tick time.Time
 	in.Schedule, tick = dailyTick(ago)
-	saved, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), in)
+	saved, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), in, nil)
 	if err != nil {
 		e.t.Fatalf("CreateReport: %v", err)
 	}
@@ -143,14 +143,14 @@ func TestReportJobFollowsTheReport(t *testing.T) {
 	in := e.input()
 	in.Schedule = json.RawMessage(`{"frequency":"weekly","hour":8,"minute":15,"weekdays":[5,1]}`)
 	in.Timezone = "Europe/Berlin"
-	if _, _, err := UpdateReport(ctx, e.db, p, r.ID, in); err != nil {
+	if _, _, err := UpdateReport(ctx, e.db, p, r.ID, in, nil); err != nil {
 		t.Fatal(err)
 	}
 	if job := e.job(r.ID); job.ScheduleExpr != "15 8 * * 1,5" || job.Timezone != "Europe/Berlin" || !job.Enabled {
 		t.Errorf("job after the edit = %+v, want 15 8 * * 1,5 in Europe/Berlin", job.JobDefinition)
 	}
 
-	paused, err := PauseReport(ctx, e.db, p, r.ID)
+	paused, err := PauseReport(ctx, e.db, p, r.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,20 +161,20 @@ func TestReportJobFollowsTheReport(t *testing.T) {
 		t.Errorf("next_run_at of a paused report = %v, %v; want null", resp.NextRunAt, err)
 	}
 	// An edit of a paused report keeps its job disabled.
-	if _, _, err := UpdateReport(ctx, e.db, p, r.ID, in); err != nil {
+	if _, _, err := UpdateReport(ctx, e.db, p, r.ID, in, nil); err != nil {
 		t.Fatal(err)
 	}
 	if e.job(r.ID).Enabled {
 		t.Error("an edit enabled the job of a paused report")
 	}
-	if _, err := ResumeReport(ctx, e.db, p, r.ID); err != nil {
+	if _, err := ResumeReport(ctx, e.db, p, r.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !e.job(r.ID).Enabled {
 		t.Error("the job of a resumed report is disabled")
 	}
 
-	if _, err := DeleteReport(ctx, e.db, p, r.ID); err != nil {
+	if _, err := DeleteReport(ctx, e.db, p, r.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.db.GetJob(ctx, string(reports.JobKind), strconv.FormatInt(int64(r.ID), 10)); !models.IsNotFound(err) {
@@ -228,7 +228,7 @@ func TestScheduledReportPausedDoesNotFire(t *testing.T) {
 	e := newReportEnv(t)
 	active, _ := e.createDaily(30 * time.Minute)
 	paused, _ := e.createDaily(30 * time.Minute)
-	if _, err := PauseReport(context.Background(), e.db, access.SessionPrincipal(e.owner), paused.ID); err != nil {
+	if _, err := PauseReport(context.Background(), e.db, access.SessionPrincipal(e.owner), paused.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	e.schedule(active.ID)
@@ -252,7 +252,7 @@ func TestScheduledReportPausedAfterTheClaim(t *testing.T) {
 	ctx := context.Background()
 	r, tick := e.createDaily(30 * time.Minute)
 	job := e.claimJob(ctx, r.ID, tick, time.Minute)
-	if _, err := PauseReport(ctx, e.db, access.SessionPrincipal(e.owner), r.ID); err != nil {
+	if _, err := PauseReport(ctx, e.db, access.SessionPrincipal(e.owner), r.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.rr.runScheduled(ctx, job); err != nil {
@@ -286,7 +286,7 @@ func TestScheduledReportPauseDuringTheClaim(t *testing.T) {
 			close(held)
 			<-release
 			return tx.PauseReport(ctx, r.ID, models.ReportPauseUser)
-		})
+		}, nil)
 		paused <- err
 	}()
 	<-held
@@ -422,7 +422,7 @@ func TestScheduledReportOwnerInactive(t *testing.T) {
 	if err := e.db.AddTeamMember(ctx, e.team.ID, member.ID, models.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ClaimReport(ctx, e.db, access.SessionPrincipal(member), r.ID); err != nil {
+	if _, _, err := ClaimReport(ctx, e.db, access.SessionPrincipal(member), r.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !e.job(r.ID).Enabled {
@@ -446,7 +446,7 @@ func TestScheduledReportSlowPanel(t *testing.T) {
 	in := e.input("")
 	var tick time.Time
 	in.Schedule, tick = dailyTick(30 * time.Minute)
-	saved, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), in)
+	saved, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), in, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

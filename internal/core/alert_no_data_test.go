@@ -22,7 +22,7 @@ func TestAlertNoDataPolicyAndNotifyOnResolve(t *testing.T) {
 	source := newTestSource(t, db, "nodata-alerts")
 	ds := newFakeDatasourceService(db, log, nil)
 
-	alert, err := CreateAlert(ctx, db, ds, log, source.ID, owner, newTestCreateAlertRequest())
+	alert, err := CreateAlert(ctx, db, ds, log, source.ID, owner, newTestCreateAlertRequest(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestAlertNoDataPolicyAndNotifyOnResolve(t *testing.T) {
 
 	req := newTestCreateAlertRequest()
 	req.NoDataPolicy = "ignore"
-	if _, err := CreateAlert(ctx, db, ds, log, source.ID, owner, req); !errors.Is(err, ErrInvalidAlertConfiguration) || !strings.Contains(err.Error(), "no_data_policy") {
+	if _, err := CreateAlert(ctx, db, ds, log, source.ID, owner, req, nil); !errors.Is(err, ErrInvalidAlertConfiguration) || !strings.Contains(err.Error(), "no_data_policy") {
 		t.Fatalf("CreateAlert(no_data_policy ignore) err = %v, want a 400 naming no_data_policy", err)
 	}
 
@@ -40,7 +40,7 @@ func TestAlertNoDataPolicyAndNotifyOnResolve(t *testing.T) {
 	req = newTestCreateAlertRequest()
 	req.NoDataPolicy = models.AlertNoDataKeep
 	req.NotifyOnResolve = &off
-	kept, err := CreateAlert(ctx, db, ds, log, source.ID, owner, req)
+	kept, err := CreateAlert(ctx, db, ds, log, source.ID, owner, req, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,14 +49,14 @@ func TestAlertNoDataPolicyAndNotifyOnResolve(t *testing.T) {
 	}
 
 	policy := models.AlertNoDataNoData
-	_, updated, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{NoDataPolicy: &policy})
+	_, updated, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{NoDataPolicy: &policy}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if updated.NoDataPolicy != models.AlertNoDataNoData || !updated.NotifyOnResolve {
 		t.Fatalf("after policy edit = %q, %v; want no_data with resolve notifications kept", updated.NoDataPolicy, updated.NotifyOnResolve)
 	}
-	_, updated, err = UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{NotifyOnResolve: &off})
+	_, updated, err = UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{NotifyOnResolve: &off}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestAlertNoDataPolicyAndNotifyOnResolve(t *testing.T) {
 		t.Fatalf("after notify edit = %q, %v; want no_data without resolve notifications", updated.NoDataPolicy, updated.NotifyOnResolve)
 	}
 	bad := models.AlertNoDataPolicy("ignore")
-	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{NoDataPolicy: &bad}); !errors.Is(err, ErrInvalidAlertConfiguration) {
+	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{NoDataPolicy: &bad}, nil); !errors.Is(err, ErrInvalidAlertConfiguration) {
 		t.Fatalf("UpdateAlert(no_data_policy ignore) err = %v, want a 400", err)
 	}
 }
@@ -126,7 +126,7 @@ func TestUpdateGroupByDropsOkInstances(t *testing.T) {
 	req := newTestCreateAlertRequest()
 	req.GroupBy = []string{"service"}
 	req.NoDataPolicy = models.AlertNoDataNoData
-	alert, err := CreateAlert(ctx, db, ds, log, source.ID, owner, req)
+	alert, err := CreateAlert(ctx, db, ds, log, source.ID, owner, req, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestUpdateGroupByDropsOkInstances(t *testing.T) {
 		t.Fatal(err)
 	}
 	groupBy := []string{"region"}
-	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{GroupBy: &groupBy}); err != nil {
+	if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{GroupBy: &groupBy}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if instances, err := db.ListAlertInstances(ctx, alert.ID); err != nil || len(instances) != 0 {

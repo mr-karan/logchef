@@ -129,7 +129,7 @@ func TestListAlertSilencesTool(t *testing.T) {
 		SourceID: w.source.ID, Comment: "quiet hours", ScheduleKind: models.SilenceWeekly,
 		Weekly: &models.SilenceWeeklyWindow{Weekdays: []int{0, 6}, Start: "00:00", DurationMinutes: 1440, Timezone: "Asia/Kolkata"},
 	}
-	if _, err := core.CreateSilenceForPrincipal(t.Context(), w.db, discardLogger(), *session(w.member), weekly, time.Now()); err != nil {
+	if _, err := core.CreateSilenceForPrincipal(t.Context(), w.db, discardLogger(), *session(w.member), weekly, time.Now(), nil); err != nil {
 		t.Fatalf("CreateSilenceForPrincipal: %v", err)
 	}
 
@@ -178,7 +178,7 @@ func TestListDestinationsToolHidesConfig(t *testing.T) {
 		if _, err := core.CreateDestination(t.Context(), w.db, owner, &models.DestinationRequest{
 			Name: name, Type: models.DestinationTypeEmail, Scope: models.DestinationScopePrivate,
 			Config: models.DestinationConfig{UserIDs: []models.UserID{owner.ID}},
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatalf("CreateDestination(%s): %v", name, err)
 		}
 	}
