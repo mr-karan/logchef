@@ -2,7 +2,9 @@ package notify
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +13,9 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mr-karan/logchef/pkg/models"
@@ -29,15 +33,46 @@ const (
 	alertmanagerMinInterval    = time.Minute
 )
 
+// A resolve that no Alertmanager accepted, for a reason a retry can fix, is
+// tried again every alertmanagerResolveRetry while the resolve is younger
+// than alertmanagerResolveWindow, as Prometheus keeps sending a resolved
+// alert for some minutes. Without it the alert would stay firing until its
+// endsAt, four rule intervals later.
+const (
+	alertmanagerResolveWindow = 5 * time.Minute
+	alertmanagerResolveRetry  = time.Minute
+)
+
+// alertmanagerParallelPosts bounds the URLs of one send posted to at once,
+// so a slow Alertmanager delays a send by one request timeout, not one per
+// URL.
+const alertmanagerParallelPosts = MaxAlertmanagerURLs
+
+// Labels that tell Logchef alerts apart in Alertmanager, which merges alerts
+// with the same labels. Every label under logchef_ is Logchef's: a
+// destination label, a rule label or a group value cannot set one.
+const (
+	alertmanagerReservedPrefix = "logchef_"
+	// labelRuleID is the rule's ID, so rules that share a name stay apart.
+	labelRuleID = "logchef_rule_id"
+	// labelGroup is a hash of the group values, so groups stay apart even
+	// when a group column's label is overridden, such as a group by severity.
+	labelGroup = "logchef_group"
+	// labelTest marks the alert of a test send.
+	labelTest = "logchef_test"
+)
+
 // AlertmanagerSender posts a message as one alert to every URL of an
 // Alertmanager destination. Alertmanager tells alerts apart by their labels:
 // the destination's labels, then the rule's labels, the group values, the
-// severity and the rule name as alertname, each overriding the one before.
+// severity and the rule name as alertname, each overriding the one before,
+// then the logchef_ labels that name the rule and the group.
 //
 // A send succeeds when at least one Alertmanager accepts the alert, as
 // Prometheus counts it: the members of a cluster share their notifications,
-// and the next evaluation's resend reaches a member that was down. A failure
-// at the other URLs is logged. A test send needs every URL to accept.
+// and the next evaluation's resend reaches a member that was down. The URLs
+// that failed are logged and recorded with the sent delivery. A test send
+// needs every URL to accept.
 type AlertmanagerSender struct {
 	http   httpPoster
 	logger *slog.Logger
@@ -57,48 +92,87 @@ type alertmanagerAlert struct {
 	GeneratorURL string            `json:"generatorURL,omitempty"`
 }
 
-// Send posts msg to each URL of dest. Alertmanager answers 200. A failure is
-// final, never retried: a retrying row would hold back the later rows of its
-// group, while the next evaluation's resend delivers a firing alert again,
-// and an alert whose resolve failed ends at its own endsAt. A firing alert
-// whose validity ended before the send is not sent, because Alertmanager
-// would take it as resolved.
+// Send posts msg to the URLs of dest in parallel. Alertmanager answers 200.
+// A failed firing is final, never retried: a retrying row would hold back
+// the later rows of its group, while the next evaluation's resend delivers
+// the alert again. A failed resolve is retried within
+// alertmanagerResolveWindow. A firing alert whose validity ended before the
+// send is not sent, because Alertmanager would take it as resolved.
 func (s *AlertmanagerSender) Send(ctx context.Context, dest *models.NotificationDestination, _ string, _ int64, msg Message) error {
 	now := time.Now()
 	alert, err := alertmanagerAlertOf(dest.Config.Labels, msg, now)
 	if err != nil {
 		return Permanent(fmt.Errorf("alertmanager delivery failed: %w", err))
 	}
-	if msg.Event != EventResolved && !alert.EndsAt.After(now) {
+	if msg.Event != EventResolved && msg.Event != EventTest && !alert.EndsAt.After(now) {
 		return Permanent(errors.New("alertmanager delivery skipped: the alert expired before it could be sent; a later evaluation sends it again"))
 	}
 	body, err := json.Marshal([]alertmanagerAlert{alert})
 	if err != nil {
 		return Permanent(fmt.Errorf("alertmanager delivery failed: %w", err))
 	}
+	failures := s.postAll(ctx, dest, body)
+	switch {
+	case len(failures) == 0:
+		return nil
+	case len(failures) < len(dest.Config.URLs) && msg.Event != EventTest:
+		return Partial(fmt.Errorf("alertmanager delivery failed at %d of %d URLs: %w", len(failures), len(dest.Config.URLs), joinFailures(failures)))
+	}
+	err = fmt.Errorf("alertmanager delivery failed: %w", joinFailures(failures))
+	if msg.Event == EventResolved && slices.ContainsFunc(failures, func(err error) bool { return !IsPermanent(err) }) &&
+		now.Before(alert.EndsAt.Add(alertmanagerResolveWindow)) {
+		return RetryAfter(err, alertmanagerResolveRetry)
+	}
+	return Permanent(err)
+}
+
+// postAll posts body to each URL of dest, at most alertmanagerParallelPosts
+// at once, and returns the failures in the order of the URLs, each prefixed
+// with its host.
+func (s *AlertmanagerSender) postAll(ctx context.Context, dest *models.NotificationDestination, body []byte) []error {
 	header := alertmanagerAuthHeader(dest)
-	accepted := 0
+	errs := make([]error, len(dest.Config.URLs))
+	slots := make(chan struct{}, alertmanagerParallelPosts)
+	var wg sync.WaitGroup
+	for i, base := range dest.Config.URLs {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			errs[i] = s.postOne(ctx, dest, base, header, body)
+		})
+	}
+	wg.Wait()
 	var failures []error
-	for _, base := range dest.Config.URLs {
-		host := base
-		if parsed, err := url.Parse(base); err == nil {
-			host = parsed.Host
-		}
-		answer, err := s.http.post(ctx, dest.Name, base+alertmanagerAlertsPath, header, body)
-		if err == nil && !answer.ok() {
-			err = answer.err(alertmanagerErrorMessage(answer.body, dest))
-		}
-		if err != nil {
-			s.logger.Warn("alertmanager delivery failed", "destination", dest.Name, "alertmanager", host, "error", err)
-			failures = append(failures, fmt.Errorf("%s: %w", host, err))
+	for i, err := range errs {
+		if err == nil {
 			continue
 		}
-		accepted++
+		host := dest.Config.URLs[i]
+		if parsed, parseErr := url.Parse(host); parseErr == nil {
+			host = parsed.Host
+		}
+		s.logger.Warn("alertmanager delivery failed", "destination", dest.Name, "alertmanager", host, "error", err)
+		failures = append(failures, wrapClassified(host, err))
 	}
-	if len(failures) == 0 || (accepted > 0 && msg.Event != EventTest) {
+	return failures
+}
+
+// postOne posts body to one Alertmanager. The error of an authenticated
+// destination's refusal has the status only: a proxy in front may echo the
+// credential in its body, and a cut excerpt could keep a part that no mask
+// would recognize.
+func (s *AlertmanagerSender) postOne(ctx context.Context, dest *models.NotificationDestination, base string, header http.Header, body []byte) error {
+	answer, err := s.http.post(ctx, dest, base+alertmanagerAlertsPath, header, body)
+	if err != nil {
+		return err
+	}
+	if answer.ok() {
 		return nil
 	}
-	return Permanent(fmt.Errorf("alertmanager delivery failed: %w", joinFailures(failures)))
+	if dest.Secret != "" {
+		return answer.err("")
+	}
+	return answer.err(answer.body)
 }
 
 // joinFailures is one error for the failures at several URLs. A single
@@ -126,26 +200,11 @@ func alertmanagerAuthHeader(dest *models.NotificationDestination) http.Header {
 	return nil
 }
 
-// alertmanagerErrorMessage is the excerpt of an error body, with the
-// credential, and the encoded user:password of basic auth, masked in case a
-// proxy in front echoes it.
-func alertmanagerErrorMessage(body string, dest *models.NotificationDestination) string {
-	if dest.Secret == "" {
-		return body
-	}
-	body = strings.ReplaceAll(body, dest.Secret, "[credential]")
-	if dest.Config.Auth == models.AlertmanagerAuthBasic {
-		body = strings.ReplaceAll(body, base64.StdEncoding.EncodeToString([]byte(dest.Secret)), "[credential]")
-		if _, password, ok := strings.Cut(dest.Secret, ":"); ok && password != "" {
-			body = strings.ReplaceAll(body, password, "[credential]")
-		}
-	}
-	return body
-}
-
 // alertmanagerAlertOf renders msg as an Alertmanager alert. startsAt is the
 // start of the episode, the same for every send of it. endsAt is the resolve
-// time of a resolved message, and the end of a firing one's validity.
+// time of a resolved message, and the end of a firing one's validity. A test
+// alert is sent already resolved, starting and ending now, so Alertmanager
+// accepts and routes it but notifies no one.
 func alertmanagerAlertOf(extraLabels map[string]string, msg Message, now time.Time) (alertmanagerAlert, error) {
 	c := msg.Webhook
 	if c == nil || len(c.Instances) == 0 {
@@ -153,18 +212,22 @@ func alertmanagerAlertOf(extraLabels map[string]string, msg Message, now time.Ti
 	}
 	rule, instance := c.Alert, c.Instances[0]
 	alert := alertmanagerAlert{
-		Labels:      alertmanagerLabels(extraLabels, c),
+		Labels:      alertmanagerLabels(extraLabels, msg.Event, c),
 		Annotations: alertmanagerAnnotations(msg.Event, c),
 		StartsAt:    instance.TriggeredAt.UTC(),
 	}
-	if alert.StartsAt.IsZero() {
+	if alert.StartsAt.IsZero() || msg.Event == EventTest {
 		alert.StartsAt = now.UTC()
 	}
 	// Alertmanager rejects a generatorURL that is not an absolute URL.
 	if u, err := url.Parse(c.URL); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
 		alert.GeneratorURL = c.URL
 	}
-	if msg.Event == EventResolved {
+	switch msg.Event {
+	case EventTest:
+		alert.EndsAt = alert.StartsAt
+		return alert, nil
+	case EventResolved:
 		alert.EndsAt = now.UTC()
 		if instance.ResolvedAt != nil {
 			alert.EndsAt = instance.ResolvedAt.UTC()
@@ -186,27 +249,74 @@ func alertmanagerAlertOf(extraLabels map[string]string, msg Message, now time.Ti
 
 // alertmanagerLabels are the destination's labels, then the rule's labels
 // and the group values, each set overriding the one before, then severity and
-// alertname. A label without a value is left out, as Prometheus does.
-func alertmanagerLabels(extra map[string]string, c *WebhookContent) map[string]string {
+// alertname, then the logchef_ labels: the rule's ID and, for a grouped rule,
+// the group's hash, or logchef_test on a test. A label without a value is
+// left out, as Prometheus does.
+func alertmanagerLabels(extra map[string]string, event Event, c *WebhookContent) map[string]string {
 	group := c.Instances[0].Group
-	labels := make(map[string]string, len(extra)+len(c.Alert.Labels)+len(group)+2)
+	labels := make(map[string]string, len(extra)+len(c.Alert.Labels)+len(group)+4)
 	for _, set := range []map[string]string{extra, c.Alert.Labels, group} {
-		for _, name := range slices.Sorted(maps.Keys(set)) {
-			if key := alertmanagerLabelName(name); key != "" && set[name] != "" {
-				labels[key] = set[name]
-			}
-		}
+		copyPrometheusNames(labels, set)
 	}
 	if c.Severity != "" {
 		labels["severity"] = c.Severity
 	}
 	labels["alertname"] = c.Alert.Name
+	for name := range labels {
+		if strings.HasPrefix(name, alertmanagerReservedPrefix) {
+			delete(labels, name)
+		}
+	}
+	if event == EventTest {
+		labels[labelTest] = "true"
+	} else {
+		labels[labelRuleID] = strconv.FormatInt(c.Alert.ID, 10)
+	}
+	if len(group) > 0 {
+		labels[labelGroup] = groupHash(group)
+	}
 	return labels
+}
+
+// groupHash is a short stable hash of a group's values.
+func groupHash(group map[string]string) string {
+	h := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(group)) {
+		// Length prefixes keep "a=b,c" and "a=b" "c" apart.
+		fmt.Fprintf(h, "%d:%s%d:%s", len(name), name, len(group[name]), group[name])
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// copyPrometheusNames copies the entries of src with a value into dst under
+// Prometheus label names. A name already valid wins over another that only
+// becomes it, so runbook_url beats runbook.url whatever the order.
+func copyPrometheusNames(dst, src map[string]string) {
+	var renamed []string
+	for _, name := range slices.Sorted(maps.Keys(src)) {
+		if src[name] == "" {
+			continue
+		}
+		if key := alertmanagerLabelName(name); key != name {
+			renamed = append(renamed, name)
+		}
+	}
+	for _, name := range renamed {
+		if key := alertmanagerLabelName(name); key != "" {
+			dst[key] = src[name]
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(src)) {
+		if src[name] != "" && alertmanagerLabelName(name) == name && name != "" {
+			dst[name] = src[name]
+		}
+	}
 }
 
 // alertmanagerAnnotations are a summary, the description, value, threshold
 // and source, then the rule's own annotations, such as a summary or a
-// runbook_url, which win.
+// runbook_url, which win. Annotation names follow the label name rules,
+// which Alertmanager applies to both unless it runs in UTF-8 mode.
 func alertmanagerAnnotations(event Event, c *WebhookContent) map[string]string {
 	rule, instance := c.Alert, c.Instances[0]
 	name := rule.Name
@@ -221,6 +331,8 @@ func alertmanagerAnnotations(event Event, c *WebhookContent) map[string]string {
 		annotations["value"] = value
 	}
 	switch {
+	case event == EventTest:
+		annotations["summary"] = name + ": test from Logchef, sent resolved so it notifies no one"
 	case event == EventResolved && value != "":
 		annotations["summary"] = fmt.Sprintf("%s: resolved, value %s", name, value)
 	case event == EventResolved:
@@ -236,7 +348,7 @@ func alertmanagerAnnotations(event Event, c *WebhookContent) map[string]string {
 	if rule.SourceName != "" {
 		annotations["source"] = rule.SourceName
 	}
-	maps.Copy(annotations, rule.Annotations)
+	copyPrometheusNames(annotations, rule.Annotations)
 	return annotations
 }
 

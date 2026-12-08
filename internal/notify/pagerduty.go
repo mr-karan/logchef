@@ -42,7 +42,7 @@ func (s *PagerDutySender) Send(ctx context.Context, dest *models.NotificationDes
 	if err != nil {
 		return Permanent(fmt.Errorf("pagerduty delivery failed: %w", err))
 	}
-	answer, err := s.http.post(ctx, dest.Name, s.url, nil, body)
+	answer, err := s.http.post(ctx, dest, s.url, nil, body)
 	if err == nil && !answer.ok() {
 		message := pagerDutyErrorMessage(answer.body, dest.Secret)
 		s.logger.Warn("pagerduty delivery failed", "destination", dest.Name, "status", answer.status, "pagerduty_error", message)

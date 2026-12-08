@@ -361,6 +361,8 @@ func outcome(attempts int, err error) models.DeliveryOutcome {
 	switch {
 	case err == nil:
 		return models.DeliveryOutcome{Status: models.DeliverySent}
+	case isPartial(err):
+		return models.DeliveryOutcome{Status: models.DeliverySent, Error: BoundedError(err)}
 	case errors.Is(err, ErrOutcomeUnknown):
 		return models.DeliveryOutcome{Status: models.DeliveryUnknown, Error: BoundedError(err)}
 	case IsPermanent(err), attempts >= maxAttempts:
