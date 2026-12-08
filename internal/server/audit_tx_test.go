@@ -680,9 +680,6 @@ var auditBestEffortRoutes = []auditExemption{
 	{http.MethodPost, teamSourcePrefix + "/logs/export", "stores log.export before the stream starts (RecordOrFail)"},
 	{http.MethodPost, teamSourcePrefix + "/exports", "stores log.export with the job in one transaction"},
 	{http.MethodGet, teamSourcePrefix + "/exports/:exportID/download", "reads an export"},
-	{http.MethodPost, "/api/v1/admin/sources", pendingTxAudit},
-	{http.MethodPut, "/api/v1/admin/sources/:sourceID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/admin/sources/:sourceID", pendingTxAudit},
 	{http.MethodPost, "/api/v1/oauth/requests/:requestID/decision", pendingTxAudit},
 	{http.MethodDelete, "/api/v1/me/connected-apps/:grantID", pendingTxAudit},
 }

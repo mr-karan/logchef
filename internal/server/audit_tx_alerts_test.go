@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -106,8 +108,35 @@ func reportPath(r *models.Report, rest string) string {
 	return fmt.Sprintf("/api/v1/reports/%d%s", r.ID, rest)
 }
 
+// vlBackend is a VictoriaLogs stand-in that answers every request.
+func vlBackend(t *testing.T) string {
+	t.Helper()
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"values":[]}`)
+	}))
+	t.Cleanup(backend.Close)
+	return backend.URL
+}
+
+func vlSourceBody(name, baseURL string) string {
+	return fmt.Sprintf(`{"name":%q,"source_type":"victorialogs","meta_ts_field":"_time","connection":{"base_url":%q}}`, name, baseURL)
+}
+
+func mkVLSource(t *testing.T, e *auditRouteEnv) *models.Source {
+	t.Helper()
+	var req models.CreateSourceRequest
+	if err := json.Unmarshal([]byte(vlSourceBody("vl", vlBackend(t))), &req); err != nil {
+		t.Fatal(err)
+	}
+	src, err := core.CreateSourceFromRequest(context.Background(), e.s.datasources, &req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return src
+}
+
 // alertAndSourceCases covers alerts, manual resolution, silences,
-// notification destinations and reports.
+// notification destinations, reports and sources.
 var alertAndSourceCases = []txAuditCase{
 	{
 		name: "alert create", route: "POST /api/v1/alerts/", action: string(audit.AlertCreate), status: http.StatusCreated, state: dbState,
@@ -258,6 +287,26 @@ var alertAndSourceCases = []txAuditCase{
 			return txAuditRequest{http.MethodDelete, reportPath(r, "/recipients/me"), "", e.cookie}
 		},
 	},
+	{
+		name: "source create", route: "POST /api/v1/admin/sources", action: string(audit.SourceCreate), status: http.StatusCreated, state: dbState,
+		setup: func(t *testing.T, e *auditRouteEnv) txAuditRequest {
+			return txAuditRequest{http.MethodPost, adminPath("/sources"), vlSourceBody("vl-new", vlBackend(t)), e.cookie}
+		},
+	},
+	{
+		name: "source update", route: "PUT /api/v1/admin/sources/:sourceID", action: string(audit.SourceUpdate), status: http.StatusOK, state: dbState,
+		setup: func(t *testing.T, e *auditRouteEnv) txAuditRequest {
+			src := mkVLSource(t, e)
+			return txAuditRequest{http.MethodPut, adminPath("/sources/%d", src.ID), `{"description":"changed"}`, e.cookie}
+		},
+	},
+	{
+		name: "source delete", route: "DELETE /api/v1/admin/sources/:sourceID", action: string(audit.SourceDelete), status: http.StatusOK, state: dbState,
+		setup: func(t *testing.T, e *auditRouteEnv) txAuditRequest {
+			src := mkVLSource(t, e)
+			return txAuditRequest{http.MethodDelete, adminPath("/sources/%d", src.ID), "", e.cookie}
+		},
+	},
 }
 
 // TestAlertAndSourceRoutesRollBackWithTheirAuditEvent: an audit insert that
@@ -265,4 +314,17 @@ var alertAndSourceCases = []txAuditCase{
 func TestAlertAndSourceRoutesRollBackWithTheirAuditEvent(t *testing.T) {
 	t.Parallel()
 	runTxAuditCases(t, alertAndSourceCases)
+}
+
+// A source delete that rolls back for its audit event keeps its provider
+// entry, so the source still answers.
+func TestRolledBackSourceDeleteKeepsProvider(t *testing.T) {
+	t.Parallel()
+	e, faults := newFaultyAuditEnv(t, newServerTestDB(t))
+	src := mkVLSource(t, e)
+	faults.arm(auditFault{tx: true, action: string(audit.SourceDelete)})
+	wantStatus(t, e.do(http.MethodDelete, adminPath("/sources/%d", src.ID), "", e.cookie), http.StatusServiceUnavailable)
+	if _, err := e.s.datasources.GetSourceSchema(context.Background(), src.ID); err != nil {
+		t.Errorf("source after the rolled-back delete: %v", err)
+	}
 }

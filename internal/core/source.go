@@ -78,9 +78,10 @@ func GetSource(ctx context.Context, ds *datasource.Service, id models.SourceID) 
 }
 
 // UpdateSource updates an existing source through the datasource service and
-// returns it before and after the write.
-func UpdateSource(ctx context.Context, ds *datasource.Service, id models.SourceID, req *models.UpdateSourceRequest) (before, after *models.Source, err error) {
-	before, after, err = ds.UpdateSource(ctx, id, req)
+// returns it before and after the write. record, when set, runs last in the
+// transaction of the write.
+func UpdateSource(ctx context.Context, ds *datasource.Service, id models.SourceID, req *models.UpdateSourceRequest, record func(tx store.StoreOps, before, after *models.Source) error) (before, after *models.Source, err error) {
+	before, after, err = ds.UpdateSource(ctx, id, req, record)
 	if err != nil {
 		return nil, nil, normalizeDatasourceError(err)
 	}
@@ -88,9 +89,10 @@ func UpdateSource(ctx context.Context, ds *datasource.Service, id models.SourceI
 }
 
 // DeleteSource removes a source and its provider state, and returns the
-// deleted source.
-func DeleteSource(ctx context.Context, ds *datasource.Service, id models.SourceID) (*models.Source, error) {
-	deleted, err := ds.DeleteSource(ctx, id)
+// deleted source. record, when set, runs last in the transaction of the
+// delete.
+func DeleteSource(ctx context.Context, ds *datasource.Service, id models.SourceID, record func(tx store.StoreOps, deleted *models.Source) error) (*models.Source, error) {
+	deleted, err := ds.DeleteSource(ctx, id, record)
 	if err != nil {
 		if errors.Is(err, models.ErrNotFound) {
 			return nil, ErrSourceNotFound

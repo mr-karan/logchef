@@ -120,7 +120,12 @@ func (s *Service) InitializeSource(ctx context.Context, source *models.Source) e
 	return provider.InitializeSource(ctx, source)
 }
 
-func (s *Service) CreateSource(ctx context.Context, req *models.CreateSourceRequest) (*models.Source, error) {
+// CreateSource stores the source from req and adds it to its provider. The
+// row, the provider entry and record, when set, share one transaction: a
+// failure in any of them, the audit event included, leaves neither the row
+// nor the entry. The provider entry is built from the request alone, with
+// no backend I/O, so the transaction holds no lock across the network.
+func (s *Service) CreateSource(ctx context.Context, req *models.CreateSourceRequest, record func(tx store.StoreOps, created *models.Source) error) (*models.Source, error) {
 	if req == nil {
 		return nil, fmt.Errorf("create source request is required")
 	}
@@ -135,32 +140,35 @@ func (s *Service) CreateSource(ctx context.Context, req *models.CreateSourceRequ
 		return nil, err
 	}
 
-	existingSource, err := s.db.GetSourceByIdentityKey(ctx, source.IdentityKey)
-	if err == nil && existingSource != nil {
-		return nil, fmt.Errorf("source identity %q already exists (ID: %d): %w", source.IdentityKey, existingSource.ID, ErrSourceAlreadyExists)
-	}
-	if err != nil && !errors.Is(err, models.ErrNotFound) {
-		return nil, fmt.Errorf("check existing source identity: %w", err)
-	}
-
-	if err := s.db.CreateSource(ctx, source); err != nil {
-		return nil, fmt.Errorf("save source configuration: %w", err)
-	}
-
-	if err := provider.InitializeSource(ctx, source); err != nil {
-		if delErr := s.db.DeleteSource(ctx, source.ID); delErr != nil {
-			s.log.Error("failed to rollback datasource after initialization error",
-				"source_id", source.ID,
-				"delete_error", delErr,
-			)
+	err = s.db.WithTx(ctx, func(tx store.StoreOps) error {
+		existingSource, err := tx.GetSourceByIdentityKey(ctx, source.IdentityKey)
+		if err == nil && existingSource != nil {
+			return fmt.Errorf("source identity %q already exists (ID: %d): %w", source.IdentityKey, existingSource.ID, ErrSourceAlreadyExists)
 		}
-		// InitializeSource may have cached the connection in the provider's map
-		// before failing; drop it so a rolled-back source leaves no live entry.
-		if rmErr := provider.RemoveSource(source.ID); rmErr != nil {
-			s.log.Warn("failed to remove cached provider entry after rollback",
-				"source_id", source.ID, "error", rmErr)
+		if err != nil && !errors.Is(err, models.ErrNotFound) {
+			return fmt.Errorf("check existing source identity: %w", err)
 		}
-		return nil, fmt.Errorf("initialize source: %w", err)
+		if err := tx.CreateSource(ctx, source); err != nil {
+			return fmt.Errorf("save source configuration: %w", err)
+		}
+		if err := provider.InitializeSource(ctx, source); err != nil {
+			return fmt.Errorf("initialize source: %w", err)
+		}
+		if record != nil {
+			return record(tx, source)
+		}
+		return nil
+	})
+	if err != nil {
+		// InitializeSource may have cached the connection before a later
+		// step failed; a rolled-back source leaves no live entry.
+		if source.ID != 0 {
+			if rmErr := provider.RemoveSource(source.ID); rmErr != nil {
+				s.log.Warn("failed to remove cached provider entry after rollback",
+					"source_id", source.ID, "error", rmErr)
+			}
+		}
+		return nil, err
 	}
 
 	if err := s.ApplySourceMetadata(source); err != nil {
