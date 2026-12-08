@@ -94,18 +94,24 @@ linters:
               desc: "RFC 0008: Logchef ships as one Go binary and runs no browser. Reports render HTML on the server."
             - pkg: github.com/playwright-community/playwright-go
               desc: "RFC 0008: Logchef ships as one Go binary and runs no browser. Reports render HTML on the server."
-        # Concrete metadata store implementations are wired only in internal/app.
-        # Every other production package depends on internal/store interfaces.
-        concrete-stores:
+        # Concrete metadata store implementations are wired only in internal/app,
+        # and each backend tree may import only its own packages (never the other backend).
+        concrete-sqlite-store:
           files:
             - "$all"
             - "!$test"
             - "!**/internal/app/**"
             - "!**/internal/store/sqlite/**"
-            - "!**/internal/store/postgres/**"
           deny:
             - pkg: github.com/mr-karan/logchef/internal/store/sqlite
               desc: depend on internal/store interfaces; only internal/app wires concrete stores
+        concrete-postgres-store:
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/internal/app/**"
+            - "!**/internal/store/postgres/**"
+          deny:
             - pkg: github.com/mr-karan/logchef/internal/store/postgres
               desc: depend on internal/store interfaces; only internal/app wires concrete stores
         # Lower layers must never reach upward into HTTP handlers.
