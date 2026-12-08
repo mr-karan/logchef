@@ -106,21 +106,12 @@ func TestIsTimeoutError(t *testing.T) {
 
 // TestIsTimeoutError_LiveDeadlineExceeded proves the classifier fires against
 // a real driver round-trip, not just a hand-built error value: it opens a
-// client against the local dev ClickHouse and issues a query with an
+// client against LOGCHEF_TEST_CLICKHOUSE_ADDR and issues a query with an
 // impossibly small context timeout, then asserts the resulting error
 // classifies as a timeout.
-//
-// Skips (rather than fails) if no ClickHouse is reachable at 127.0.0.1:9000,
-// so it doesn't break CI environments without the dev stack running.
 func TestIsTimeoutError_LiveDeadlineExceeded(t *testing.T) {
-	conn, err := net.DialTimeout("tcp", "127.0.0.1:9000", 500*time.Millisecond)
-	if err != nil {
-		t.Skipf("no ClickHouse reachable at 127.0.0.1:9000, skipping live test: %v", err)
-	}
-	conn.Close()
-
 	opts := &clickhouse.Options{
-		Addr: []string{"127.0.0.1:9000"},
+		Addr: []string{testClickHouseAddr(t)},
 		Auth: clickhouse.Auth{
 			Database: "default",
 		},

@@ -95,7 +95,13 @@ jobs:
       - name: Integration tests (VictoriaLogs)
         run: go test ./internal/victorialogs/ -run Integration -v
       - name: Alert conditions against VictoriaLogs
-        run: go test ./internal/alerts/ -run '^TestLogchefQLConditionVictoriaLogs$' -v
+        run: go test ./internal/alerts/ -run '^(TestLogchefQLConditionVictoriaLogs|TestGroupedRuleVictoriaLogs)$' -v
+      # The test job runs the rest of these packages; these are the tests that
+      # skip there for lack of a VictoriaLogs URL. Add new ones here.
+      - name: Escaping and server responses against VictoriaLogs
+        run: >-
+          go test -race -gcflags='modernc.org/...=-d=checkptr=0' ./internal/logchefql ./internal/core ./internal/server -count=1 -v
+          -run '^(TestLogchefQLIdentifiersAndValuesRoundTripVictoriaLogs|TestPreparedQueriesRoundTripVictoriaLogs|TestVictoriaLogsQueryFailureResponse)$'
 
   # The Loki provider integration tests (RFC 0011) run against the dev stack's
   # config (auth_enabled, filesystem storage). The image is distroless, so the
@@ -189,15 +195,17 @@ jobs:
           docker exec "$c" clickhouse-client --query 'SYSTEM RELOAD CONFIG'
           test "$(docker exec "$c" clickhouse-client --query "SELECT count() FROM system.clusters WHERE cluster = 'logchef_two_shards'")" = 2
       - name: Query, schema, and lifecycle compatibility
-        run: go test -race ./internal/clickhouse ./internal/datasource ./internal/logchefql ./internal/advisor ./internal/core -count=1
+        run: go test -race ./internal/clickhouse ./internal/datasource ./internal/logchefql ./internal/advisor ./internal/core ./internal/template -count=1
       - name: Alert conditions against ClickHouse
-        run: go test -race ./internal/alerts -count=1 -run '^TestLogchefQLConditionClickHouse$'
+        run: >-
+          go test -race ./internal/alerts -count=1 -v
+          -run '^(TestLogchefQLConditionClickHouse|TestManagerEvaluatesNumericTypesClickHouse|TestManagerStopCancelsClickHouseQuery|TestGroupedRuleClickHouse|TestLiveEvaluationCancellationHistory)$'
       # The test job runs the rest of internal/server; these are the tests that
       # skip there for lack of a ClickHouse address. Add new ones here.
       - name: Server responses against ClickHouse
         run: >-
-          go test -race -gcflags='modernc.org/...=-d=checkptr=0' ./internal/server -count=1
-          -run '^(TestClickHouseQueryFailureResponses|TestClickHouseResourceFailureResponses|TestClickHousePreviewClientDisconnect|TestClickHousePreviewContextCancellation|TestExportQueriesClickHouse|TestExportJobCancelledAtShutdown|TestViewActivityCapResponseClickHouse|TestClickHouseFieldValuesWithoutQueryLanguage)$'
+          go test -race -gcflags='modernc.org/...=-d=checkptr=0' ./internal/server -count=1 -v
+          -run '^(TestClickHouseQueryFailureResponses|TestClickHouseResourceFailureResponses|TestClickHousePreviewClientDisconnect|TestClickHousePreviewContextCancellation|TestExportQueriesClickHouse|TestExportJobCancelledAtShutdown|TestViewActivityCapResponseClickHouse|TestClickHouseFieldValuesWithoutQueryLanguage|TestAuditExportCompleteCountsRows)$'
 
   lint:
     runs-on: ubuntu-latest
