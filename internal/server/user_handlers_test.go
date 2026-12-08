@@ -524,3 +524,97 @@ func TestAdminListAllTeamMembershipsHTTP(t *testing.T) {
 		}
 	})
 }
+
+// TestServiceAccountLifecycleHTTP drives the admin service-account routes in
+// order: create and list the account, issue, list and revoke a token, join
+// and leave a team, and delete the account. A human user is not a service
+// account to any of them.
+func TestServiceAccountLifecycleHTTP(t *testing.T) {
+	s := newAuthzTestServer(t)
+	admin := mkTestUser(t, s.store, "admin@example.com", models.UserRoleAdmin)
+	team, _ := mkTestTeam(t, s.store, "bots", admin)
+	cookie := sessionCookie(t, s.store, admin)
+	call := func(method, path, body string, want int, data any) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookie)
+		resp, err := doTest(s.app, req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		var envelope struct {
+			Data    json.RawMessage `json:"data"`
+			Message string          `json:"message"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+			t.Fatalf("%s %s: decode: %v", method, path, err)
+		}
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s = %d (%q), want %d", method, path, resp.StatusCode, envelope.Message, want)
+		}
+		if data != nil {
+			if err := json.Unmarshal(envelope.Data, data); err != nil {
+				t.Fatalf("%s %s: data %s: %v", method, path, envelope.Data, err)
+			}
+		}
+	}
+	listAccounts := func() []models.UserID {
+		var accounts []models.User
+		call(http.MethodGet, "/api/v1/admin/service-accounts", "", http.StatusOK, &accounts)
+		ids := make([]models.UserID, 0, len(accounts))
+		for _, a := range accounts {
+			ids = append(ids, a.ID)
+		}
+		return ids
+	}
+
+	var account models.User
+	call(http.MethodPost, "/api/v1/admin/service-accounts", `{"name":"Deploy bot"}`, http.StatusCreated, &account)
+	if ids := listAccounts(); !slices.Equal(ids, []models.UserID{account.ID}) {
+		t.Fatalf("service accounts = %v, want only %d", ids, account.ID)
+	}
+	base := fmt.Sprintf("/api/v1/admin/service-accounts/%d", account.ID)
+
+	var created models.CreateAPITokenResponse
+	call(http.MethodPost, base+"/tokens", `{"name":"deploy","scopes":["logs:read"]}`, http.StatusCreated, &created)
+	var tokens []models.APIToken
+	call(http.MethodGet, base+"/tokens", "", http.StatusOK, &tokens)
+	if len(tokens) != 1 || tokens[0].ID != created.APIToken.ID || tokens[0].Name != "deploy" {
+		t.Fatalf("service account tokens = %+v, want the deploy token", tokens)
+	}
+	apiToken(t, s, admin, models.TokenScopeLogsRead)
+	call(http.MethodGet, "/api/v1/me/tokens", "", http.StatusOK, &tokens)
+	if len(tokens) != 1 || tokens[0].Name != "authz" {
+		t.Errorf("the admin's own tokens = %+v, want only the admin's authz token", tokens)
+	}
+
+	var teams []models.UserTeamDetails
+	call(http.MethodPost, base+"/teams", fmt.Sprintf(`{"team_id":%d}`, team.ID), http.StatusCreated, nil)
+	call(http.MethodPost, base+"/teams", `{"team_id":999999}`, http.StatusNotFound, nil)
+	call(http.MethodGet, base+"/teams", "", http.StatusOK, &teams)
+	if len(teams) != 1 || teams[0].ID != team.ID || teams[0].Role != models.TeamRoleMember {
+		t.Fatalf("service account teams = %+v, want member of %d", teams, team.ID)
+	}
+	call(http.MethodDelete, fmt.Sprintf("%s/teams/%d", base, team.ID), "", http.StatusOK, nil)
+	call(http.MethodGet, base+"/teams", "", http.StatusOK, &teams)
+	if len(teams) != 0 {
+		t.Fatalf("service account teams after removal = %+v, want none", teams)
+	}
+
+	tokenPath := fmt.Sprintf("%s/tokens/%d", base, created.APIToken.ID)
+	call(http.MethodDelete, tokenPath, "", http.StatusOK, nil)
+	call(http.MethodDelete, tokenPath, "", http.StatusNotFound, nil)
+	call(http.MethodGet, base+"/tokens", "", http.StatusOK, &tokens)
+	if len(tokens) != 0 {
+		t.Fatalf("service account tokens after revoke = %+v, want none", tokens)
+	}
+
+	call(http.MethodDelete, fmt.Sprintf("/api/v1/admin/service-accounts/%d", admin.ID), "", http.StatusNotFound, nil)
+	call(http.MethodDelete, base, "", http.StatusOK, nil)
+	call(http.MethodDelete, base, "", http.StatusNotFound, nil)
+	if ids := listAccounts(); len(ids) != 0 {
+		t.Fatalf("service accounts after delete = %v, want none", ids)
+	}
+}

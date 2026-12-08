@@ -129,6 +129,46 @@ func TestFiringEpisodeTracksValue(t *testing.T) {
 	}
 }
 
+// TestAdoptedLegacyEpisodeDoesNotRenotify: a firing episode recorded before
+// alert instances existed has an open history row and no instance. The first
+// tick after the upgrade adopts it as already notified, so a rule that still
+// fires sends nothing, and the resolve that follows closes the same episode
+// and sends its notification.
+func TestAdoptedLegacyEpisodeDoesNotRenotify(t *testing.T) {
+	db, alert, logger := newManagerTestAlert(t)
+	ctx := t.Context()
+	value := 12.0
+	legacy, err := db.InsertAlertHistory(ctx, alert.ID, "", nil, models.AlertStatusTriggered, &value, "fired before the upgrade", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := recordQueue(t, db, alert)
+	m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 100}})
+
+	if err := m.handleTriggered(ctx, alert, 15); err != nil {
+		t.Fatal(err)
+	}
+	if sent := queue.take(); len(sent) != 0 {
+		t.Fatalf("a still-firing adopted episode queued %+v, want nothing", sent)
+	}
+	instances, err := db.ListAlertInstances(ctx, alert.ID)
+	if err != nil || len(instances) != 1 || !instances[0].Notified || instances[0].HistoryID == nil || *instances[0].HistoryID != legacy.ID {
+		t.Fatalf("instances = %+v, %v; want the legacy episode adopted as notified", instances, err)
+	}
+
+	if err := m.handleResolved(ctx, alert, 3); err != nil {
+		t.Fatal(err)
+	}
+	sent := queue.take()
+	if len(sent) != 1 || sent[0].Status != models.AlertStatusResolved {
+		t.Fatalf("notifications after the resolve = %+v, want one resolved", sent)
+	}
+	history, err := db.ListAlertHistory(ctx, alert.ID, 10)
+	if err != nil || len(history) != 1 || history[0].ID != legacy.ID || history[0].Status != models.AlertStatusResolved {
+		t.Fatalf("history = %+v, %v; want the legacy row resolved", history, err)
+	}
+}
+
 // TestEditDuringFailedEvaluationRecordsNothing: a query that fails after the
 // rule was edited writes no error row and leaves last_evaluated_at alone, so
 // the edited rule is due at the next cycle.

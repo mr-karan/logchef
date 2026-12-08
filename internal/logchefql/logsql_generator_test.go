@@ -47,6 +47,17 @@ func TestTranslateToLogsQL(t *testing.T) {
 		}
 	})
 
+	t.Run("keeps a grouped or together under and", func(t *testing.T) {
+		result := TranslateToLogsQL(`(level = "error" or level = "warn") and service = "api"`, nil)
+		if !result.Valid {
+			t.Fatalf("expected valid result, got error: %v", result.Error)
+		}
+		expected := `(((level:="error") OR (level:="warn"))) AND (service:="api")`
+		if result.Query != expected {
+			t.Fatalf("expected %q, got %q", expected, result.Query)
+		}
+	})
+
 	t.Run("translates numeric comparisons", func(t *testing.T) {
 		result := TranslateToLogsQL(`status >= 500 and status < 600`, nil)
 		if !result.Valid {

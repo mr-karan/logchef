@@ -55,6 +55,7 @@ func TestTranslateToLogQL(t *testing.T) {
 		{"number before a closing parenthesis", `(x=42 or y="a") and z="b"`, base, `{service_name=~".+"} | (y="a" or x=42) and z="b" | __error__=""`},
 		{"or of stream labels is not hoisted", `app="x" or app="y"`, base, `{service_name=~".+"} | app="x" or app="y"`},
 		{"grouped or and a field", `(a="x" or b="y") and c!="z"`, base, `{service_name=~".+"} | (a="x" or b="y") and c!="z"`},
+		{"doubled parentheses around an or", `((a="x" or b="y")) and c!="z"`, base, `{service_name=~".+"} | (a="x" or b="y") and c!="z"`},
 		{"grouped or and a hoisted stream label", `(a="x" or b="y") and c!="z"`, withC, `{service_name=~".+", c!="z"} | (a="x" or b="y")`},
 		{"and binds tighter than or", `a="x" and b="y" or c="z"`, base, `{service_name=~".+"} | a="x" and b="y" or c="z"`},
 		{"nested and under an or keeps its parentheses", `a="x" or (b="y" and c="z")`, base, `{service_name=~".+"} | a="x" or (b="y" and c="z")`},
