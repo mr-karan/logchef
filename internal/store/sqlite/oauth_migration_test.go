@@ -31,6 +31,29 @@ func TestOAuthMigrationUpDown(t *testing.T) {
 	assertOAuthMigrationRoundTrip(t, db)
 }
 
+// TestOAuthMigrationKeepsUsersAndSources applies and reverts 000033 on a
+// v32 database that holds users and sources, and checks that both survive.
+func TestOAuthMigrationKeepsUsersAndSources(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "oauth-populated.db"))
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer db.Close()
+	if err := newMigrator(t, db).Migrate(oauthMigrationVersion - 1); err != nil {
+		t.Fatalf("migrate to v%d: %v", oauthMigrationVersion-1, err)
+	}
+	mustExec(t, db, `INSERT INTO users (id, email, full_name, role, status) VALUES (1, 'a@test.dev', 'A', 'admin', 'active'), (2, 'b@test.dev', 'B', 'member', 'active')`)
+	mustExec(t, db, `INSERT INTO sources (id, name, _meta_is_auto_created, connection_config, identity_key) VALUES (1, 'one', 0, '{}', 'one'), (2, 'two', 0, '{}', 'two')`)
+
+	assertOAuthMigrationRoundTrip(t, db)
+	if got := countRows(t, db, "users"); got != 2 {
+		t.Errorf("users = %d after round trip, want 2", got)
+	}
+	if got := countRows(t, db, "sources"); got != 2 {
+		t.Errorf("sources = %d after round trip, want 2", got)
+	}
+}
+
 func assertOAuthMigrationRoundTrip(t *testing.T, db *sql.DB) {
 	t.Helper()
 	m := newMigrator(t, db)
