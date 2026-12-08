@@ -1,0 +1,838 @@
+{
+  "cases": [
+    {
+      "name": "simple_equals",
+      "query": "level=\"error\"",
+      "fields_used": [
+        "level"
+      ],
+      "all_fields": [
+        {
+          "name": "level",
+          "base_name": "level"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "level",
+          "operator": "=",
+          "value": "error",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "level"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "repeated_field_range",
+      "query": "status>=500 and status<600",
+      "fields_used": [
+        "status"
+      ],
+      "all_fields": [
+        {
+          "name": "status",
+          "base_name": "status"
+        },
+        {
+          "name": "status",
+          "base_name": "status"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "status",
+          "operator": ">=",
+          "value": "500",
+          "is_regex": false
+        },
+        {
+          "field": "status",
+          "operator": "<",
+          "value": "600",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "status"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "case_insensitive_and",
+      "query": "level=\"error\" AND service=\"api\"",
+      "fields_used": [
+        "level",
+        "service"
+      ],
+      "all_fields": [
+        {
+          "name": "level",
+          "base_name": "level"
+        },
+        {
+          "name": "service",
+          "base_name": "service"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "level",
+          "operator": "=",
+          "value": "error",
+          "is_regex": false
+        },
+        {
+          "field": "service",
+          "operator": "=",
+          "value": "api",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "level",
+        "service"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "top_level_or",
+      "query": "service=\"api\" or service=\"worker\"",
+      "fields_used": [
+        "service"
+      ],
+      "all_fields": [
+        {
+          "name": "service",
+          "base_name": "service"
+        },
+        {
+          "name": "service",
+          "base_name": "service"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "service",
+          "operator": "=",
+          "value": "api",
+          "is_regex": false
+        },
+        {
+          "field": "service",
+          "operator": "=",
+          "value": "worker",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [],
+      "has_pipe": false
+    },
+    {
+      "name": "top_level_or_with_and_precedence",
+      "query": "service=\"api\" OR service=\"worker\" and level=\"error\"",
+      "fields_used": [
+        "service",
+        "level"
+      ],
+      "all_fields": [
+        {
+          "name": "service",
+          "base_name": "service"
+        },
+        {
+          "name": "service",
+          "base_name": "service"
+        },
+        {
+          "name": "level",
+          "base_name": "level"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "service",
+          "operator": "=",
+          "value": "api",
+          "is_regex": false
+        },
+        {
+          "field": "service",
+          "operator": "=",
+          "value": "worker",
+          "is_regex": false
+        },
+        {
+          "field": "level",
+          "operator": "=",
+          "value": "error",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [],
+      "has_pipe": false
+    },
+    {
+      "name": "grouped_or_with_top_level_and",
+      "query": "(service=\"api\" or service=\"worker\") and level=\"error\"",
+      "fields_used": [
+        "service",
+        "level"
+      ],
+      "all_fields": [
+        {
+          "name": "service",
+          "base_name": "service"
+        },
+        {
+          "name": "service",
+          "base_name": "service"
+        },
+        {
+          "name": "level",
+          "base_name": "level"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "service",
+          "operator": "=",
+          "value": "api",
+          "is_regex": false
+        },
+        {
+          "field": "service",
+          "operator": "=",
+          "value": "worker",
+          "is_regex": false
+        },
+        {
+          "field": "level",
+          "operator": "=",
+          "value": "error",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "level"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "nested_parens_with_top_level_and",
+      "query": "((env=\"prod\" and status>=500) or level=\"fatal\") and service!=\"canary\"",
+      "fields_used": [
+        "env",
+        "status",
+        "level",
+        "service"
+      ],
+      "all_fields": [
+        {
+          "name": "env",
+          "base_name": "env"
+        },
+        {
+          "name": "status",
+          "base_name": "status"
+        },
+        {
+          "name": "level",
+          "base_name": "level"
+        },
+        {
+          "name": "service",
+          "base_name": "service"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "env",
+          "operator": "=",
+          "value": "prod",
+          "is_regex": false
+        },
+        {
+          "field": "status",
+          "operator": ">=",
+          "value": "500",
+          "is_regex": false
+        },
+        {
+          "field": "level",
+          "operator": "=",
+          "value": "fatal",
+          "is_regex": false
+        },
+        {
+          "field": "service",
+          "operator": "!=",
+          "value": "canary",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "service"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "quoted_nested_double",
+      "query": "resource.\"service.name\"=\"checkout\" and level=\"error\"",
+      "fields_used": [
+        "resource",
+        "level"
+      ],
+      "all_fields": [
+        {
+          "name": "resource.service.name",
+          "base_name": "resource"
+        },
+        {
+          "name": "level",
+          "base_name": "level"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "resource.service.name",
+          "operator": "=",
+          "value": "checkout",
+          "is_regex": false
+        },
+        {
+          "field": "level",
+          "operator": "=",
+          "value": "error",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "level"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "quoted_nested_single",
+      "query": "attributes.'http.status_code'>=500 and env=\"prod\"",
+      "fields_used": [
+        "attributes",
+        "env"
+      ],
+      "all_fields": [
+        {
+          "name": "attributes.http.status_code",
+          "base_name": "attributes"
+        },
+        {
+          "name": "env",
+          "base_name": "env"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "attributes.http.status_code",
+          "operator": ">=",
+          "value": "500",
+          "is_regex": false
+        },
+        {
+          "field": "env",
+          "operator": "=",
+          "value": "prod",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "env"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "deep_quoted_path",
+      "query": "body.\"user.meta\".region=\"us-east-1\"",
+      "fields_used": [
+        "body"
+      ],
+      "all_fields": [
+        {
+          "name": "body.user.meta.region",
+          "base_name": "body"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "body.user.meta.region",
+          "operator": "=",
+          "value": "us-east-1",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [],
+      "has_pipe": false
+    },
+    {
+      "name": "quoted_top_level_hyphen",
+      "query": "\"service-name\"=\"api\" and level=\"warn\"",
+      "fields_used": [
+        "service-name",
+        "level"
+      ],
+      "all_fields": [
+        {
+          "name": "service-name",
+          "base_name": "service-name"
+        },
+        {
+          "name": "level",
+          "base_name": "level"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "service-name",
+          "operator": "=",
+          "value": "api",
+          "is_regex": false
+        },
+        {
+          "field": "level",
+          "operator": "=",
+          "value": "warn",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "service-name",
+        "level"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "at_prefixed_field",
+      "query": "@timestamp>\"2025-01-01T00:00:00Z\" and @metadata.env=\"prod\"",
+      "fields_used": [
+        "@timestamp",
+        "@metadata"
+      ],
+      "all_fields": [
+        {
+          "name": "@timestamp",
+          "base_name": "@timestamp"
+        },
+        {
+          "name": "@metadata.env",
+          "base_name": "@metadata"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "@timestamp",
+          "operator": ">",
+          "value": "2025-01-01T00:00:00Z",
+          "is_regex": false
+        },
+        {
+          "field": "@metadata.env",
+          "operator": "=",
+          "value": "prod",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "@timestamp"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "escaped_double_quotes_and_backslash",
+      "query": "msg=\"a\\\"b\\\\c'd\" and level=\"error\"",
+      "fields_used": [
+        "msg",
+        "level"
+      ],
+      "all_fields": [
+        {
+          "name": "msg",
+          "base_name": "msg"
+        },
+        {
+          "name": "level",
+          "base_name": "level"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "msg",
+          "operator": "=",
+          "value": "a\"b\\c'd",
+          "is_regex": false
+        },
+        {
+          "field": "level",
+          "operator": "=",
+          "value": "error",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "msg",
+        "level"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "escaped_single_quotes",
+      "query": "msg='it\\'s \"ok\"' and status=200",
+      "fields_used": [
+        "msg",
+        "status"
+      ],
+      "all_fields": [
+        {
+          "name": "msg",
+          "base_name": "msg"
+        },
+        {
+          "name": "status",
+          "base_name": "status"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "msg",
+          "operator": "=",
+          "value": "it's \"ok\"",
+          "is_regex": false
+        },
+        {
+          "field": "status",
+          "operator": "=",
+          "value": "200",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "msg",
+        "status"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "pipe_inside_double_quoted_string",
+      "query": "msg=\"a | b | c\" and level=\"error\"",
+      "fields_used": [
+        "msg",
+        "level"
+      ],
+      "all_fields": [
+        {
+          "name": "msg",
+          "base_name": "msg"
+        },
+        {
+          "name": "level",
+          "base_name": "level"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "msg",
+          "operator": "=",
+          "value": "a | b | c",
+          "is_regex": false
+        },
+        {
+          "field": "level",
+          "operator": "=",
+          "value": "error",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "msg",
+        "level"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "pipe_inside_single_quoted_string_then_select",
+      "query": "msg='x | y' | timestamp msg",
+      "fields_used": [
+        "msg"
+      ],
+      "all_fields": [
+        {
+          "name": "msg",
+          "base_name": "msg"
+        },
+        {
+          "name": "timestamp",
+          "base_name": "timestamp"
+        },
+        {
+          "name": "msg",
+          "base_name": "msg"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "msg",
+          "operator": "=",
+          "value": "x | y",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "msg"
+      ],
+      "has_pipe": true
+    },
+    {
+      "name": "or_and_keywords_inside_strings",
+      "query": "msg=\"foo or bar and baz\" and service=\"api\"",
+      "fields_used": [
+        "msg",
+        "service"
+      ],
+      "all_fields": [
+        {
+          "name": "msg",
+          "base_name": "msg"
+        },
+        {
+          "name": "service",
+          "base_name": "service"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "msg",
+          "operator": "=",
+          "value": "foo or bar and baz",
+          "is_regex": false
+        },
+        {
+          "field": "service",
+          "operator": "=",
+          "value": "api",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "msg",
+        "service"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "parens_inside_strings",
+      "query": "msg=\"(a or b)\" and level=\"info\"",
+      "fields_used": [
+        "msg",
+        "level"
+      ],
+      "all_fields": [
+        {
+          "name": "msg",
+          "base_name": "msg"
+        },
+        {
+          "name": "level",
+          "base_name": "level"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "msg",
+          "operator": "=",
+          "value": "(a or b)",
+          "is_regex": false
+        },
+        {
+          "field": "level",
+          "operator": "=",
+          "value": "info",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "msg",
+        "level"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "regex_bool_null",
+      "query": "msg~\"err.*timeout\" and active=true and user!=null",
+      "fields_used": [
+        "msg",
+        "active",
+        "user"
+      ],
+      "all_fields": [
+        {
+          "name": "msg",
+          "base_name": "msg"
+        },
+        {
+          "name": "active",
+          "base_name": "active"
+        },
+        {
+          "name": "user",
+          "base_name": "user"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "msg",
+          "operator": "~",
+          "value": "err.*timeout",
+          "is_regex": true
+        },
+        {
+          "field": "active",
+          "operator": "=",
+          "value": "true",
+          "is_regex": false
+        },
+        {
+          "field": "user",
+          "operator": "!=",
+          "value": "",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "msg",
+        "active",
+        "user"
+      ],
+      "has_pipe": false
+    },
+    {
+      "name": "select_pipe_with_quoted_path",
+      "query": "level=\"error\" | timestamp level resource.\"service.name\"",
+      "fields_used": [
+        "level"
+      ],
+      "all_fields": [
+        {
+          "name": "level",
+          "base_name": "level"
+        },
+        {
+          "name": "timestamp",
+          "base_name": "timestamp"
+        },
+        {
+          "name": "level",
+          "base_name": "level"
+        },
+        {
+          "name": "resource.service.name",
+          "base_name": "resource"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "level",
+          "operator": "=",
+          "value": "error",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "level"
+      ],
+      "has_pipe": true
+    },
+    {
+      "name": "select_pipe_only",
+      "query": "| timestamp message",
+      "fields_used": [],
+      "all_fields": [
+        {
+          "name": "timestamp",
+          "base_name": "timestamp"
+        },
+        {
+          "name": "message",
+          "base_name": "message"
+        }
+      ],
+      "conditions": [],
+      "filtered_columns": [],
+      "has_pipe": true
+    },
+    {
+      "name": "aggregation_count_by_field_and_time",
+      "query": "level=\"error\" | count() by service, time(5m)",
+      "fields_used": [
+        "level"
+      ],
+      "all_fields": [
+        {
+          "name": "level",
+          "base_name": "level"
+        },
+        {
+          "name": "service",
+          "base_name": "service"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "level",
+          "operator": "=",
+          "value": "error",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "level"
+      ],
+      "has_pipe": true
+    },
+    {
+      "name": "aggregation_multiple_metrics_quoted_group",
+      "query": "env=\"prod\" | avg(latency) as p_avg, sum(bytes) by resource.\"service.name\" | sort p_avg desc | limit 10",
+      "fields_used": [
+        "env"
+      ],
+      "all_fields": [
+        {
+          "name": "env",
+          "base_name": "env"
+        },
+        {
+          "name": "latency",
+          "base_name": "latency"
+        },
+        {
+          "name": "bytes",
+          "base_name": "bytes"
+        },
+        {
+          "name": "resource.service.name",
+          "base_name": "resource"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "env",
+          "operator": "=",
+          "value": "prod",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "env"
+      ],
+      "has_pipe": true
+    }
+  ]
+}
