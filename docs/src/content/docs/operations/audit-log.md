@@ -211,18 +211,16 @@ at `/oauth/revoke`, they have `actor_type` `system` and no IP address.
 |--------|---------|-------|
 | [Provisioning](/getting-started/provisioning/) | `source.*`, `team.*`, `team_member.*`, `team_source.*`, `user.create`, and `user.update` when a run marks an existing user as managed | `provisioning`, with one run ID per run in `credential_id`. Adopting an existing source or team is an `update` with `managed` going from `false` to `true` |
 | Admins from `auth.admin_emails` at startup | `user.create`, `user.update` | `startup`, label `auth.admin_emails` |
-| The local admin from `[auth.local]` at startup | `user.create` | `startup`, label `auth.local` |
+| The local admin from `[auth.local]` at startup | `user.create`, and `user_password.set` when the configured password changes | `startup`, label `auth.local` |
 | OIDC auto-provisioning on first sign-in | `user.create`, `team_member.add` | `startup`, label `auth.auto_provision`, with the matched domain in `detail.domain` |
 | The OAuth server | `oauth_grant.revoke` | On a replayed authorization code or refresh token, with `detail.cause` `code_replay` or `refresh_replay`. A client revoke at `/oauth/revoke` has the grant's user as actor |
 | The report scheduler | `report.pause` | `scheduler`, with the run in `credential_id` and the cause in `detail.reason` |
 
-A provisioning run records its events only after its transaction commits. A
-dry run, or a run that fails, records nothing.
+A provisioning run stores its events in its transaction, so a dry run, or a
+run that fails, records nothing.
 
-Two gaps are known:
+One gap is known:
 
-- The local admin that `ensureLocalAdmin` creates at startup, and the password
-  it sets, record no event.
 - A replayed OAuth token records no client IP, because a `system` event has
   none. The grant ID and the cause identify the replay.
 
@@ -363,15 +361,25 @@ With `demo.read_only` set, events go to the log line only.
 
 ## When an audit write fails
 
-Most events are recorded after the change commits, and **fail open**. If the
-insert fails, the change stands, the request succeeds, the log line says
-`"stored": false`, and `logchef_audit_events_total{result="failed"}` counts it.
-A provisioning run also fails open: a failed insert does not stop startup.
-Sign-in fails open too, so a broken audit table cannot lock out the admins who
-need to repair it.
+A configuration or access change **fails closed**: its event is stored in the
+same transaction as the change. If the insert fails, the change rolls back
+and the request answers 503 with the usual error body and no `Retry-After`.
+That covers every route that creates, updates or deletes users, service
+accounts, API tokens, passwords, teams and their members and sources,
+sources, schema advisor settings, settings, collections, saved queries,
+saved views, query shares, dashboards, alerts and their manual resolution,
+silences, notification destinations, reports, and browser OAuth consent and
+Connected Apps revocation. A database that is busy when the change starts
+keeps the route's own busy answer.
 
-These actions **fail closed**: no credential and no log data leaves the
-server without a stored event.
+Startup fails closed too. A [provisioning](/getting-started/provisioning/)
+run inserts its events before it commits, so a failed insert rolls the whole
+run back and stops startup; the next start reconciles again. Each admin that
+`auth.admin_emails` creates or promotes, and the `[auth.local]` admin's
+creation and password change, commit with their event, and a failed insert
+stops startup. An admin already done stays done.
+
+Credentials and log data fail closed as before:
 
 | Action | On a failed insert |
 |--------|--------------------|
@@ -380,9 +388,26 @@ server without a stored event.
 | `log_export.create`, export job | The job is rolled back. The request answers 503 and no job exists |
 | `user_password.set`, `user_password.change`, and `user.create` with a password | The password, the session changes and a new user are rolled back. The request answers 503 and nothing changes |
 
-`log_export.complete` and `log_export.download` fail open, because
-`log_export.create` already recorded who made the file. `query.run` fails open
-too: the query has already answered when its event is written.
+These events still **fail open**: the action stands, the log line says
+`"stored": false`, and `logchef_audit_events_total{result="failed"}` counts
+it.
+
+- Sign-in and sign-out, so a broken audit table cannot lock out the admins
+  who need to repair it. OIDC auto-provisioning on first sign-in is part of
+  the sign-in.
+- Test emails and test notifications, which change no configuration.
+- `log_export.complete`, `log_export.download` and the audit export, because
+  they describe reads.
+- `query.run`: the query has already answered when its event is written.
+- OAuth protocol revocations at `/oauth/revoke` and on a replayed code or
+  refresh token, so a replay still revokes the grant during an outage.
+- A report that the scheduler pauses.
+
+A read-only demo writes the log line only, for every action.
+
+`logchef_audit_invariant_violations_total` counts a change on a fail-closed
+route that succeeded without an event in its transaction. It should stay at
+zero; the server logs each one.
 
 ## Limits
 
@@ -410,5 +435,6 @@ milliseconds apart can sort out of order under clock skew.
 | `logchef_audit_events_total{result}` | Events by result: `stored`, `failed` (the insert failed; the log line has the event), `limited` (the failed sign-in bound kept it out of the table) or `dropped` (a full query queue lost a `query.run` event, which has no log line either) |
 | `logchef_audit_redactions_total` | Values the serializer replaced with `[redacted]` |
 | `logchef_audit_unstaged_total` | Events whose handler staged no target or fields. Above zero means a code path is missing its audit fields |
+| `logchef_audit_invariant_violations_total` | Changes on a fail-closed route that succeeded without storing their event in the change's transaction. Above zero is a bug; the server logs each one |
 
 See [Metrics Reference](/operations/metrics/#audit-metrics).

@@ -17,8 +17,13 @@ Code comments that cite a section or a unit of this RFC refer to that text.
 - A mutating route declares its action as its Fiber route name, and one
   middleware records the event. A route with neither an action nor a written
   exemption fails a test.
-- API token creation and exports fail closed: no credential and no log data
-  leaves the server without a stored event. Every other event fails open.
+- Configuration and access changes fail closed: the event is inserted in the
+  transaction of the change, and a failed insert rolls the change back with
+  a 503. So do API token creation and exports: no credential and no log data
+  leaves the server without a stored event. Startup provisioning and admin
+  bootstrap fail closed and stop startup. Sign-in, sign-out, test sends,
+  reads, query runs, OAuth protocol revocations and scheduler pauses fail
+  open.
 - Only a global admin reads events, by session or with an API token that has
   `audit:read`. Nobody updates or deletes an event through the API.
 
@@ -39,8 +44,13 @@ Code comments that cite a section or a unit of this RFC refer to that text.
   leaks the first field that someone forgets to tag.
 - **Synchronous inserts, not the async queue of query history.** A queue
   drops events under load and cannot fail closed.
-- **One transaction only for the fail-closed actions.** Doing it for every
-  change needs every core function to take a transaction handle.
+- **The event shares the change's transaction (since M2).** An event
+  recorded after the commit could be lost while the change stood: under load,
+  24 concurrent dismissals once left 15 events. A core function that owns
+  its transaction takes a `record` hook that runs last inside it; a handler
+  whose write is plain store calls runs it in `auditedTx`. A handler-wide
+  transaction was rejected: it would hold SQLite's writer across network
+  work and response rendering.
 - **No database triggers.** A trigger does not know the actor and would
   record secrets unless each one named its columns.
 - **Sign-in fails open.** A broken audit table must not lock every admin out
@@ -76,7 +86,11 @@ Code comments that cite a section or a unit of this RFC refer to that text.
 - Envelope: `pkg/models/audit.go`. Actions: `internal/audit/actions.go`.
   Field allowlists: `internal/audit/views.go`, `internal/audit/fields.go`.
   Recorder: `internal/audit/recorder.go`.
-- Middleware and staging: `internal/server/audit.go`.
+- Middleware and staging: `internal/server/audit.go`. The transactional
+  adapter and the list of fail-closed routes: `internal/server/audit_write.go`.
+- Every fail-closed route rolls back on a failed insert, on SQLite and
+  Postgres: `internal/server/audit_tx_test.go` and its case tables, held
+  complete by `TestEveryAuditedRouteHasAnAuditPolicy`.
 - Every mutating route has a decision:
   `TestEveryMutatingRouteHasAnAuditDecision` in
   `internal/server/audit_routes_test.go`.
