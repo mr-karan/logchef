@@ -97,7 +97,6 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
         "vue",
         "vue-router",
         "pinia",
-        "lodash-es",
         "@vueuse/core",
       ],
       exclude: ["@guolao/vue-monaco-editor"], // Let it use the pre-bundled monaco
