@@ -543,6 +543,8 @@ func TestPanicInAuditedWriteRollsBack(t *testing.T) {
 	t.Cleanup(func() { delete(mandatoryAuditRoutes, route) })
 	e := newAuditRouteEnv(t)
 	e.s.app.Put("/test/audit/panic", e.s.requireAuth, func(c fiber.Ctx) error {
+		auditTarget(c, audit.SettingTarget("request-target"))
+		auditDetail(c, "request", true)
 		return e.s.auditedTx(c, fiber.StatusOK, func(tx store.StoreOps) error {
 			if err := tx.UpsertSetting(c.Context(), "alerts.default_lookback", "45s", "duration", "alerts", "", false); err != nil {
 				return err
@@ -559,6 +561,105 @@ func TestPanicInAuditedWriteRollsBack(t *testing.T) {
 	ev := e.only()
 	if ev.Outcome != models.AuditOutcomeFailure || strings.Contains(string(ev.Detail), "claim") || (len(ev.Changes) != 0 && string(ev.Changes) != "{}") {
 		t.Errorf("failure event %s detail %s changes %s, want a failure without the write", ev.Outcome, ev.Detail, ev.Changes)
+	}
+	if ev.TargetID != "request-target" || !strings.Contains(string(ev.Detail), `"request":true`) {
+		t.Errorf("failure event target %q detail %s, want what the request staged before the write", ev.TargetID, ev.Detail)
+	}
+}
+
+// errCommitFailed is the error commitFailStore returns for a commit.
+var errCommitFailed = errors.New("commit failed")
+
+// commitFailStore runs each transaction's callback, then rolls it back and
+// returns errCommitFailed, as a commit that fails would.
+type commitFailStore struct{ store.Store }
+
+func (s commitFailStore) WithTx(ctx context.Context, fn func(store.StoreOps) error) error {
+	err := s.Store.WithTx(ctx, func(tx store.StoreOps) error {
+		if err := fn(tx); err != nil {
+			return err
+		}
+		return errCommitFailed
+	})
+	if errors.Is(err, errCommitFailed) {
+		return fmt.Errorf("commit: %w", errCommitFailed)
+	}
+	return err
+}
+
+// A commit that fails after the audit insert stores no success event and
+// writes no success line: the batch is published only after a commit.
+func TestFailedCommitStoresNoSuccessEvent(t *testing.T) {
+	t.Parallel()
+	forEachBackend(t, func(t *testing.T, _ string, db store.Store, _ *sql.DB) {
+		e := newAuditRouteEnvOn(t, db, withAuditStore(func(db store.Store) store.Store { return commitFailStore{db} }), withAuditLogLines())
+		e.logs.Reset()
+		resp := e.do(http.MethodPut, adminPath("/settings/alerts.default_lookback"), `{"value":"45s","value_type":"duration","category":"alerts"}`, e.cookie)
+		wantStatus(t, resp, http.StatusInternalServerError)
+		if got := lookbackSetting(t, e); got == "45s" {
+			t.Error("the failed commit stored the setting")
+		}
+		if lines := e.logs.String(); strings.Contains(lines, `"outcome":"success"`) {
+			t.Errorf("a failed commit wrote a success audit line: %s", lines)
+		}
+		if ev := e.only(); ev.Outcome != models.AuditOutcomeFailure || ev.Status != http.StatusInternalServerError {
+			t.Errorf("event %s status %d, want one failure with 500", ev.Outcome, ev.Status)
+		}
+	})
+}
+
+// A core function may map the transaction's error to one of its own; the
+// request still answers 503 when the audit insert caused it. Not parallel:
+// it changes mandatoryAuditRoutes.
+func TestRemappedAuditFailureStillAnswers503(t *testing.T) {
+	const route = "PUT /test/audit/remap"
+	mandatoryAuditRoutes[route] = true
+	t.Cleanup(func() { delete(mandatoryAuditRoutes, route) })
+	e, faults := newFaultyAuditEnv(t, newServerTestDB(t))
+	errMapped := errors.New("not found")
+	e.s.app.Put("/test/audit/remap", e.s.requireAuth, func(c fiber.Ctx) error {
+		w := e.s.beginAuditedWrite(c, fiber.StatusOK)
+		err := e.s.store.WithTx(c.Context(), func(tx store.StoreOps) error {
+			if err := tx.UpsertSetting(c.Context(), "alerts.default_lookback", "45s", "duration", "alerts", "", false); err != nil {
+				return err
+			}
+			auditSet(c, audit.SettingTarget("alerts.default_lookback"), nil, audit.NewFields().Set("value", "45s"))
+			return w.record(tx)
+		})
+		if err != nil {
+			err = errMapped // as a core function that maps every error would
+		}
+		if err := w.done(err); err != nil {
+			return SendError(c, fiber.StatusNotFound, err.Error())
+		}
+		return c.SendStatus(fiber.StatusOK)
+	}).Name(string(audit.SettingUpdate))
+	faults.arm(auditFault{tx: true})
+	resp := e.do(http.MethodPut, "/test/audit/remap", `{}`, e.cookie)
+	if resp.status != http.StatusServiceUnavailable {
+		t.Fatalf("status %d %s, want 503", resp.status, resp.body)
+	}
+	if got := lookbackSetting(t, e); got != "<none>" {
+		t.Errorf("setting = %s, want none", got)
+	}
+}
+
+// A mandatory route whose request has no event to build, such as one with
+// no actor, fails closed. Not parallel: it changes mandatoryAuditRoutes.
+func TestMandatoryRouteWithoutEnvelopeFailsClosed(t *testing.T) {
+	const route = "PUT /test/audit/anonymous"
+	mandatoryAuditRoutes[route] = true
+	t.Cleanup(func() { delete(mandatoryAuditRoutes, route) })
+	e := newAuditRouteEnv(t)
+	e.s.app.Put("/test/audit/anonymous", func(c fiber.Ctx) error {
+		return e.s.auditedTx(c, fiber.StatusOK, func(tx store.StoreOps) error {
+			auditSet(c, audit.SettingTarget("alerts.default_lookback"), nil, audit.NewFields().Set("value", "45s"))
+			return tx.UpsertSetting(c.Context(), "alerts.default_lookback", "45s", "duration", "alerts", "", false)
+		})
+	}).Name(string(audit.SettingUpdate))
+	wantStatus(t, e.do(http.MethodPut, "/test/audit/anonymous", `{}`), http.StatusServiceUnavailable)
+	if got := lookbackSetting(t, e); got != "<none>" {
+		t.Errorf("setting = %s, want none", got)
 	}
 }
 
