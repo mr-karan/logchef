@@ -1,12 +1,16 @@
 import { apiClient } from "./apiUtils";
 
-export type DestinationType = "email" | "webhook" | "slack" | "pagerduty";
+export type DestinationType = "email" | "webhook" | "slack" | "pagerduty" | "alertmanager";
+export type AlertmanagerAuth = "" | "bearer" | "basic";
 export type DestinationScope = "private" | "team" | "global";
 
 export interface DestinationConfig {
   user_ids?: number[];
   addresses?: string[];
   payload_version?: number;
+  urls?: string[];
+  labels?: Record<string, string>;
+  auth?: AlertmanagerAuth;
 }
 
 export interface NotificationDestination {

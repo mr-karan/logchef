@@ -85,9 +85,9 @@ func (m *Manager) kickDrain(ctx context.Context) {
 }
 
 // ManualResolve closes the open episode of one group, or of every group when
-// groupKey is nil. When the rule notifies on resolve, it enqueues one resolved
-// notification per closed group that was announced and that no silence mutes
-// now, in the same transaction; see episodeCloser. It returns
+// groupKey is nil. It enqueues one resolved notification per closed group
+// that was announced and that no silence mutes now, in the same transaction,
+// to the destinations that episodeCloser names. It returns
 // models.ErrNotFound when nothing is open.
 func (m *Manager) ManualResolve(ctx context.Context, alertID models.AlertID, groupKey *string, message string) error {
 	alert, err := m.db.GetAlert(ctx, alertID)
@@ -98,11 +98,9 @@ func (m *Manager) ManualResolve(ctx context.Context, alertID models.AlertID, gro
 	if err != nil {
 		return fmt.Errorf("failed to list alert silences: %w", err)
 	}
-	c := &episodeCloser{alert: alert, silences: silences, out: &outbox{alert: alert}, log: m.log, now: time.Now().UTC(),
-		message: message, extra: map[string]string{"resolved_by": "manual"}, tag: "manual"}
-	if alert.NotifyOnResolve {
-		c.mc = m.newMessageContext(ctx, alert)
-	}
+	now := time.Now().UTC()
+	c := &episodeCloser{alert: alert, silences: silences, out: &outbox{alert: alert, at: now}, log: m.log, now: now,
+		message: message, extra: map[string]string{"resolved_by": "manual"}, tag: "manual", mc: m.newMessageContext(ctx, alert)}
 	// Close exactly the groups that were read, in one transaction, so every
 	// closed group gets its resolved notification. A group that opens after
 	// the read stays open.

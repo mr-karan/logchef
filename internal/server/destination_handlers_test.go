@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -29,6 +30,15 @@ import (
 // destinations through webhook, with alerting enabled.
 func newDestinationEnv(t *testing.T, logger *slog.Logger, webhook notify.Sender) *collectionRouteEnv {
 	t.Helper()
+	return newDestinationEnvWith(t, logger, func(*sqlite.DB) map[models.DestinationType]notify.Sender {
+		return map[models.DestinationType]notify.Sender{models.DestinationTypeWebhook: webhook}
+	})
+}
+
+// newDestinationEnvWith is newDestinationEnv with the senders that senders
+// builds on the server's database.
+func newDestinationEnvWith(t *testing.T, logger *slog.Logger, senders func(*sqlite.DB) map[models.DestinationType]notify.Sender) *collectionRouteEnv {
+	t.Helper()
 	db, err := sqlite.New(context.Background(), sqlite.Options{Logger: logger, Config: config.SQLiteConfig{Path: sqlitetest.Path(t)}})
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +50,7 @@ func newDestinationEnv(t *testing.T, logger *slog.Logger, webhook notify.Sender)
 		Config:        cfg,
 		SQLite:        db,
 		Audit:         testAuditRecorder(t, db),
-		AlertsManager: alerts.NewManager(alerts.Options{DB: db, Logger: logger, Senders: map[models.DestinationType]notify.Sender{models.DestinationTypeWebhook: webhook}}),
+		AlertsManager: alerts.NewManager(alerts.Options{DB: db, Logger: logger, Senders: senders(db)}),
 		FS:            http.FS(fstest.MapFS{"index.html": {Data: []byte(`<base href="/" />`)}}),
 		Logger:        logger,
 	})
@@ -672,4 +682,100 @@ func TestWebhookDestinationSecretNeverLeaks(t *testing.T) {
 		t.Errorf("update changes = %v, want config.payload_version from 2 to 1", changes)
 	}
 	e.wantNoText(leaks...)
+}
+
+// TestAlertmanagerDestination: an Alertmanager destination keeps its URLs,
+// labels and auth in its config and its credential as the secret, which no
+// response shows; a test send posts to every URL and fails when one fails.
+func TestAlertmanagerDestination(t *testing.T) {
+	var mu sync.Mutex
+	var authorizations []string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		authorizations = append(authorizations, r.Header.Get("Authorization"))
+		mu.Unlock()
+		if r.URL.Path != "/api/v2/alerts" {
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(up.Close)
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	t.Cleanup(down.Close)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	allowlist, err := config.ParseWebhookAllowlist([]string{"127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newDestinationEnvWith(t, logger, func(db *sqlite.DB) map[models.DestinationType]notify.Sender {
+		web := notify.NewDynamicWebhookSender(db, notify.WebhookSenderOptions{Logger: logger, AllowedHosts: allowlist})
+		return map[models.DestinationType]notify.Sender{models.DestinationTypeAlertmanager: notify.NewAlertmanagerSender(web, logger)}
+	})
+	user := mkTestUser(t, e.s.store, "am-member@example.com", models.UserRoleMember)
+	token := e.token(user, models.TokenScopeDestinationsRead, models.TokenScopeDestinationsWrite)
+	am := func(secret, config string) string {
+		return fmt.Sprintf(`{"name":"alertmanager","type":"alertmanager","scope":"private","secret":%q,"config":%s}`, secret, config)
+	}
+	urls := fmt.Sprintf(`[%q, %q]`, up.URL, up.URL+"/")
+
+	for _, bad := range []string{
+		am("", `{}`),
+		am("", `{"urls":["http://user:pass@am:9093"]}`),
+		am("", `{"urls":["http://am:9093"],"labels":{"service.name":"x"}}`),
+		am("token", `{"urls":["http://am:9093"]}`),
+		am("", `{"urls":["http://am:9093"],"auth":"bearer"}`),
+		am("no-colon", `{"urls":["http://am:9093"],"auth":"basic"}`),
+		am("", `{"urls":["http://am:9093"],"payload_version":2}`),
+	} {
+		e.expect(token, http.MethodPost, destinationsPath, bad, http.StatusBadRequest)
+	}
+
+	created := e.expect(token, http.MethodPost, destinationsPath, am("SECRET-TOKEN", `{"urls":`+urls+`,"labels":{"team":"payments"},"auth":"bearer"}`), http.StatusCreated)
+	var d models.NotificationDestination
+	if err := json.Unmarshal(created, &d); err != nil || !d.HasSecret || d.SecretHint != "" {
+		t.Fatalf("create response %s, %v; want has_secret and no hint", created, err)
+	}
+	if len(d.Config.URLs) != 1 || d.Config.URLs[0] != up.URL || d.Config.Labels["team"] != "payments" || d.Config.Auth != "bearer" {
+		t.Errorf("config = %+v, want one URL, the label and bearer auth", d.Config)
+	}
+	at := fmt.Sprintf("%s/%d", destinationsPath, d.ID)
+	list := e.expect(token, http.MethodGet, destinationsPath, "", http.StatusOK)
+	if bytes.Contains(created, []byte("SECRET-TOKEN")) || bytes.Contains(list, []byte("SECRET-TOKEN")) {
+		t.Errorf("a response shows the token: %s %s", created, list)
+	}
+
+	// The test send uses the stored token.
+	status, data := e.do(token, http.MethodPost, destinationsPath+"/test", fmt.Sprintf(`{"id":%d}`, d.ID))
+	var out destinationTestResponse
+	if err := json.Unmarshal(data, &out); err != nil || status != http.StatusOK || !out.OK || len(out.Results) != 1 {
+		t.Fatalf("test send = %d %s, want ok", status, data)
+	}
+	mu.Lock()
+	if len(authorizations) != 1 || authorizations[0] != "Bearer SECRET-TOKEN" {
+		t.Errorf("Authorization headers = %q", authorizations)
+	}
+	mu.Unlock()
+
+	// A blank secret keeps the token while the auth stays bearer; another
+	// auth needs its own credential; no auth drops it.
+	e.expect(token, http.MethodPut, at, am("", `{"urls":`+urls+`,"auth":"bearer"}`), http.StatusOK)
+	if stored, err := e.s.store.GetNotificationDestination(context.Background(), d.ID); err != nil || stored.Secret != "SECRET-TOKEN" || len(stored.Config.Labels) != 0 {
+		t.Fatalf("stored = %+v, %v; want the token kept and the labels cleared", stored, err)
+	}
+	e.expect(token, http.MethodPut, at, am("", `{"urls":`+urls+`,"auth":"basic"}`), http.StatusBadRequest)
+	e.expect(token, http.MethodPut, at, am("", `{"urls":`+urls+`}`), http.StatusOK)
+	if stored, err := e.s.store.GetNotificationDestination(context.Background(), d.ID); err != nil || stored.Secret != "" || stored.Config.Auth != "" {
+		t.Fatalf("stored = %+v, %v; want no credential", stored, err)
+	}
+
+	// An unsaved definition with one Alertmanager down fails its test, and
+	// names the one that failed.
+	status, data = e.do(token, http.MethodPost, destinationsPath+"/test", am("", fmt.Sprintf(`{"urls":[%q, %q]}`, up.URL, down.URL)))
+	out = destinationTestResponse{}
+	if err := json.Unmarshal(data, &out); err != nil || status != http.StatusOK || out.OK || len(out.Results) != 1 {
+		t.Fatalf("test send with one Alertmanager down = %d %s, want a failed result", status, data)
+	}
+	if downHost := strings.TrimPrefix(down.URL, "http://"); !strings.Contains(out.Results[0].Error, downHost) || strings.Contains(out.Results[0].Error, strings.TrimPrefix(up.URL, "http://")) {
+		t.Errorf("test error = %q, want only the failing Alertmanager named", out.Results[0].Error)
+	}
 }

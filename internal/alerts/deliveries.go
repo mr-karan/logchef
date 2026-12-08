@@ -28,7 +28,7 @@ const discardedError = "not sent: the episode ended while a silence held its not
 // retries: the evaluation mutes only the rows it would enqueue. A row of a
 // deleted rule is not held.
 func (m *Manager) HoldDelivery(ctx context.Context, row *models.NotificationDelivery) (time.Duration, error) {
-	if row.Producer != DeliveryProducer {
+	if row.Producer != DeliveryProducer && row.Producer != ResendProducer {
 		return 0, nil
 	}
 	var msg struct {
@@ -84,10 +84,12 @@ func discardsQueued(announced bool, silencedBy []int64) bool {
 	return !announced || len(silencedBy) > 0
 }
 
-// discardQueued cancels the pending deliveries of one episode.
+// discardQueued cancels the pending deliveries and resends of one episode.
 func discardQueued(ctx context.Context, tx store.StoreOps, alertID models.AlertID, historyID int64) error {
-	if _, err := tx.CancelDeliveries(ctx, DeliveryProducer, DeliveryRef(alertID, historyID), discardedError); err != nil {
-		return fmt.Errorf("failed to cancel the queued notifications of episode %d: %w", historyID, err)
+	for _, producer := range []string{DeliveryProducer, ResendProducer} {
+		if _, err := tx.CancelDeliveries(ctx, producer, DeliveryRef(alertID, historyID), discardedError); err != nil {
+			return fmt.Errorf("failed to cancel the queued notifications of episode %d: %w", historyID, err)
+		}
 	}
 	return nil
 }
@@ -97,19 +99,19 @@ func discardQueued(ctx context.Context, tx store.StoreOps, alertID models.AlertI
 type episodeCloser struct {
 	alert    *models.Alert
 	silences []*models.AlertSilence
-	// mc is nil when the rule does not notify on resolve.
-	mc      *messageContext
-	out     *outbox
-	log     *slog.Logger
-	now     time.Time
-	message string
-	extra   map[string]string
-	tag     string
+	mc       *messageContext
+	out      *outbox
+	log      *slog.Logger
+	now      time.Time
+	message  string
+	extra    map[string]string
+	tag      string
 }
 
 // closed settles one episode that the caller closes in tx. An announced
-// episode that no silence mutes now gets its resolved notification when the
-// rule notifies on resolve. Otherwise its queued notifications are cancelled
+// episode that no silence mutes now gets its resolved notification: at every
+// destination when the rule notifies on resolve, at its Alertmanager
+// destinations otherwise. Otherwise its queued notifications are cancelled
 // when discardsQueued says so.
 func (c *episodeCloser) closed(ctx context.Context, tx store.StoreOps, entry *models.AlertHistoryEntry, announced bool) error {
 	silenced, _ := silencedBy(c.log, c.alert, c.silences, entry.Group, c.now)
@@ -121,7 +123,7 @@ func (c *episodeCloser) closed(ctx context.Context, tx store.StoreOps, entry *mo
 			return err
 		}
 	}
-	if !c.alert.NotifyOnResolve || !announced || len(silenced) > 0 {
+	if !announced || len(silenced) > 0 {
 		return nil
 	}
 	resolved := *entry
@@ -142,8 +144,8 @@ const ruleChangedMessage = "rule changed"
 // changed" and deletes its instances, after an edit that leaves the stored
 // group keys naming no group of the result. Each closed group that was
 // announced gets its resolved notification, as a manual resolve does, so the
-// incident its firing opened closes: unless the rule does not notify on
-// resolve or a silence mutes the group now. The rows go to the rule's
+// incident its firing opened closes: unless a silence mutes the group now.
+// A rule that does not notify on resolve sends it to Alertmanager only. The rows go to the rule's
 // destinations as tx sees them. It returns how many rows it enqueued.
 func CloseForRuleChange(ctx context.Context, tx store.StoreOps, log *slog.Logger, alert *models.Alert) (int, error) {
 	open, err := tx.ListOpenAlertHistory(ctx, alert.ID)
@@ -163,10 +165,9 @@ func CloseForRuleChange(ctx context.Context, tx store.StoreOps, log *slog.Logger
 	if err != nil {
 		return 0, fmt.Errorf("failed to list alert silences: %w", err)
 	}
-	c := &episodeCloser{alert: alert, silences: silences, out: &outbox{alert: alert}, log: log, now: time.Now().UTC(), message: ruleChangedMessage, tag: "rule_changed"}
-	if alert.NotifyOnResolve {
-		c.mc = newMessageContext(ctx, tx, log, alert)
-	}
+	now := time.Now().UTC()
+	c := &episodeCloser{alert: alert, silences: silences, out: &outbox{alert: alert, at: now}, log: log, now: now, message: ruleChangedMessage, tag: "rule_changed",
+		mc: newMessageContext(ctx, tx, log, alert)}
 	// ResolveAlertHistory closes every open row and deletes every instance.
 	if err := tx.ResolveAlertHistory(ctx, open[0].ID, ruleChangedMessage); err != nil {
 		return 0, err

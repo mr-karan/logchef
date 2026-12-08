@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { Mail, Plus, Siren, Slack, Webhook, X } from "lucide-vue-next";
+import { BellRing, Mail, Plus, Siren, Slack, Webhook, X } from "lucide-vue-next";
 import type { AcceptableValue } from "reka-ui";
 
 import { Badge } from "@/components/ui/badge";
@@ -81,6 +81,7 @@ onMounted(load);
               <Mail v-if="destination.type === 'email'" class="h-3 w-3" />
               <Slack v-else-if="destination.type === 'slack'" class="h-3 w-3" />
               <Siren v-else-if="destination.type === 'pagerduty'" class="h-3 w-3" />
+              <BellRing v-else-if="destination.type === 'alertmanager'" class="h-3 w-3" />
               <Webhook v-else class="h-3 w-3" />
               <span>{{ destination.name }}</span>
               <span v-if="destination.secret_hint" class="text-xs text-muted-foreground">{{ destination.secret_hint }}</span>
@@ -102,6 +103,7 @@ onMounted(load);
         <Mail v-if="byId.get(id)?.type === 'email'" class="h-3 w-3 opacity-50" />
         <Slack v-else-if="byId.get(id)?.type === 'slack'" class="h-3 w-3 opacity-50" />
         <Siren v-else-if="byId.get(id)?.type === 'pagerduty'" class="h-3 w-3 opacity-50" />
+        <BellRing v-else-if="byId.get(id)?.type === 'alertmanager'" class="h-3 w-3 opacity-50" />
         <Webhook v-else class="h-3 w-3 opacity-50" />
         <span>{{ byId.get(id)?.name ?? t("alerts.destinationUnknown", { id }) }}</span>
         <span v-if="byId.get(id) && !byId.get(id)?.is_active" class="text-xs text-muted-foreground">{{ t("alerts.destinationInactive") }}</span>

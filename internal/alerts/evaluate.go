@@ -116,10 +116,12 @@ type openStep struct {
 	// history is the open episode, nil until a new one is written.
 	history *models.AlertHistoryEntry
 	// moved is set when an open episode changes between firing and no_data.
-	moved        bool
-	payload      map[string]any
-	message      string
-	notify       bool
+	moved   bool
+	payload map[string]any
+	message string
+	notify  bool
+	// resend repeats the announced notification to Alertmanager.
+	resend       bool
 	notification AlertNotification
 }
 
@@ -162,7 +164,7 @@ func (m *Manager) commitEvaluation(ctx context.Context, alert *models.Alert, seq
 	}
 	plan, err := m.planEvaluation(ctx, alert, samples, at, messages)
 	if err == nil {
-		plan.outbox, plan.tag = &outbox{alert: alert}, strconv.FormatInt(seq+1, 10)
+		plan.outbox, plan.tag = &outbox{alert: alert, at: at.UTC()}, strconv.FormatInt(seq+1, 10)
 	}
 	if errors.Is(err, ErrTooManyGroups) {
 		m.recordEvaluationError(ctx, alert, err)
@@ -254,8 +256,10 @@ func (m *Manager) planEvaluation(ctx context.Context, alert *models.Alert, sampl
 				history: ep.history,
 				message: resolveMessage(alert, change),
 				// Only an announced episode resolves aloud, so a group that
-				// fired and resolved inside a silence sends nothing.
-				notify:  alert.NotifyOnResolve && ep.instance.Notified && len(muted) == 0,
+				// fired and resolved inside a silence sends nothing. The
+				// outbox leaves out all but Alertmanager destinations when
+				// the rule does not notify on resolve.
+				notify:  ep.instance.Notified && len(muted) == 0,
 				discard: discardsQueued(ep.instance.Notified, muted),
 			}
 			if step.notify {
@@ -398,6 +402,10 @@ func (plan *evaluationPlan) writeOpen(ctx context.Context, tx store.StoreOps, al
 	if err := tx.UpsertAlertInstance(ctx, &step.instance); err != nil {
 		return err
 	}
+	if step.resend {
+		step.notification.TriggeredAt = step.history.TriggeredAt
+		return plan.outbox.resend(ctx, tx, step.notification, step.history, plan.tag)
+	}
 	if !step.notify {
 		return nil
 	}
@@ -431,7 +439,8 @@ func resolvedNotification(step *resolveStep, at time.Time, mc *messageContext) A
 // once the silence ends. A group that a silence mutes writes its episode with
 // silenced_by in the payload and stays not notified. A notification goes into
 // the delivery queue in the evaluation's commit, which marks the instance
-// notified.
+// notified. An announced episode that no silence mutes is resent to the
+// rule's Alertmanager destinations.
 func (m *Manager) planOpen(alert *models.Alert, rule Rule, current *models.AlertInstance, prev *models.AlertHistoryEntry, change Change, at time.Time, silencedBy []int64, messages func() *messageContext) *openStep {
 	status := models.AlertStatusTriggered
 	if change.To == models.AlertInstanceStateNoData {
@@ -447,6 +456,13 @@ func (m *Manager) planOpen(alert *models.Alert, rule Rule, current *models.Alert
 		step.instance.Notified = false
 	} else if prev != nil && current.Notified {
 		m.log.Debug("suppressing duplicate alert notification", "alert_id", alert.ID, "group_key", change.GroupKey)
+		if len(silencedBy) == 0 {
+			mc := messages()
+			labels, annotations := mc.metadata(status, change.Value, change.Group)
+			entry := *prev
+			step.resend = true
+			step.notification = mc.notification(&entry, labels, annotations, status, change.Value)
+		}
 		return step
 	}
 

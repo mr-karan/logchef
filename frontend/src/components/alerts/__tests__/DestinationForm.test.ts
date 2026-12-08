@@ -153,6 +153,77 @@ describe("DestinationForm", () => {
     await vi.waitFor(() => expect(network.requests).toHaveLength(2));
     expect(body(1)).toMatchObject({ type: "pagerduty", config: {}, secret: "0123456789abcdef0123456789abcdef" });
   });
+
+  async function choose(select: HTMLButtonElement, label: string) {
+    select.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelector("[role=option]")).not.toBeNull());
+    const option = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((el) => el.textContent?.trim() === label);
+    if (!option) throw new Error(`no option ${label}`);
+    option.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await nextTick(); await nextTick();
+  }
+
+  function type(selector: string, value: string) {
+    const field = host.querySelector(selector) as HTMLInputElement | HTMLTextAreaElement;
+    field.value = value;
+    field.dispatchEvent(new Event("input"));
+  }
+
+  it("creates an Alertmanager destination with two URLs, labels and no auth", async () => {
+    mount({});
+    await nextTick();
+    await choose(host.querySelectorAll<HTMLButtonElement>("[role=combobox]")[0], "Alertmanager");
+    type("#destination-name", "Alertmanager");
+    expect(button("Create destination").disabled).toBe(true);
+    type("#destination-alertmanager-urls", "http://am-0:9093\n\nhttp://am-1:9093/ ");
+    type("#destination-labels", "team=payments\nenv = prod");
+    await nextTick();
+    expect(host.querySelector("#destination-credential")).toBeNull();
+    host.querySelector("form")!.dispatchEvent(new Event("submit"));
+    await vi.waitFor(() => expect(network.requests).toHaveLength(1));
+    expect(body()).toMatchObject({
+      type: "alertmanager", secret: "",
+      config: { urls: ["http://am-0:9093", "http://am-1:9093/"], labels: { team: "payments", env: "prod" }, auth: "" },
+    });
+  });
+
+  it("edits an Alertmanager destination with a bearer token: kept on save, tested by id", async () => {
+    const am: NotificationDestination = {
+      ...webhook, id: 11, name: "AM", type: "alertmanager", secret_hint: undefined,
+      config: { urls: ["http://am-0:9093"], labels: { team: "payments" }, auth: "bearer" },
+    };
+    mount({ destination: am });
+    await nextTick();
+    expect((host.querySelector("#destination-alertmanager-urls") as HTMLTextAreaElement).value).toBe("http://am-0:9093");
+    expect((host.querySelector("#destination-labels") as HTMLTextAreaElement).value).toBe("team=payments");
+    const credential = host.querySelector("#destination-credential") as HTMLInputElement;
+    expect(credential.type).toBe("password");
+    expect(credential.placeholder).toBe("Leave blank to keep the stored credential");
+    button("Send test").click();
+    await vi.waitFor(() => expect(network.requests).toHaveLength(1));
+    expect(body()).toEqual({ id: 11 });
+    host.querySelector("form")!.dispatchEvent(new Event("submit"));
+    await vi.waitFor(() => expect(network.requests).toHaveLength(2));
+    expect(body(1)).toMatchObject({ type: "alertmanager", config: { auth: "bearer" }, secret: "" });
+  });
+
+  it("needs a new credential when an Alertmanager destination switches to basic auth", async () => {
+    const am: NotificationDestination = {
+      ...webhook, id: 12, name: "AM", type: "alertmanager", secret_hint: undefined,
+      config: { urls: ["http://am-0:9093"], auth: "bearer" },
+    };
+    mount({ destination: am });
+    await nextTick();
+    const auth = [...host.querySelectorAll<HTMLButtonElement>("[role=combobox]")].find((b) => b.textContent?.includes("Bearer token"))!;
+    await choose(auth, "Basic auth");
+    expect(button("Save destination").disabled).toBe(true);
+    expect((host.querySelector("#destination-credential") as HTMLInputElement).placeholder).toBe("user:password");
+    type("#destination-credential", "logchef:s3cret");
+    await nextTick();
+    host.querySelector("form")!.dispatchEvent(new Event("submit"));
+    await vi.waitFor(() => expect(network.requests).toHaveLength(1));
+    expect(body()).toMatchObject({ config: { auth: "basic" }, secret: "logchef:s3cret" });
+  });
 });
 
 describe("DestinationForm email recipients", () => {

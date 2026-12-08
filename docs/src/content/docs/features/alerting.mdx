@@ -223,6 +223,7 @@ destination**.
 | Webhook | JSON `POST` in payload version 1 or 2 | The URL |
 | Slack | A Block Kit message to an incoming webhook | The incoming webhook URL |
 | PagerDuty | Events API v2 events, one incident per group | The 32-character routing key |
+| Alertmanager | Alerts to `/api/v2/alerts` of one or more Alertmanagers | An optional bearer token or `user:password` |
 
 **Who can use it.**
 
@@ -238,7 +239,7 @@ email address that does not belong to a Logchef user.
 
 **Secrets never leave the server.** The API returns `has_secret` and a
 `secret_hint`: the host of a URL, or the last four characters of a routing
-key. On update, a blank `secret` keeps the stored one. Delivery errors and log
+key. An Alertmanager credential has no hint. On update, a blank `secret` keeps the stored one. Delivery errors and log
 lines never carry a URL, a routing key or a response body.
 
 **Send test** sends a `test` message now and shows the result. A saved destination
@@ -332,7 +333,8 @@ the stored one.
 
 Webhook requests refuse private, loopback and link-local addresses unless the
 host is in [`alerts.webhook_allowed_hosts`](/getting-started/configuration/),
-and never follow redirects. Slack and PagerDuty requests use the same client.
+and never follow redirects. Slack, PagerDuty and Alertmanager requests use the
+same client.
 
 ### Slack
 
@@ -374,6 +376,61 @@ labels.
 `202` is success. `400` fails at once with PagerDuty's message. `429`, `408`
 and `5xx` retry. PagerDuty drops a repeated event with the same `dedup_key`.
 
+### Alertmanager
+
+An Alertmanager destination sends each group of a rule as one alert to
+Prometheus Alertmanager, which then routes, groups, inhibits and silences it.
+
+| Setting | Value |
+|---------|-------|
+| `config.urls` | Up to 5 base URLs, such as both members of an HA pair. Logchef posts to `<url>/api/v2/alerts` on each one. No user info, query or fragment. |
+| `config.labels` | Up to 20 labels added to every alert. A rule label with the same name wins. |
+| `config.auth` | Empty, `bearer` or `basic`. The secret is the token, or `user:password`. |
+
+**Labels** are the destination's labels, then the rule's labels, the group
+values, `severity` and `alertname` (the rule name), each overriding the one
+before. A group column name that is not a valid label name has each other
+character replaced by `_`: `service.name` becomes `service_name`.
+**Annotations** are `summary` (rule, group, value and threshold),
+`description`, `value`, `threshold` and `source`, then the rule's own
+annotations, which win. `generatorURL` links to the rule in Logchef when
+`alerts.frontend_url` is set.
+
+**Lifecycle.** The first firing or no-data notification goes through the
+queue like any other. While the group stays firing, each evaluation sends the
+alert again to the active Alertmanager destinations, with the same `startsAt`
+and an `endsAt` four times the rule's frequency (at least four minutes) ahead,
+so Alertmanager resolves the alert on its own if Logchef stops sending. On
+resolve, Logchef sends it once more with `endsAt` set to the resolve time.
+The resolve goes to Alertmanager even when the rule does not notify on
+resolve. A silenced group is not resent.
+
+A send succeeds when one Alertmanager accepts it, as Prometheus counts it;
+the other URLs' failures are logged. When none accepts, the usual retries
+apply, except to a resend: the next evaluation replaces it. A firing alert
+whose `endsAt` passed while it waited is not sent. Resends are not listed in
+the history and are deleted an hour after they finish. **Send test** posts a
+`Test Alert` that ends after four minutes and fails if any URL fails.
+
+With `config.labels` set to `{"origin": "logchef"}`, this route sends
+Logchef alerts to their own receiver and pages on the critical ones:
+
+```yaml
+# alertmanager.yml
+route:
+  receiver: default
+  routes:
+    - matchers: ['origin="logchef"']
+      receiver: logs-oncall
+      group_by: [alertname, service_name]
+      routes:
+        - matchers: ['severity="critical"']
+          receiver: pager
+```
+
+Alertmanagers usually run on a private network: add their hosts to
+[`alerts.webhook_allowed_hosts`](/getting-started/configuration/).
+
 ## Delivery and retries
 
 An evaluation does not send anything itself. It writes one delivery row per
@@ -398,7 +455,7 @@ the commit loses nothing, and a crash before it changes nothing.
 - Email is sent at most once. A delivery is marked as attempting before the
   SMTP transaction. An error after the message data was sent, or a crash
   during the transaction, leaves it `unknown`, and it is never sent again.
-- Webhook, Slack and PagerDuty are at least once. A crash, or a send that
+- Webhook, Slack, PagerDuty and Alertmanager are at least once. A crash, or a send that
   outlives its two-minute reservation, sends the message again.
   `Logchef-Delivery-Id` and the PagerDuty `dedup_key` let a receiver drop the
   repeat; Slack shows it twice.
@@ -524,6 +581,7 @@ that evaluation writes nothing, and the next one uses the new rule.
 | Destinations per rule | 10 | 400 on save |
 | Destinations per team | 100 | 400 on create |
 | Recipients per email destination | 20 | 400 on save |
+| URLs and labels per Alertmanager destination | 5 URLs, 20 labels | 400 on save |
 | Silences per source | 100, with 5 matchers each | 400 on save |
 | Delivery attempts | 5 over about 43 minutes | The delivery is `failed` |
 | Notification message | 256 KiB, mostly the query, description, labels and annotations | Not sent: the delivery is `failed` and its error gives the size |

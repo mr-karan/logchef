@@ -97,7 +97,7 @@ func (t *tools) addAlertingTools(s *server.MCPServer) {
 	s.AddTool(collectionsTool, mcp.NewTypedToolHandler(t.handleListCollections))
 
 	destinationsTool := mcp.NewTool("list_destinations",
-		mcp.WithDescription("List the notification destinations you may use in an alert rule: id, name, type (email, webhook, slack or pagerduty), scope (private, team or global), team and whether it is active. Recipients, receiver URLs and keys are never shown."),
+		mcp.WithDescription("List the notification destinations you may use in an alert rule: id, name, type (email, webhook, slack, pagerduty or alertmanager), scope (private, team or global), team and whether it is active. Recipients, receiver URLs and keys are never shown."),
 		mcp.WithInputSchema[ListDestinationsParams](),
 		mcp.WithTitleAnnotation("List Notification Destinations"),
 		readOnlyTool,

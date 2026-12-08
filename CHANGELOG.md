@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Alertmanager notification destinations. An alert rule posts its alerts to
+  one or more Prometheus Alertmanager URLs (`/api/v2/alerts`), with optional
+  bearer or basic auth and extra labels. A firing group is sent again at each
+  evaluation with the episode's `startsAt`, and its resolve sets `endsAt`, so
+  Alertmanager handles routing, grouping, inhibition and silences. See
+  [Alertmanager](https://logchef.app/features/alerting/#alertmanager).
 - Logchef checks for new stable releases about once a day and shows a newer
   release on the Admin overview, with a link to its release notes. The check
   sends one HTTPS request to `https://updates.logchef.app/v1/latest.json` with

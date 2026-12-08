@@ -134,6 +134,14 @@ func (mc *messageContext) resolvedNotification(entry *models.AlertHistoryEntry, 
 // DeliveryProducer names alert rows in the delivery queue.
 const DeliveryProducer = "alert"
 
+// ResendProducer names the rows that repeat an announced alert to
+// Alertmanager at each evaluation. They stay out of the history entry's
+// deliveries, and the drain keeps them for KeepResends once finished.
+const (
+	ResendProducer = "alert_resend"
+	KeepResends    = time.Hour
+)
+
 // DeliveryRef is the producer ref of the rows of one history entry.
 func DeliveryRef(alertID models.AlertID, historyID int64) string {
 	return fmt.Sprintf("%d:%d", alertID, historyID)
@@ -151,7 +159,9 @@ func IncidentKey(alertID models.AlertID, groupKey string) string {
 // destinations once, in that transaction, so the rows match the destinations
 // that the commit sees.
 type outbox struct {
-	alert        *models.Alert
+	alert *models.Alert
+	// at is the evaluation, or the closure, that the notifications report.
+	at           time.Time
 	loaded       bool
 	destinations []*models.NotificationDestination
 	recipients   map[models.DestinationID][]notify.Recipient
@@ -163,6 +173,31 @@ type outbox struct {
 // that two active email destinations reach is mailed once. tag tells apart the
 // notifications of one episode, such as the evaluation's eval_seq.
 func (o *outbox) add(ctx context.Context, tx store.StoreOps, n AlertNotification, episode *models.AlertHistoryEntry, tag string) error {
+	return o.enqueue(ctx, tx, n, episode, tag, false)
+}
+
+// resend writes a repeat of the episode's announced firing or no-data
+// notification for the rule's active Alertmanager destinations, which keep
+// an alert only while it is sent again.
+func (o *outbox) resend(ctx context.Context, tx store.StoreOps, n AlertNotification, episode *models.AlertHistoryEntry, tag string) error {
+	return o.enqueue(ctx, tx, n, episode, tag, true)
+}
+
+// takes reports whether destination d gets a notification of event ev. A
+// resend goes to the active Alertmanager destinations only. A resolved
+// notification of a rule that does not notify on resolve still goes to
+// Alertmanager, which would otherwise keep the alert until its validity ends.
+func (o *outbox) takes(d *models.NotificationDestination, ev notify.Event, resend bool) bool {
+	switch {
+	case resend:
+		return d.Type == models.DestinationTypeAlertmanager && d.IsActive
+	case ev == notify.EventResolved && !o.alert.NotifyOnResolve:
+		return d.Type == models.DestinationTypeAlertmanager
+	}
+	return true
+}
+
+func (o *outbox) enqueue(ctx context.Context, tx store.StoreOps, n AlertNotification, episode *models.AlertHistoryEntry, tag string, resend bool) error {
 	if !o.loaded {
 		destinations, err := tx.ListAlertDestinations(ctx, o.alert.ID)
 		if err != nil {
@@ -186,20 +221,30 @@ func (o *outbox) add(ctx context.Context, tx store.StoreOps, n AlertNotification
 	n.HistoryID = episode.ID
 	msg := n.message(ev)
 	msg.DedupKey = IncidentKey(o.alert.ID, episode.GroupKey)
+	msg.EvaluatedAt = o.at
+	producer := DeliveryProducer
+	if resend {
+		// Alertmanager reads only the version 2 content.
+		msg.Resend, msg.Title, msg.Text, msg.Alert = true, "", "", nil
+		producer = ResendProducer
+	}
 	ref := DeliveryRef(o.alert.ID, episode.ID)
 	// A group's notifications go out in order: its resolved never overtakes
 	// its firing.
 	sequence := fmt.Sprintf("alert:%d:%x", o.alert.ID, sha256.Sum256([]byte(episode.GroupKey)))
 	row := func(d models.DestinationID, recipient string) notify.Delivery {
 		return notify.Delivery{
-			DestinationID: d, Producer: DeliveryProducer, ProducerRef: ref, Recipient: recipient, SequenceKey: sequence,
-			DedupKey: fmt.Sprintf("alert:%s:%s:%s:%d:%s", ref, ev, tag, d, recipient),
+			DestinationID: d, Producer: producer, ProducerRef: ref, Recipient: recipient, SequenceKey: sequence,
+			DedupKey: fmt.Sprintf("%s:%s:%s:%s:%d:%s", producer, ref, ev, tag, d, recipient),
 			Message:  msg,
 		}
 	}
 	var rows []notify.Delivery
 	mailed := make(map[string]struct{})
 	for _, d := range o.destinations {
+		if !o.takes(d, ev, resend) {
+			continue
+		}
 		if d.Type != models.DestinationTypeEmail {
 			rows = append(rows, row(d.ID, ""))
 			continue

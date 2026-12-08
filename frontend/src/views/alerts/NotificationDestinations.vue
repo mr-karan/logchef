@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Bell, Mail, Pencil, Plus, RefreshCcw, Search, Send, Siren, Slack, Webhook } from "lucide-vue-next";
+import { Bell, BellRing, Mail, Pencil, Plus, RefreshCcw, Search, Send, Siren, Slack, Webhook } from "lucide-vue-next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -49,11 +49,21 @@ function typeLabel(d: NotificationDestination): string {
   if (d.type === "email") return t("destinations.typeEmail");
   if (d.type === "slack") return t("destinations.typeSlack");
   if (d.type === "pagerduty") return t("destinations.typePagerDuty");
+  if (d.type === "alertmanager") return t("destinations.typeAlertmanager");
   return d.config.payload_version ? t("destinations.webhookVersion", { version: d.config.payload_version }) : t("destinations.typeWebhook");
+}
+
+function urlHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }
 
 function target(d: NotificationDestination): string {
   if (d.type === "email") return t("destinations.recipientCount", (d.config.user_ids?.length ?? 0) + (d.config.addresses?.length ?? 0));
+  if (d.type === "alertmanager") return (d.config.urls ?? []).map(urlHost).join(", ");
   return d.secret_hint ?? "";
 }
 
@@ -217,6 +227,7 @@ onMounted(initializeContext);
                     <Mail v-if="d.type === 'email'" class="h-3.5 w-3.5 text-muted-foreground" />
                     <Slack v-else-if="d.type === 'slack'" class="h-3.5 w-3.5 text-muted-foreground" />
                     <Siren v-else-if="d.type === 'pagerduty'" class="h-3.5 w-3.5 text-muted-foreground" />
+                    <BellRing v-else-if="d.type === 'alertmanager'" class="h-3.5 w-3.5 text-muted-foreground" />
                     <Webhook v-else class="h-3.5 w-3.5 text-muted-foreground" />
                     {{ typeLabel(d) }}
                   </span>

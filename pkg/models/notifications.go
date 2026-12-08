@@ -16,6 +16,16 @@ const (
 	DestinationTypeWebhook   DestinationType = "webhook"
 	DestinationTypeSlack     DestinationType = "slack"
 	DestinationTypePagerDuty DestinationType = "pagerduty"
+	// DestinationTypeAlertmanager posts alerts to Prometheus Alertmanager.
+	DestinationTypeAlertmanager DestinationType = "alertmanager"
+)
+
+// How an Alertmanager destination authenticates. The secret holds the bearer
+// token, or user:password for basic auth.
+const (
+	AlertmanagerAuthNone   = ""
+	AlertmanagerAuthBearer = "bearer"
+	AlertmanagerAuthBasic  = "basic"
 )
 
 // DestinationScope says who may use a destination in a rule.
@@ -38,6 +48,12 @@ type DestinationConfig struct {
 	Addresses []string `json:"addresses,omitempty"`
 	// PayloadVersion is the body format of a webhook destination.
 	PayloadVersion int `json:"payload_version,omitempty"`
+	// URLs, Labels and Auth configure an Alertmanager destination: the base
+	// URLs it posts to, the labels added to every alert, and how the secret
+	// authenticates.
+	URLs   []string          `json:"urls,omitempty"`
+	Labels map[string]string `json:"labels,omitempty"`
+	Auth   string            `json:"auth,omitempty"`
 }
 
 // NotificationDestination is a reusable target for notifications. Secret is
@@ -103,9 +119,10 @@ type DestinationTestResult struct {
 }
 
 // DestinationSecretHint is what the API shows of a secret: the host of a URL,
-// or the last four characters of a routing key.
+// or the last four characters of a routing key. An Alertmanager credential
+// shows nothing.
 func DestinationSecretHint(t DestinationType, secret string) string {
-	if secret == "" {
+	if secret == "" || t == DestinationTypeAlertmanager {
 		return ""
 	}
 	if t == DestinationTypePagerDuty {
