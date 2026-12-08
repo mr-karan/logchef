@@ -214,9 +214,13 @@ func nullUserID(id *models.UserID) pgtype.Int8 {
 	return pgtype.Int8{Int64: int64(*id), Valid: true}
 }
 
+// isForeignKeyViolation reports whether err is a foreign-key violation.
+// Postgres 17 and earlier report every one as 23503 (foreign_key_violation).
+// Postgres 18 reports a delete blocked by ON DELETE RESTRICT as 23001
+// (restrict_violation).
 func isForeignKeyViolation(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+	return errors.As(err, &pgErr) && (pgErr.Code == "23503" || pgErr.Code == "23001")
 }
 
 func translateNotFoundErr(err error) error {
