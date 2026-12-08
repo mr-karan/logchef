@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
@@ -119,16 +120,53 @@ func (s *Service) UpdateSource(ctx context.Context, sourceID models.SourceID, re
 	if reinit {
 		action = reinitEntry
 	}
-	// Reading the details goes through the provider entry, which a
-	// provider may fill from the row it is given, so it runs in order with
-	// the publication and is skipped once a newer write, such as a delete,
-	// was applied. It cannot undo the commit, so a failure only logs.
-	s.publishSource(ctx, provider, cloneSource(after), seq, action, func() {
-		if err := s.populateSource(ctx, provider, after); err != nil {
-			s.log.Warn("failed to read the details of an updated source", "source_id", sourceID, "error", err)
+	return before, s.publishUpdate(ctx, provider, after, seq, action), nil
+}
+
+// publishUpdate applies a committed update and returns the source to answer
+// with: the row it wrote, or, when a newer write was applied first, the
+// source as it is now. A source deleted since has no state to read and gets
+// its metadata only.
+func (s *Service) publishUpdate(ctx context.Context, provider Provider, after *models.Source, seq uint64, action publishAction) *models.Source {
+	if s.publishSource(ctx, provider, cloneSource(after), seq, action) {
+		s.describeSource(ctx, provider, after)
+		return after
+	}
+	current, err := s.loadSource(ctx, after.ID)
+	if err != nil {
+		if !errors.Is(err, models.ErrNotFound) {
+			s.log.Warn("failed to reload a source after a newer write", "source_id", after.ID, "error", err)
+		}
+		if err := s.ApplySourceMetadata(after); err != nil {
+			s.log.Warn("failed to apply metadata to an updated source", "source_id", after.ID, "error", err)
+		}
+		return after
+	}
+	s.describeSource(ctx, provider, current)
+	return current
+}
+
+// sourceDetailsTimeout bounds reading a saved source's details from its
+// backend for the response.
+const sourceDetailsTimeout = 10 * time.Second
+
+// describeSource adds the provider metadata, the connection status and the
+// table details to a source a write just saved. It holds no lock, so a
+// stalled backend delays only this response, and it is bounded by
+// sourceDetailsTimeout. The provider may cache a connection for the source
+// while it reads, so settle evicts it again when a delete was applied
+// meanwhile. A failure cannot undo the commit and only logs.
+func (s *Service) describeSource(ctx context.Context, provider Provider, source *models.Source) {
+	readCtx, cancel := context.WithTimeout(ctx, sourceDetailsTimeout)
+	defer cancel()
+	if err := s.populateSource(readCtx, provider, source); err != nil {
+		s.log.Warn("failed to read the details of a saved source", "source_id", source.ID, "error", err)
+	}
+	s.published.settle(source.ID, func() {
+		if err := provider.RemoveSource(source.ID); err != nil {
+			s.log.Warn("failed to remove the connection of a deleted source", "source_id", source.ID, "error", err)
 		}
 	})
-	return before, after, nil
 }
 
 // sameSourceRow reports whether two reads of a source row hold the same
@@ -192,7 +230,7 @@ func (s *Service) DeleteSource(ctx context.Context, sourceID models.SourceID, re
 		return nil, fmt.Errorf("delete source from database: %w", err)
 	}
 
-	s.publishSource(ctx, provider, deleted, seq, evictEntry, nil)
+	s.publishSource(ctx, provider, deleted, seq, evictEntry)
 	s.invalidateInspectionCache(sourceID)
 	return deleted, nil
 }

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/datasource"
@@ -30,6 +31,10 @@ import (
 type readCounter struct {
 	datasource.Provider
 	reads atomic.Int64
+	// hold, when set, makes the next connection status check signal
+	// reached and wait for release first.
+	mu   sync.Mutex
+	hold *pausePoint
 }
 
 func (r *readCounter) CheckCandidate(ctx context.Context, s *models.Source) error {
@@ -41,6 +46,14 @@ func (r *readCounter) CheckCandidate(ctx context.Context, s *models.Source) erro
 
 func (r *readCounter) CheckSourceConnectionStatus(ctx context.Context, s *models.Source) bool {
 	r.reads.Add(1)
+	r.mu.Lock()
+	hold := r.hold
+	r.hold = nil
+	r.mu.Unlock()
+	if hold != nil {
+		close(hold.reached)
+		<-hold.release
+	}
 	return r.Provider.CheckSourceConnectionStatus(ctx, s)
 }
 
@@ -218,6 +231,153 @@ func TestOlderUpdateDoesNotResurrectADeletedSource(t *testing.T) {
 		}
 		if f.reader.CachedSourceConnectionStatus(f.source.ID) {
 			t.Error("the deleted source has a provider entry again")
+		}
+	})
+}
+
+// stallingBackend is a VictoriaLogs stand-in that, once armed, sends part
+// of a field_names answer and holds the rest until released.
+type stallingBackend struct {
+	url     string
+	armed   atomic.Bool
+	stalled chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newStallingBackend(t *testing.T) *stallingBackend {
+	t.Helper()
+	b := &stallingBackend{stalled: make(chan struct{}), release: make(chan struct{})}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/select/logsql/field_names" && b.armed.Load() {
+			_, _ = io.WriteString(w, `{"values":[`)
+			w.(http.Flusher).Flush()
+			b.once.Do(func() { close(b.stalled) })
+			select {
+			case <-b.release:
+			case <-r.Context().Done():
+			}
+			_, _ = io.WriteString(w, `]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"values":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { b.unstall() })
+	b.url = srv.URL
+	return b
+}
+
+func (b *stallingBackend) unstall() {
+	select {
+	case <-b.release:
+	default:
+		close(b.release)
+	}
+}
+
+// cachedConnection reports whether the provider still holds a connection
+// for the source: a read with a row that points elsewhere goes to the
+// cached backend instead of probe.
+func cachedConnection(t *testing.T, p datasource.Provider, id models.SourceID, probe *backend) bool {
+	t.Helper()
+	before := probe.hits.Load()
+	src := &models.Source{ID: id, SourceType: models.SourceTypeVictoriaLogs, ConnectionConfig: json.RawMessage(fmt.Sprintf(`{"base_url":%q}`, probe.url))}
+	_, _ = p.GetSourceSchema(context.Background(), src)
+	return probe.hits.Load() == before
+}
+
+// A source update whose detail read stalls on its backend holds no lock a
+// delete needs: the delete returns promptly and removes the provider
+// entry, and the late read leaves none behind.
+func TestStalledDetailReadDoesNotBlockADelete(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, db store.Store) {
+		b := newStallingBackend(t)
+		f := newPublishFixture(t, db, b.url)
+		b.armed.Store(true)
+		done := make(chan error, 1)
+		go func() { done <- f.update(t, `{"description":"slow"}`, nil) }()
+		<-b.stalled
+
+		deleted := make(chan error, 1)
+		go func() {
+			_, err := f.svc.DeleteSource(context.Background(), f.source.ID, nil)
+			deleted <- err
+		}()
+		select {
+		case err := <-deleted:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("the delete waited for the stalled detail read")
+		}
+		if f.reader.CachedSourceConnectionStatus(f.source.ID) {
+			t.Error("the provider entry outlived the delete")
+		}
+		b.unstall()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if cachedConnection(t, f.reader.Provider, f.source.ID, newBackend(t)) {
+			t.Error("the late detail read left a connection for the deleted source")
+		}
+	})
+}
+
+// An update whose publication arrives after a newer update answers with the
+// source as it is now, connected and with its capabilities, not as an
+// unread row.
+func TestSupersededUpdateDescribesTheCurrentSource(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, db store.Store) {
+		f := newPublishFixture(t, db, newBackend(t).url)
+		var got *models.Source
+		release, done := f.pause(t, func() error {
+			var req models.UpdateSourceRequest
+			if err := json.Unmarshal([]byte(`{"description":"first"}`), &req); err != nil {
+				return err
+			}
+			var err error
+			_, got, err = f.svc.UpdateSource(context.Background(), f.source.ID, &req, nil)
+			return err
+		})
+		if err := f.update(t, `{"description":"second"}`, nil); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if !got.IsConnected || len(got.Capabilities) == 0 || len(got.QueryLanguages) == 0 || got.Description != "second" {
+			t.Errorf("superseded update answered connected %v, capabilities %v, languages %v, description %q; want the current, connected source", got.IsConnected, got.Capabilities, got.QueryLanguages, got.Description)
+		}
+	})
+}
+
+// A detail read that starts after a delete removed the provider entry
+// may cache a connection for the source it reads; it leaves none behind.
+func TestLateDetailReadLeavesNoConnection(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, db store.Store) {
+		f := newPublishFixture(t, db, newBackend(t).url)
+		hold := &pausePoint{reached: make(chan struct{}), release: make(chan struct{})}
+		f.reader.mu.Lock()
+		f.reader.hold = hold
+		f.reader.mu.Unlock()
+		done := make(chan error, 1)
+		go func() { done <- f.update(t, `{"description":"late"}`, nil) }()
+		<-hold.reached
+		if _, err := f.svc.DeleteSource(context.Background(), f.source.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		close(hold.release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if cachedConnection(t, f.reader.Provider, f.source.ID, newBackend(t)) {
+			t.Error("the late detail read left a connection for the deleted source")
 		}
 	})
 }

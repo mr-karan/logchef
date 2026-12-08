@@ -38,6 +38,8 @@ type sourcePublisher struct {
 	// connection and are neither applied nor rolled back. A later write
 	// that does not reinitialize still has to, when it supersedes one.
 	pending map[models.SourceID]map[uint64]struct{}
+	// deleted marks a source whose delete was applied.
+	deleted map[models.SourceID]bool
 }
 
 func newSourcePublisher() *sourcePublisher {
@@ -45,6 +47,7 @@ func newSourcePublisher() *sourcePublisher {
 		locks:   map[models.SourceID]*sync.Mutex{},
 		applied: map[models.SourceID]uint64{},
 		pending: map[models.SourceID]map[uint64]struct{}{},
+		deleted: map[models.SourceID]bool{},
 	}
 }
 
@@ -95,12 +98,10 @@ const (
 )
 
 // publish applies the committed write seq of id. apply rebuilds the entry
-// from the committed row, evict removes it. after, when set, runs next
-// under the same lock, unless a newer write has been applied by then; it is
-// for work that reads through the provider entry, such as reading the
-// source's details, which must not bring back an entry that a newer delete
-// removed.
-func (p *sourcePublisher) publish(id models.SourceID, seq uint64, action publishAction, apply, evict, after func()) {
+// from the committed row, evict removes it. It reports whether seq is the
+// newest write applied, so the caller describes the source as committed by
+// it; false means a newer write was applied first.
+func (p *sourcePublisher) publish(id models.SourceID, seq uint64, action publishAction, apply, evict func()) (newest bool) {
 	l := p.lockFor(id)
 	l.Lock()
 	defer l.Unlock()
@@ -119,12 +120,15 @@ func (p *sourcePublisher) publish(id models.SourceID, seq uint64, action publish
 			}
 		}
 		p.applied[id] = seq
+		if action == evictEntry {
+			p.deleted[id] = true
+		}
 	} else {
 		delete(p.pending[id], seq)
 	}
 	p.mu.Unlock()
 	if seq <= applied {
-		return
+		return false
 	}
 	switch {
 	case action == evictEntry:
@@ -132,8 +136,22 @@ func (p *sourcePublisher) publish(id models.SourceID, seq uint64, action publish
 	case action == reinitEntry, superseded:
 		apply()
 	}
-	if after != nil {
-		after()
+	return true
+}
+
+// settle runs after work that reads a source through its provider entry
+// without holding the publication lock, such as reading the source's
+// details. A provider may cache a connection for the source it reads, so
+// when a delete of id was applied meanwhile, settle runs evict again.
+func (p *sourcePublisher) settle(id models.SourceID, evict func()) {
+	l := p.lockFor(id)
+	l.Lock()
+	defer l.Unlock()
+	p.mu.Lock()
+	deleted := p.deleted[id]
+	p.mu.Unlock()
+	if deleted {
+		evict()
 	}
 }
 
