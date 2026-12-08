@@ -1,0 +1,53 @@
+name: Repo Checks
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
+      - 'CONTRIBUTING.md'
+      - '.agents/skills/**'
+      - 'rfcs/**'
+      - 'dev/**/README.md'
+      - 'frontend/src/i18n/README.md'
+      - 'internal/clickhouse/README.md'
+      - 'Dockerfile'
+      - 'Justfile'
+      - 'frontend/package.json'
+      - 'frontend/src/i18n/locales/**'
+      - '**/*lock*'
+      - 'internal/repocheck/**'
+      - '.github/workflows/repo-checks.yml'
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
+      - 'CONTRIBUTING.md'
+      - '.agents/skills/**'
+      - 'rfcs/**'
+      - 'dev/**/README.md'
+      - 'frontend/src/i18n/README.md'
+      - 'internal/clickhouse/README.md'
+      - 'Dockerfile'
+      - 'Justfile'
+      - 'frontend/package.json'
+      - 'frontend/src/i18n/locales/**'
+      - '**/*lock*'
+      - 'internal/repocheck/**'
+      - '.github/workflows/repo-checks.yml'
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Repository convention checks
+        run: go test -count=1 ./internal/repocheck
+      - name: Frontend locale catalog preference parity
+        run: go test -count=1 ./internal/core -run '^TestEveryFrontendCatalogIsAValidLocalePreference$'
