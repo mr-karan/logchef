@@ -46,6 +46,8 @@ var logchefQLFuzzSeeds = []string{
 	"field=\"a\x00b\xffc\"",
 	nestedParenQuery(maxParenNestingDepth),
 	nestedParenQuery(maxParenNestingDepth + 1),
+	strings.Repeat(" ", maxQueryLength+1),
+	strings.Repeat("a", maxQueryLength+1),
 }
 
 func fuzzTestSchema() *Schema {
@@ -89,7 +91,14 @@ func FuzzParseLogchefQL(f *testing.F) {
 			if !ok || pe.Code != ErrQueryTooLong {
 				t.Fatalf("ParseLogchefQL overlong error = %v, want %s", parseErr, ErrQueryTooLong)
 			}
-			if val.Valid || val.Error == nil || val.Error.Code != ErrQueryTooLong {
+			// Validate short-circuits blank (whitespace-only) queries before parsing,
+			// so an overlong blank string is valid while any non-blank overlong string
+			// must fail with ErrQueryTooLong.
+			if strings.TrimSpace(input) == "" {
+				if !val.Valid || val.Error != nil {
+					t.Fatalf("Validate on overlong blank input = %+v, want Valid=true", val)
+				}
+			} else if val.Valid || val.Error == nil || val.Error.Code != ErrQueryTooLong {
 				t.Fatalf("Validate overlong result = %+v, want %s", val, ErrQueryTooLong)
 			}
 			return
