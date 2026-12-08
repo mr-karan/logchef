@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { resultFrame } from '../panelFrame';
 import { chartTickLabels, chartTicks, chartTimeFormatter } from '../panelChartAxes';

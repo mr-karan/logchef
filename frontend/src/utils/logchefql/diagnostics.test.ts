@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { escapeHoverText, getLogchefQLErrorRange, getLogchefQLFields, getNumberFunctionWarnings, getSchemaFieldType, getUnknownLogchefQLFields } from './diagnostics';
 import { prepareLogchefQLTemplate } from './template';

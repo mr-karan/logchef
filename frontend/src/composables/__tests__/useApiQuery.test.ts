@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useApiQuery } from "../useApiQuery";
 import { showErrorToast } from "@/api/error-handler";

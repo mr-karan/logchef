@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { recognizeLogchefQL } from '../implicitQuery';
 import { MAX_INPUT_LENGTH } from '../parse';

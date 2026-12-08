@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { addSelectField, appendCondition, buildCondition, containsTerm, fieldPath, filterChoices, filteredColumns, isLongValue, removeColumnConditions } from './filters'
 
