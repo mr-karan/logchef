@@ -773,6 +773,17 @@ func TestAlertmanagerDestination(t *testing.T) {
 	e.expect(token, http.MethodPut, at, am("OTHER-TOKEN", moved), http.StatusOK)
 	e.expect(token, http.MethodPut, at, am("", `{"urls":`+urls+`,"auth":"bearer"}`), http.StatusBadRequest)
 	e.expect(token, http.MethodPut, at, am("SECRET-TOKEN", `{"urls":`+urls+`,"auth":"bearer"}`), http.StatusOK)
+	// Reordering or removing URLs, or another path on a stored host, sends the
+	// credential to no new host, so it is kept.
+	e.expect(token, http.MethodPut, at, am("SECRET-TOKEN", fmt.Sprintf(`{"urls":[%q, %q],"auth":"bearer"}`, up.URL, up.URL+"/am")), http.StatusOK)
+	for _, kept := range [][]string{{up.URL + "/am", up.URL}, {up.URL + "/am"}, {up.URL + "/other"}} {
+		body, _ := json.Marshal(map[string]any{"urls": kept, "auth": "bearer"})
+		e.expect(token, http.MethodPut, at, am("", string(body)), http.StatusOK)
+	}
+	if stored, err := e.s.store.GetNotificationDestination(context.Background(), d.ID); err != nil || stored.Secret != "SECRET-TOKEN" || len(stored.Config.URLs) != 1 || stored.Config.URLs[0] != up.URL+"/other" {
+		t.Fatalf("stored = %+v, %v; want the token kept with the new path", stored, err)
+	}
+	e.expect(token, http.MethodPut, at, am("", fmt.Sprintf(`{"urls":[%q],"auth":"bearer"}`, strings.Replace(up.URL, "http://", "https://", 1))), http.StatusBadRequest)
 	e.expect(token, http.MethodPut, at, am("", `{"urls":`+urls+`,"auth":"basic"}`), http.StatusBadRequest)
 	e.expect(token, http.MethodPut, at, am("", `{"urls":`+urls+`}`), http.StatusOK)
 	if stored, err := e.s.store.GetNotificationDestination(context.Background(), d.ID); err != nil || stored.Secret != "" || stored.Config.Auth != "" {

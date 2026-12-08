@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -201,8 +202,10 @@ func applyDestinationConfig(ctx context.Context, db store.StoreOps, user *models
 
 // applyAlertmanagerConfig sets the URLs, labels and auth of an Alertmanager
 // destination. Its secret is the credential: none without auth, and on update
-// a blank one keeps the stored credential while the auth and the URLs stay the
-// same, so an edit cannot send the stored credential to another host.
+// a blank one keeps the stored credential while the auth stays the same and
+// every URL keeps a scheme and host that a stored URL has, so an edit cannot
+// send the stored credential to another host. Reordering or removing URLs, or
+// changing a path, keeps it.
 func applyAlertmanagerConfig(d *models.NotificationDestination, req *models.DestinationRequest, existing *models.NotificationDestination) error {
 	if len(req.Config.UserIDs) > 0 || len(req.Config.Addresses) > 0 || req.Config.PayloadVersion != 0 {
 		return invalidDestination("config: an Alertmanager destination has no recipients or payload version")
@@ -224,10 +227,34 @@ func applyAlertmanagerConfig(d *models.NotificationDestination, req *models.Dest
 			return invalidDestination("secret: %v", err)
 		}
 		d.Secret = secret
-	case existing == nil || existing.Config.Auth != config.Auth || !slices.Equal(existing.Config.URLs, config.URLs) || existing.Secret == "":
+	case existing == nil || existing.Config.Auth != config.Auth || existing.Secret == "" || addsOrigin(existing.Config.URLs, config.URLs):
 		return invalidDestination("secret: the %s credential is required", config.Auth)
 	}
 	return nil
+}
+
+// addsOrigin reports whether a URL of next has a scheme and host that no URL
+// of prev has. A URL that does not parse counts as new.
+func addsOrigin(prev, next []string) bool {
+	origin := func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return ""
+		}
+		return strings.ToLower(u.Scheme + "://" + u.Host)
+	}
+	known := make(map[string]bool, len(prev))
+	for _, raw := range prev {
+		if o := origin(raw); o != "" {
+			known[o] = true
+		}
+	}
+	for _, raw := range next {
+		if o := origin(raw); o == "" || !known[o] {
+			return true
+		}
+	}
+	return false
 }
 
 func applyEmailConfig(ctx context.Context, db store.StoreOps, user *models.User, d *models.NotificationDestination, req *models.DestinationRequest, existing *models.NotificationDestination) error {
