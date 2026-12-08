@@ -189,19 +189,19 @@ func TestSubstituteVariables(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := SubstituteVariables(tt.sql, tt.variables)
+			got, err := ClickHouseSQL.Substitute(tt.sql, tt.variables, Builtins{})
 			if (err != nil) != tt.wantErr {
-				t.Errorf("SubstituteVariables() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("Substitute() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 			if tt.wantErr {
 				if tt.errContains != "" && !strings.Contains(err.Error(), tt.errContains) {
-					t.Errorf("SubstituteVariables() error = %v, should contain %q", err, tt.errContains)
+					t.Errorf("Substitute() error = %v, should contain %q", err, tt.errContains)
 				}
 				return
 			}
 			if got != tt.want {
-				t.Errorf("SubstituteVariables() = %q, want %q", got, tt.want)
+				t.Errorf("Substitute() = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -283,19 +283,19 @@ func TestSubstituteVariablesMultiSelect(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := SubstituteVariables(tt.sql, tt.variables)
+			got, err := ClickHouseSQL.Substitute(tt.sql, tt.variables, Builtins{})
 			if (err != nil) != tt.wantErr {
-				t.Errorf("SubstituteVariables() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("Substitute() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 			if tt.wantErr {
 				if tt.errContains != "" && !strings.Contains(err.Error(), tt.errContains) {
-					t.Errorf("SubstituteVariables() error = %v, should contain %q", err, tt.errContains)
+					t.Errorf("Substitute() error = %v, should contain %q", err, tt.errContains)
 				}
 				return
 			}
 			if got != tt.want {
-				t.Errorf("SubstituteVariables() = %q, want %q", got, tt.want)
+				t.Errorf("Substitute() = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -477,19 +477,19 @@ func TestSubstituteVariablesWithOptionalClauses(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := SubstituteVariables(tt.sql, tt.variables)
+			got, err := ClickHouseSQL.Substitute(tt.sql, tt.variables, Builtins{})
 			if (err != nil) != tt.wantErr {
-				t.Errorf("SubstituteVariables() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("Substitute() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 			if tt.wantErr {
 				if tt.errContains != "" && !strings.Contains(err.Error(), tt.errContains) {
-					t.Errorf("SubstituteVariables() error = %v, should contain %q", err, tt.errContains)
+					t.Errorf("Substitute() error = %v, should contain %q", err, tt.errContains)
 				}
 				return
 			}
 			if got != tt.want {
-				t.Errorf("SubstituteVariables() = %q, want %q", got, tt.want)
+				t.Errorf("Substitute() = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -578,11 +578,11 @@ func TestNativeTemplateQuoting(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.value.Name = "value"
-			substitute := SubstituteVariables
+			dialect := ClickHouseSQL
 			if tt.logsQL {
-				substitute = SubstituteLogsQLVariables
+				dialect = LogsQL
 			}
-			got, err := substitute(tt.query, []Variable{tt.value})
+			got, err := dialect.Substitute(tt.query, []Variable{tt.value}, Builtins{})
 			if (err != nil) != tt.wantErr || !tt.wantErr && got != tt.want {
 				t.Fatalf("got %q, %v; want %q, error=%v", got, err, tt.want, tt.wantErr)
 			}
@@ -593,7 +593,7 @@ func TestNativeTemplateQuoting(t *testing.T) {
 func TestNativeTemplatesRejectUnsafeQuoteContexts(t *testing.T) {
 	for _, query := range []string{`SELECT '\{{value}}'`, `SELECT $tag${{value}}$tag$`, `SELECT $${{value}}$$`} {
 		t.Run(query, func(t *testing.T) {
-			got, err := SubstituteVariables(query, []Variable{{Name: "value", Type: TypeString, Value: ` $tag$ AS value --`}})
+			got, err := ClickHouseSQL.Substitute(query, []Variable{{Name: "value", Type: TypeString, Value: ` $tag$ AS value --`}}, Builtins{})
 			if err == nil {
 				t.Fatalf("expected unsafe quote context to be rejected, got %q", got)
 			}
