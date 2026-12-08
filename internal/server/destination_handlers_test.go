@@ -777,7 +777,10 @@ func TestAlertmanagerDestination(t *testing.T) {
 	// credential to no new host, so it is kept.
 	e.expect(token, http.MethodPut, at, am("SECRET-TOKEN", fmt.Sprintf(`{"urls":[%q, %q],"auth":"bearer"}`, up.URL, up.URL+"/am")), http.StatusOK)
 	for _, kept := range [][]string{{up.URL + "/am", up.URL}, {up.URL + "/am"}, {up.URL + "/other"}} {
-		body, _ := json.Marshal(map[string]any{"urls": kept, "auth": "bearer"})
+		body, err := json.Marshal(map[string]any{"urls": kept, "auth": "bearer"})
+		if err != nil {
+			t.Fatal(err)
+		}
 		e.expect(token, http.MethodPut, at, am("", string(body)), http.StatusOK)
 	}
 	if stored, err := e.s.store.GetNotificationDestination(context.Background(), d.ID); err != nil || stored.Secret != "SECRET-TOKEN" || len(stored.Config.URLs) != 1 || stored.Config.URLs[0] != up.URL+"/other" {

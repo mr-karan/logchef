@@ -525,8 +525,8 @@ func testSupersedeDeliveries(t *testing.T, s store.Store) {
 	}
 	statuses := map[string]models.DeliveryStatus{}
 	for ref, list := range rows {
-		for _, row := range list {
-			statuses[ref+":"+string(row.Status)+":"+row.LastError] = row.Status
+		for i := range list {
+			statuses[ref+":"+string(list[i].Status)+":"+list[i].LastError] = list[i].Status
 		}
 	}
 	for _, want := range []string{"supersede-episode:sent:", "supersede-episode:failed:superseded", "supersede-other:pending:"} {

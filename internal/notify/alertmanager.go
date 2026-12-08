@@ -237,6 +237,7 @@ func alertmanagerAlertOf(extraLabels map[string]string, msg Message, now time.Ti
 			alert.EndsAt = alert.StartsAt
 		}
 		return alert, nil
+	case EventFiring, EventNoData:
 	}
 	evaluated := msg.EvaluatedAt
 	if evaluated.IsZero() {
