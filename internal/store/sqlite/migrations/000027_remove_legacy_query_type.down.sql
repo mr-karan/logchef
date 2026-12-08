@@ -31,6 +31,12 @@ SELECT
     query_language, editor_mode
 FROM saved_queries;
 
+-- Keep the AUTOINCREMENT high-water mark, so a deleted row's ID is never
+-- handed out again. Dropping the table deletes its sequence row, and the
+-- rename carries this one over.
+DELETE FROM sqlite_sequence WHERE name = 'saved_queries_old';
+INSERT INTO sqlite_sequence (name, seq) SELECT 'saved_queries_old', seq FROM sqlite_sequence WHERE name = 'saved_queries';
+
 DROP TABLE saved_queries;
 ALTER TABLE saved_queries_old RENAME TO saved_queries;
 
@@ -86,6 +92,12 @@ SELECT
     recipient_user_ids_json, webhook_urls_json, created_by, created_at, updated_at,
     query_language, editor_mode
 FROM alerts;
+
+-- Keep the AUTOINCREMENT high-water mark, so a deleted row's ID is never
+-- handed out again. Dropping the table deletes its sequence row, and the
+-- rename carries this one over.
+DELETE FROM sqlite_sequence WHERE name = 'alerts_old';
+INSERT INTO sqlite_sequence (name, seq) SELECT 'alerts_old', seq FROM sqlite_sequence WHERE name = 'alerts';
 
 DROP TABLE alerts;
 ALTER TABLE alerts_old RENAME TO alerts;

@@ -1,6 +1,13 @@
--- WARNING: rolling back keeps only ClickHouse sources. VictoriaLogs sources
--- cannot be represented in the legacy column layout and are dropped, along
--- with their saved queries and alerts via FK cascade.
+-- The legacy column layout holds only ClickHouse sources. This file refuses
+-- to run while any other source exists, rather than delete it and the rows
+-- that depend on it with foreign keys off: delete those sources in the app
+-- first, which removes their dependent rows, then roll back.
+CREATE TEMP TABLE down_000025_guard (
+    other_sources INTEGER CONSTRAINT down_000025_refuses_non_clickhouse_sources CHECK (other_sources = 0)
+);
+INSERT INTO down_000025_guard SELECT COUNT(*) FROM sources WHERE source_type <> 'clickhouse';
+DROP TABLE down_000025_guard;
+
 PRAGMA foreign_keys=off;
 
 CREATE TABLE sources_old (
@@ -63,11 +70,6 @@ SELECT
     CASE WHEN json_extract(connection_config, '$.tls_enable') IN (1, 'true') THEN 1 ELSE 0 END
 FROM sources
 WHERE source_type = 'clickhouse';
-
--- Remove children of non-ClickHouse sources before the swap so FK checks pass.
-DELETE FROM team_sources WHERE source_id NOT IN (SELECT id FROM sources_old);
-DELETE FROM saved_queries WHERE source_id NOT IN (SELECT id FROM sources_old);
-DELETE FROM alerts WHERE source_id NOT IN (SELECT id FROM sources_old);
 
 DROP INDEX IF EXISTS idx_sources_identity_key;
 DROP INDEX IF EXISTS idx_sources_created_at;
