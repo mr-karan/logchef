@@ -31,6 +31,7 @@ import (
 	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/datasource"
 	"github.com/mr-karan/logchef/internal/oauth"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/internal/store/sqlite"
 	"github.com/mr-karan/logchef/internal/victorialogs"
 	"github.com/mr-karan/logchef/pkg/models"
@@ -48,7 +49,7 @@ const (
 
 type oauthEnv struct {
 	t       *testing.T
-	db      *sqlite.DB
+	db      store.Store
 	srv     *Server
 	oauth   *oauth.Server
 	cfg     *config.Config

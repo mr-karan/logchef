@@ -8,7 +8,10 @@ import (
 	"testing"
 
 	"github.com/mr-karan/logchef/internal/audit"
+	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/store"
+	"github.com/mr-karan/logchef/internal/store/postgres"
+	"github.com/mr-karan/logchef/internal/store/postgres/postgrestest"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -87,7 +90,25 @@ func (txAuditDownOps) InsertAuditEvent(context.Context, *models.AuditEvent) erro
 // A create or promotion whose event cannot be stored rolls back and fails
 // initialization; the next start does it.
 func TestInitAdminUsersFailsWhenAuditInsertFails(t *testing.T) {
-	db := newTestDB(t)
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			var db store.Store
+			if backend == "postgres" {
+				pg, err := postgres.New(context.Background(), postgres.Options{Logger: discardLogger(), Config: config.PostgresConfig{DSN: postgrestest.DSN(t)}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = pg.Close() })
+				db = pg
+			} else {
+				db = newTestDB(t)
+			}
+			initAdminUsersFailsWhenAuditInsertFails(t, db)
+		})
+	}
+}
+
+func initAdminUsersFailsWhenAuditInsertFails(t *testing.T, db store.Store) {
 	ctx := t.Context()
 	rec := audit.New(audit.Options{Store: db, Logger: discardLogger()})
 	member := &models.User{Email: "member@example.com", FullName: "Member", Role: models.UserRoleMember, Status: models.UserStatusActive, AccountType: models.UserAccountTypeHuman}

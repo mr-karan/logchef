@@ -12,6 +12,8 @@ import (
 	"github.com/mr-karan/logchef/internal/auth"
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/store"
+	"github.com/mr-karan/logchef/internal/store/postgres"
+	"github.com/mr-karan/logchef/internal/store/postgres/postgrestest"
 	"github.com/mr-karan/logchef/internal/store/sqlite"
 	"github.com/mr-karan/logchef/internal/store/sqlite/sqlitetest"
 	"github.com/mr-karan/logchef/pkg/models"
@@ -80,13 +82,29 @@ func (txAuditDownOps) InsertAuditEvent(context.Context, *models.AuditEvent) erro
 // Creating the admin and changing its configured password each commit with
 // their event: a failed insert leaves neither and fails startup.
 func TestEnsureLocalAdminFailsWhenAuditInsertFails(t *testing.T) {
-	ctx := t.Context()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	db, err := sqlite.New(ctx, sqlite.Options{Logger: log, Config: config.SQLiteConfig{Path: sqlitetest.Path(t)}})
-	if err != nil {
-		t.Fatal(err)
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			var (
+				db  store.Store
+				err error
+			)
+			if backend == "postgres" {
+				db, err = postgres.New(t.Context(), postgres.Options{Logger: log, Config: config.PostgresConfig{DSN: postgrestest.DSN(t)}})
+			} else {
+				db, err = sqlite.New(t.Context(), sqlite.Options{Logger: log, Config: config.SQLiteConfig{Path: sqlitetest.Path(t)}})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			ensureLocalAdminFailsWhenAuditInsertFails(t, db, log)
+		})
 	}
-	t.Cleanup(func() { _ = db.Close() })
+}
+
+func ensureLocalAdminFailsWhenAuditInsertFails(t *testing.T, db store.Store, log *slog.Logger) {
+	ctx := t.Context()
 	rec := audit.New(audit.Options{Store: db, Logger: log})
 	cfg := &config.Config{Auth: config.AuthConfig{Local: config.LocalAuthConfig{
 		Enabled: true, AdminEmail: "admin@example.com", AdminPassword: "correct horse battery",
