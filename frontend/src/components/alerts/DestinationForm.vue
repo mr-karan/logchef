@@ -126,8 +126,15 @@ const typedSecret = computed(() => {
   return form.url.trim();
 });
 
-// A saved Alertmanager credential is kept while the auth stays the same.
-const keepsCredential = computed(() => !!editing.value?.has_secret && editing.value.config.auth === form.auth);
+// A saved Alertmanager credential is kept while the auth and the URLs stay the same,
+// so it never goes to a host it was not saved for.
+const keepsCredential = computed(() => {
+  const saved = editing.value;
+  if (!saved?.has_secret || saved.config.auth !== form.auth) return false;
+  const urls = lines(form.alertmanagerURLs);
+  const savedURLs = saved.config.urls ?? [];
+  return urls.length === savedURLs.length && urls.every((url, i) => url === savedURLs[i]);
+});
 
 const canSubmit = computed(() => {
   if (!form.name.trim()) return false;

@@ -762,6 +762,17 @@ func TestAlertmanagerDestination(t *testing.T) {
 	if stored, err := e.s.store.GetNotificationDestination(context.Background(), d.ID); err != nil || stored.Secret != "SECRET-TOKEN" || len(stored.Config.Labels) != 0 {
 		t.Fatalf("stored = %+v, %v; want the token kept and the labels cleared", stored, err)
 	}
+	// Other URLs need the credential again, so an edit cannot send the
+	// stored one to another host.
+	moved := fmt.Sprintf(`{"urls":[%q],"auth":"bearer"}`, down.URL)
+	e.expect(token, http.MethodPut, at, am("", moved), http.StatusBadRequest)
+	e.expect(token, http.MethodPut, at, am("", fmt.Sprintf(`{"urls":[%q, %q],"auth":"bearer"}`, up.URL, down.URL)), http.StatusBadRequest)
+	if stored, err := e.s.store.GetNotificationDestination(context.Background(), d.ID); err != nil || len(stored.Config.URLs) != 1 || stored.Config.URLs[0] != up.URL {
+		t.Fatalf("stored = %+v, %v; want the URLs unchanged", stored, err)
+	}
+	e.expect(token, http.MethodPut, at, am("OTHER-TOKEN", moved), http.StatusOK)
+	e.expect(token, http.MethodPut, at, am("", `{"urls":`+urls+`,"auth":"bearer"}`), http.StatusBadRequest)
+	e.expect(token, http.MethodPut, at, am("SECRET-TOKEN", `{"urls":`+urls+`,"auth":"bearer"}`), http.StatusOK)
 	e.expect(token, http.MethodPut, at, am("", `{"urls":`+urls+`,"auth":"basic"}`), http.StatusBadRequest)
 	e.expect(token, http.MethodPut, at, am("", `{"urls":`+urls+`}`), http.StatusOK)
 	if stored, err := e.s.store.GetNotificationDestination(context.Background(), d.ID); err != nil || stored.Secret != "" || stored.Config.Auth != "" {

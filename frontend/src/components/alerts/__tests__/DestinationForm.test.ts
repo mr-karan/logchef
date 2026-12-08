@@ -207,6 +207,26 @@ describe("DestinationForm", () => {
     expect(body(1)).toMatchObject({ type: "alertmanager", config: { auth: "bearer" }, secret: "" });
   });
 
+  it("needs the credential again when an Alertmanager destination's URLs change", async () => {
+    const am: NotificationDestination = {
+      ...webhook, id: 13, name: "AM", type: "alertmanager", secret_hint: undefined,
+      config: { urls: ["http://am-0:9093"], auth: "bearer" },
+    };
+    mount({ destination: am });
+    await nextTick();
+    type("#destination-alertmanager-urls", "http://am-0:9093\nhttp://elsewhere:9093");
+    await nextTick();
+    expect(button("Save destination").disabled).toBe(true);
+    expect(button("Send test").disabled).toBe(true);
+    expect((host.querySelector("#destination-credential") as HTMLInputElement).placeholder).not.toBe("Leave blank to keep the stored credential");
+    type("#destination-credential", "new-token");
+    await nextTick();
+    button("Send test").click();
+    await vi.waitFor(() => expect(network.requests).toHaveLength(1));
+    expect(body()).toMatchObject({ config: { urls: ["http://am-0:9093", "http://elsewhere:9093"], auth: "bearer" }, secret: "new-token" });
+    expect(body()).not.toHaveProperty("id");
+  });
+
   it("needs a new credential when an Alertmanager destination switches to basic auth", async () => {
     const am: NotificationDestination = {
       ...webhook, id: 12, name: "AM", type: "alertmanager", secret_hint: undefined,
