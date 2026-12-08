@@ -322,6 +322,19 @@ func (p *Provider) InitializeSource(ctx context.Context, source *models.Source) 
 	return err
 }
 
+// CheckCandidate runs the checks InitializeSource runs, parsing the
+// connection and calling the health endpoint, without caching the source.
+func (p *Provider) CheckCandidate(ctx context.Context, source *models.Source) error {
+	if source == nil {
+		return fmt.Errorf("source is required")
+	}
+	conn, err := source.VictoriaLogsConnection()
+	if err != nil {
+		return err
+	}
+	return p.checkHealth(ctx, source.ID, conn)
+}
+
 func (p *Provider) RemoveSource(sourceID models.SourceID) error {
 	defer p.opLocks.lock(sourceID)()
 

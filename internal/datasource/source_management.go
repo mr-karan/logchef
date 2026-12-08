@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
@@ -49,11 +50,11 @@ var ErrSourceChanged = errors.New("source changed while it was being saved; relo
 // provider details of GetSource. record, when set, runs last in that
 // transaction.
 //
-// The provider works on a snapshot outside the transaction, since it may
-// contact the backend. The transaction refuses a row that changed since
-// that snapshot. A reinitialized provider entry is swapped in inside the
-// transaction and swapped back when the transaction does not commit, so the
-// entry and the row change together.
+// The provider prepares the change on a snapshot outside the transaction,
+// since it may contact the backend, and checks a changed connection
+// off-cache. The transaction refuses a row that differs from that snapshot
+// in any persisted field. The provider entry changes only after the commit,
+// in commit order.
 func (s *Service) UpdateSource(ctx context.Context, sourceID models.SourceID, req *models.UpdateSourceRequest, record func(tx store.StoreOps, before, after *models.Source) error) (before, after *models.Source, err error) {
 	if req == nil {
 		return nil, nil, fmt.Errorf("update source request is required")
@@ -76,14 +77,20 @@ func (s *Service) UpdateSource(ctx context.Context, sourceID models.SourceID, re
 	if err := result.Source.SyncConnectionConfig(); err != nil {
 		return nil, nil, err
 	}
+	reinit := result.Changed && result.Reinitialize
+	if reinit {
+		if err := checkCandidate(ctx, provider, result.Source); err != nil {
+			return nil, nil, fmt.Errorf("initialize updated source: %w", err)
+		}
+	}
 
-	swapped := false
+	var seq uint64
 	err = s.db.WithTx(ctx, func(tx store.StoreOps) error {
 		var err error
 		if before, err = tx.GetSourceForUpdate(ctx, sourceID); err != nil {
 			return err
 		}
-		if !before.UpdatedAt.Equal(source.UpdatedAt) {
+		if !sameSourceRow(before, source) {
 			return ErrSourceChanged
 		}
 		if !result.Changed {
@@ -93,12 +100,7 @@ func (s *Service) UpdateSource(ctx context.Context, sourceID models.SourceID, re
 			if after, err = writeSourceUpdate(ctx, tx, before, result.Source); err != nil {
 				return err
 			}
-			if result.Reinitialize {
-				swapped = true
-				if err := s.swapProviderEntry(ctx, provider, sourceID, result.Source); err != nil {
-					return fmt.Errorf("initialize updated source: %w", err)
-				}
-			}
+			seq = s.published.take(sourceID, reinit)
 		}
 		if record != nil {
 			return record(tx, before, after)
@@ -106,32 +108,29 @@ func (s *Service) UpdateSource(ctx context.Context, sourceID models.SourceID, re
 		return nil
 	})
 	if err != nil {
-		if swapped {
-			if restoreErr := s.swapProviderEntry(ctx, provider, sourceID, source); restoreErr != nil {
-				s.log.Error("failed to restore original datasource connection after rollback",
-					"source_id", sourceID, "error", restoreErr)
-			}
-		}
 		return nil, nil, err
 	}
 
 	if result.Changed {
+		action := keepEntry
+		if reinit {
+			action = reinitEntry
+		}
+		s.publishSource(ctx, provider, cloneSource(after), seq, action)
 		s.invalidateInspectionCache(sourceID)
 	}
+	// Enrichment after the commit cannot undo it, so it only logs.
 	if err := s.populateSource(ctx, provider, after); err != nil {
-		return nil, nil, err
+		s.log.Warn("failed to read the details of an updated source", "source_id", sourceID, "error", err)
 	}
 	return before, after, nil
 }
 
-// swapProviderEntry replaces the provider's entry for sourceID with one
-// built from source.
-func (s *Service) swapProviderEntry(ctx context.Context, provider Provider, sourceID models.SourceID, source *models.Source) error {
-	if err := provider.RemoveSource(sourceID); err != nil {
-		s.log.Warn("failed to remove existing datasource connection before reinitialize",
-			"source_id", sourceID, "error", err)
-	}
-	return provider.InitializeSource(ctx, source)
+// sameSourceRow reports whether two reads of a source row hold the same
+// persisted values. It compares every field, so a change within the same
+// second, which updated_at cannot tell apart on SQLite, still differs.
+func sameSourceRow(a, b *models.Source) bool {
+	return reflect.DeepEqual(a, b)
 }
 
 // writeSourceUpdate stores updated over the locked row before and returns
@@ -154,15 +153,19 @@ func writeSourceUpdate(ctx context.Context, tx store.StoreOps, before, updated *
 
 // DeleteSource deletes a source and returns it as read in the transaction
 // that deletes it. record, when set, runs last in that transaction. The
-// provider entry goes only after the commit, so a rolled-back delete leaves
-// the source usable.
+// provider entry goes only after the commit, in commit order, so a delete
+// that rolls back leaves the source usable and an older write cannot bring
+// the entry back.
 func (s *Service) DeleteSource(ctx context.Context, sourceID models.SourceID, record func(tx store.StoreOps, deleted *models.Source) error) (*models.Source, error) {
 	_, provider, err := s.sourceAndProvider(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
 
-	var deleted *models.Source
+	var (
+		deleted *models.Source
+		seq     uint64
+	)
 	if err := s.db.WithTx(ctx, func(tx store.StoreOps) error {
 		if err := tx.LockMembershipWrites(ctx); err != nil {
 			return err
@@ -174,6 +177,7 @@ func (s *Service) DeleteSource(ctx context.Context, sourceID models.SourceID, re
 		if err := tx.DeleteSource(ctx, sourceID); err != nil {
 			return err
 		}
+		seq = s.published.take(sourceID, false)
 		if record != nil {
 			return record(tx, deleted)
 		}
@@ -182,11 +186,7 @@ func (s *Service) DeleteSource(ctx context.Context, sourceID models.SourceID, re
 		return nil, fmt.Errorf("delete source from database: %w", err)
 	}
 
-	if err := provider.RemoveSource(sourceID); err != nil {
-		s.log.Warn("failed to remove datasource connection after delete",
-			"source_id", sourceID,
-			"error", err)
-	}
+	s.publishSource(ctx, provider, deleted, seq, evictEntry)
 	s.invalidateInspectionCache(sourceID)
 	return deleted, nil
 }

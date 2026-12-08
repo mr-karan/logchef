@@ -34,6 +34,9 @@ type auditFault struct {
 	n int
 	// err is the error returned; nil returns errInjectedAudit.
 	err error
+	// probe, when set, runs when the fault fails an insert, inside the
+	// transaction of a tx insert.
+	probe func()
 }
 
 // faultyAuditStore is a real store whose audit inserts fail once armed.
@@ -76,6 +79,9 @@ func (s *faultyAuditStore) inject(inTx bool, e *models.AuditEvent) error {
 		return nil
 	}
 	s.failures++
+	if f.probe != nil {
+		f.probe()
+	}
 	if f.err != nil {
 		return f.err
 	}
