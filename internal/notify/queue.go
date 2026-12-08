@@ -281,7 +281,7 @@ func (d *Drainer) send(ctx context.Context, destinations *destinationCache, row 
 			return
 		}
 	}
-	d.finish(ctx, log, dest, row, outcome(row.Attempts, err))
+	d.finish(ctx, log, dest, row, outcome(row.Attempts, err), DestinationError(err))
 }
 
 // heldError is a send that the hold function kept back for wait.
@@ -375,7 +375,9 @@ func outcome(attempts int, err error) models.DeliveryOutcome {
 	return models.DeliveryOutcome{Status: models.DeliveryPending, RetryAfter: delay, Error: BoundedError(err)}
 }
 
-func (d *Drainer) finish(ctx context.Context, log *slog.Logger, dest *models.NotificationDestination, row *models.NotificationDelivery, out models.DeliveryOutcome) {
+// finish records the outcome on the row, and on the destination with
+// destErr, the error as anyone who can use the destination may read it.
+func (d *Drainer) finish(ctx context.Context, log *slog.Logger, dest *models.NotificationDestination, row *models.NotificationDelivery, out models.DeliveryOutcome, destErr string) {
 	var finished bool
 	var err error
 	d.write(ctx, func(ctx context.Context) { finished, err = d.db.FinishDelivery(ctx, row.ID, row.ReservedToken, out) })
@@ -400,7 +402,7 @@ func (d *Drainer) finish(ctx context.Context, log *slog.Logger, dest *models.Not
 	if status == models.DeliveryPending {
 		status = models.DeliveryFailed
 	}
-	d.write(ctx, func(ctx context.Context) { err = d.db.RecordDestinationDelivery(ctx, dest.ID, status, out.Error) })
+	d.write(ctx, func(ctx context.Context) { err = d.db.RecordDestinationDelivery(ctx, dest.ID, status, destErr) })
 	if err != nil {
 		log.Warn("failed to record the destination's last delivery", "error", err)
 	}
