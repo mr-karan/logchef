@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { describeSchedule, isCalendarRange, savedQueryVariables, scheduleFor, splitValues } from "../reportSchedule";
 import type { SavedQuery } from "@/api/savedQueries";

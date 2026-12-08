@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import { resultFrame, countFrame, frameCellText } from '../panelFrame';
 import { buildPanelChart, buildPanelList, chartValue, chartStacked, suggestViz, withSuggestedRoles } from '../panelCharts';

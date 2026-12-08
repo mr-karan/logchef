@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { countFrame, resultFrame } from "../panelFrame";
 import { buildPanelChart, buildPanelList, chartColors, definedRuns, suggestAggregationViz, suggestRoles, suggestViz, withAggregationRoles } from "../panelCharts";

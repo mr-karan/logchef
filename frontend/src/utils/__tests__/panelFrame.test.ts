@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { addExact, averageExact, compareExact, exactString, parseExact, roundExact } from "../exactNumber";
 import { countFrame, fillAggregationGaps, frameCellText, frameWithKinds, reduceStat, resultFrame, suggestKind } from "../panelFrame";

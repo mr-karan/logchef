@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it } from 'vitest'
 import { MAX_RECENT_SOURCES, parseRecentSources, pushRecent, readRecentSources, recordRecentSource } from '@/lib/recentSources'
 

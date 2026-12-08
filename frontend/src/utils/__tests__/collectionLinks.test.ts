@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { canDeleteSavedQuery, canManageLink, canRemoveLink, curatesCollection, linkKindForAdd, linkKindForMove, showsLinkToggle } from "../collectionLinks";
 

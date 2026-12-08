@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { isVNode, ref } from "vue";
 import { formatLogContent, getStandardSeverityClasses, valueUpdater } from "@/lib/utils";
