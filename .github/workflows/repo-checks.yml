@@ -17,6 +17,8 @@ on:
       - 'frontend/package.json'
       - 'frontend/src/i18n/locales/**'
       - '**/*lock*'
+      - 'internal/logchefql/testdata/**'
+      - 'pkg/models/testdata/**'
       - 'internal/repocheck/**'
       - '.github/workflows/repo-checks.yml'
   pull_request:
@@ -35,6 +37,8 @@ on:
       - 'frontend/package.json'
       - 'frontend/src/i18n/locales/**'
       - '**/*lock*'
+      - 'internal/logchefql/testdata/**'
+      - 'pkg/models/testdata/**'
       - 'internal/repocheck/**'
       - '.github/workflows/repo-checks.yml'
 
@@ -51,3 +55,5 @@ jobs:
         run: go test -count=1 ./internal/repocheck
       - name: Frontend locale catalog preference parity
         run: go test -count=1 ./internal/core -run '^TestEveryFrontendCatalogIsAValidLocalePreference$'
+      - name: Shared cross-language fixture parity
+        run: go test -count=1 ./internal/logchefql ./pkg/models
