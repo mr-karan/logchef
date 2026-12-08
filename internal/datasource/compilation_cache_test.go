@@ -29,9 +29,9 @@ func (h *compilationQueryCounter) BeforeQuery(ctx context.Context, _ string) (co
 func (*compilationQueryCounter) AfterQuery(context.Context, string, error, time.Duration) {}
 
 func TestCompileLogchefQLInspectionCache(t *testing.T) {
-	host := os.Getenv("LOGCHEF_TEST_CLICKHOUSE_HOST")
+	host := os.Getenv("LOGCHEF_TEST_CLICKHOUSE_ADDR")
 	if host == "" {
-		t.Skip("set LOGCHEF_TEST_CLICKHOUSE_HOST to a local ClickHouse native address")
+		t.Skip("set LOGCHEF_TEST_CLICKHOUSE_ADDR to run against ClickHouse")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
