@@ -61,12 +61,16 @@ func (s *Server) beginAuditedWrite(c fiber.Ctx, status int) *auditedWrite {
 
 // record inserts the event built from what the handler staged through tx.
 // A request that staged auditNoChange inserts nothing, and so does a route
-// with no registered action, which has no event. Any other request that
-// has no event to build fails with an *audit.Error.
+// that is neither mandatory nor named for a registered action, which has no
+// event. Any other request that has no event to build, a mandatory route
+// without an action included, fails with an *audit.Error.
 func (w *auditedWrite) record(tx store.AuditStore) error {
 	w.recorded = true
 	st := auditStageFor(w.c)
-	if _, named := audit.Lookup(w.c.Route().Name); !named || st.skip {
+	if st.skip {
+		return nil
+	}
+	if _, named := audit.Lookup(w.c.Route().Name); !named && !mandatoryAuditRoute(w.c.Method(), w.c.Route().Path) {
 		return nil
 	}
 	ev, ok := w.s.routeEvent(w.c, st, w.status)
