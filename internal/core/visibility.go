@@ -57,16 +57,6 @@ func GetAlertForPrincipal(ctx context.Context, db store.StoreOps, log *slog.Logg
 	return alert, nil
 }
 
-// ListAlertHistoryForPrincipal returns the history of an alert the principal
-// can see.
-func ListAlertHistoryForPrincipal(ctx context.Context, db store.StoreOps, log *slog.Logger, p access.Principal, alertID models.AlertID, limit int) ([]*models.AlertHistoryEntry, error) {
-	alert, err := GetAlertForPrincipal(ctx, db, log, p, alertID)
-	if err != nil {
-		return nil, err
-	}
-	return ListAlertHistory(ctx, db, alert.ID, limit)
-}
-
 // ListAlertsBySourceForPrincipal returns the alerts of one source. It returns
 // ErrSourceAccessDenied when the principal cannot see the source.
 func ListAlertsBySourceForPrincipal(ctx context.Context, db store.StoreOps, p access.Principal, sourceID models.SourceID) ([]*models.Alert, error) {

@@ -39,8 +39,19 @@ func TestVisibilityLoadersStopAfterNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSavedQuery: %v", err)
 	}
+	alert := &models.Alert{SourceID: w.source, Name: "visible to members", Query: "SELECT 1", QueryLanguage: models.QueryLanguageClickHouseSQL,
+		EditorMode: models.AlertEditorModeNative, LookbackSeconds: 60, FrequencySeconds: 60, ThresholdOperator: models.AlertThresholdGreaterThan,
+		Severity: models.AlertSeverityWarning, LastState: models.AlertStateResolved}
+	if err := db.CreateAlert(context.Background(), alert); err != nil {
+		t.Fatalf("CreateAlert: %v", err)
+	}
+	historyPath := "/api/v1/alerts/" + strconv.Itoa(int(alert.ID)) + "/history"
 	outsider := withSession(sessionCookie(t, db, w.outsider))
 	member := withSession(sessionCookie(t, db, w.member))
+	admin := withSession(sessionCookie(t, db, w.admin))
+	if resp := doAuthzRequest(t, s, http.MethodGet, historyPath, "", member); resp.status != http.StatusOK {
+		t.Fatalf("member GET %s: status %d (%q), want 200", historyPath, resp.status, resp.message)
+	}
 
 	cases := []struct {
 		name string
@@ -51,6 +62,8 @@ func TestVisibilityLoadersStopAfterNotFound(t *testing.T) {
 		{"invisible saved query", "/api/v1/saved-queries/" + strconv.Itoa(query.ID), outsider},
 		{"missing alert", "/api/v1/alerts/999999", member},
 		{"missing alert history", "/api/v1/alerts/999999/history", member},
+		{"invisible alert history", historyPath, outsider},
+		{"alert history, global admin outside the team", historyPath, admin},
 		{"missing alert instances", "/api/v1/alerts/999999/instances", member},
 	}
 	for _, tc := range cases {

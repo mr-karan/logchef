@@ -23,9 +23,9 @@ func TestDashboardPresentation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		features, err := DashboardFeatures(canonical)
-		if err != nil || !slices.Contains(features, tc.feature) {
-			t.Fatalf("features %v %v", features, err)
+		features := DashboardPanelsStoredFeatures(canonical)
+		if !slices.Contains(features, tc.feature) {
+			t.Fatalf("features %v", features)
 		}
 	}
 	for _, viz := range []string{

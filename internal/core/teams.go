@@ -543,32 +543,6 @@ func ListTeamsForUser(ctx context.Context, db store.StoreOps, userID models.User
 
 // --- Utility Functions ---
 
-// UserHasAccessToTeamSource checks if a user has access to a specific source through a specific team.
-// This is the proper way to check access - requiring both team membership and team-source linkage.
-func UserHasAccessToTeamSource(ctx context.Context, db store.StoreOps, log *slog.Logger, userID models.UserID, teamID models.TeamID, sourceID models.SourceID) (bool, error) {
-	// First check if user is a team member
-	isMember, err := IsTeamMember(ctx, db, teamID, userID)
-	if err != nil {
-		return false, fmt.Errorf("error checking team membership: %w", err)
-	}
-	if !isMember {
-		log.Debug("user is not a member of the team", "user_id", userID, "team_id", teamID)
-		return false, nil
-	}
-
-	// Then check if team has access to source
-	hasAccess, err := TeamHasSourceAccess(ctx, db, teamID, sourceID)
-	if err != nil {
-		return false, fmt.Errorf("error checking team source access: %w", err)
-	}
-	if !hasAccess {
-		log.Debug("team does not have access to source", "team_id", teamID, "source_id", sourceID)
-		return false, nil
-	}
-
-	return true, nil
-}
-
 // ListTeamsWithAccessToSource returns teams accessible by a user for a given source.
 // This involves multiple DB calls and might be better placed closer to the handler.
 func ListTeamsWithAccessToSource(ctx context.Context, db store.StoreOps, log *slog.Logger, sourceID models.SourceID, userID models.UserID) ([]*models.Team, error) {
