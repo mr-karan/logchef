@@ -90,7 +90,7 @@ jobs:
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       FEED_URL: https://updates.logchef.app/v1/latest.json
       FEED_KEY: v1/latest.json
-      R2_ACCOUNT_ID: ${{ vars.R2_UPDATES_ACCOUNT_ID }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_UPDATES_ACCOUNT_ID }}
       R2_BUCKET: ${{ vars.R2_UPDATES_BUCKET }}
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_UPDATES_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_UPDATES_SECRET_ACCESS_KEY }}
@@ -112,7 +112,7 @@ jobs:
             skip "$TAG is not a stable vX.Y.Z tag."
           fi
           missing=()
-          [ -n "$R2_ACCOUNT_ID" ] || missing+=("variable R2_UPDATES_ACCOUNT_ID")
+          [ -n "$R2_ACCOUNT_ID" ] || missing+=("secret R2_UPDATES_ACCOUNT_ID")
           [ -n "$R2_BUCKET" ] || missing+=("variable R2_UPDATES_BUCKET")
           [ -n "$AWS_ACCESS_KEY_ID" ] || missing+=("secret R2_UPDATES_ACCESS_KEY_ID")
           [ -n "$AWS_SECRET_ACCESS_KEY" ] || missing+=("secret R2_UPDATES_SECRET_ACCESS_KEY")
