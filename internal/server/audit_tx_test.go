@@ -664,10 +664,6 @@ func TestMandatoryRouteWithoutEnvelopeFailsClosed(t *testing.T) {
 	}
 }
 
-// pendingTxAudit marks a configuration route that M2 has not yet moved into
-// the transaction of its change.
-const pendingTxAudit = "pending: moves into the change's transaction later in M2"
-
 // auditBestEffortRoutes lists each route with an audit action whose success
 // event the middleware records after the response, and why (RFC 0009).
 var auditBestEffortRoutes = []auditExemption{
@@ -680,12 +676,10 @@ var auditBestEffortRoutes = []auditExemption{
 	{http.MethodPost, teamSourcePrefix + "/logs/export", "stores log.export before the stream starts (RecordOrFail)"},
 	{http.MethodPost, teamSourcePrefix + "/exports", "stores log.export with the job in one transaction"},
 	{http.MethodGet, teamSourcePrefix + "/exports/:exportID/download", "reads an export"},
-	{http.MethodPost, "/api/v1/oauth/requests/:requestID/decision", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/me/connected-apps/:grantID", pendingTxAudit},
 }
 
 // txAuditCaseTables lists every table of txAuditCase.
-var txAuditCaseTables = [][]txAuditCase{credentialAndPilotCases, configCases, alertAndSourceCases}
+var txAuditCaseTables = [][]txAuditCase{credentialAndPilotCases, configCases, alertAndSourceCases, oauthTxAuditRoutes}
 
 // auditPolicyProblems names each route with an audit action that is neither
 // mandatory nor best-effort, or both; each mandatory route without an
