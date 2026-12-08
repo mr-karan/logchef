@@ -529,6 +529,50 @@
     }
   },
   {
+    "name": "agg_grouped_time_sort",
+    "query": "level=\"error\" | count() as errors, sum(bytes) as total_bytes by service, time(5m) | sort errors desc",
+    "allow_aggregation": true,
+    "fields_used": [
+      "level"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`level` = 'error'",
+      "aggregation_query": "SELECT toStartOfInterval(`timestamp`, INTERVAL 5 MINUTE, 'UTC') AS `time`, `service` AS `service`, count() AS `errors`, sumOrNull(`bytes`) AS `total_bytes`\nFROM default.logs\nWHERE `timestamp` BETWEEN toDateTime('2026-11-15 00:00:00', 'UTC') AND toDateTime('2026-11-16 00:00:00', 'UTC')\n  AND (`level` = 'error')\nGROUP BY `time`, `service`\nORDER BY `errors` DESC, `time` ASC, `service` ASC"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "level:=\"error\" | stats by (_time:5m, service) count() as __lc_v0, sum(bytes) if (NOT bytes:\"\") as __lc_v1 | sort by (__lc_v0 desc, _time, service)",
+      "filter": "level:=\"error\""
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "AGGREGATION_NOT_SUPPORTED"
+    }
+  },
+  {
+    "name": "agg_grouped_field_sort_limit",
+    "query": "level=\"error\" | count() as errors, sum(bytes) as total_bytes by service | sort errors desc | limit 20",
+    "allow_aggregation": true,
+    "fields_used": [
+      "level"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`level` = 'error'",
+      "aggregation_query": "SELECT `service` AS `service`, count() AS `errors`, sumOrNull(`bytes`) AS `total_bytes`\nFROM default.logs\nWHERE `timestamp` BETWEEN toDateTime('2026-11-15 00:00:00', 'UTC') AND toDateTime('2026-11-16 00:00:00', 'UTC')\n  AND (`level` = 'error')\nGROUP BY `service`\nORDER BY `errors` DESC, `service` ASC\nLIMIT 20"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "level:=\"error\" | stats by (service) count() as __lc_v0, sum(bytes) if (NOT bytes:\"\") as __lc_v1 | sort by (__lc_v0 desc, service) | limit 20",
+      "filter": "level:=\"error\""
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "AGGREGATION_NOT_SUPPORTED"
+    }
+  },
+  {
     "name": "agg_grouped_time_sort_limit",
     "query": "level=\"error\" | count() as errors, sum(bytes) as total_bytes by service, time(5m) | sort errors desc | limit 20",
     "allow_aggregation": true,
