@@ -79,6 +79,9 @@ type Provider struct {
 	healthWG      sync.WaitGroup
 	healthStarted bool
 	closed        bool
+	// beforeCacheFill, when set, runs between a cache miss and the fill
+	// that follows. Tests pause a read there.
+	beforeCacheFill func(models.SourceID)
 }
 
 // keyedMutex hands out one mutex per key, so callers can serialise operations
@@ -395,11 +398,19 @@ func (p *Provider) connectionForSource(source *models.Source) (models.VictoriaLo
 	if err != nil {
 		return models.VictoriaLogsConnectionInfo{}, err
 	}
+	if p.beforeCacheFill != nil {
+		p.beforeCacheFill(source.ID)
+	}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return models.VictoriaLogsConnectionInfo{}, fmt.Errorf("victorialogs provider is closed")
+	}
+	// An entry installed since the miss, by a newer write's
+	// InitializeSource, describes a newer row than the caller's.
+	if current, ok := p.sources[source.ID]; ok {
+		return current, nil
 	}
 	p.sources[source.ID] = conn
 	return conn, nil

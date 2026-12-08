@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -378,6 +380,65 @@ func TestLateDetailReadLeavesNoConnection(t *testing.T) {
 		}
 		if cachedConnection(t, f.reader.Provider, f.source.ID, newBackend(t)) {
 			t.Error("the late detail read left a connection for the deleted source")
+		}
+	})
+}
+
+// fieldBackend is a VictoriaLogs stand-in that answers every request with
+// one field name.
+func fieldBackend(t *testing.T, field string) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"values":[{"value":%q,"hits":1}]}`, field)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// An update whose detail read overlaps a newer connection change answers
+// with one backend's state: the connection settings and the columns come
+// from the same row.
+func TestUpdateResponseDescribesOneBackend(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, db store.Store) {
+		urlA, urlB := fieldBackend(t, "from_a"), fieldBackend(t, "from_b")
+		f := newPublishFixture(t, db, urlA)
+		hold := &pausePoint{reached: make(chan struct{}), release: make(chan struct{})}
+		f.reader.mu.Lock()
+		f.reader.hold = hold
+		f.reader.mu.Unlock()
+
+		var got *models.Source
+		done := make(chan error, 1)
+		go func() {
+			var req models.UpdateSourceRequest
+			if err := json.Unmarshal([]byte(`{"description":"A"}`), &req); err != nil {
+				done <- err
+				return
+			}
+			var err error
+			_, got, err = f.svc.UpdateSource(context.Background(), f.source.ID, &req, nil)
+			done <- err
+		}()
+		<-hold.reached
+		if err := f.update(t, fmt.Sprintf(`{"connection":{"base_url":%q}}`, urlB), nil); err != nil {
+			t.Fatal(err)
+		}
+		close(hold.release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+
+		var names []string
+		for _, c := range got.Columns {
+			names = append(names, c.Name)
+		}
+		conn := string(got.ConnectionConfig)
+		switch {
+		case strings.Contains(conn, urlB) && slices.Contains(names, "from_b") && !slices.Contains(names, "from_a"):
+		case strings.Contains(conn, urlA) && !slices.Contains(names, "from_b"):
+		default:
+			t.Errorf("response mixes backends: connection %s with columns %v", conn, names)
 		}
 	})
 }

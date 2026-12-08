@@ -124,13 +124,18 @@ func (s *Service) UpdateSource(ctx context.Context, sourceID models.SourceID, re
 }
 
 // publishUpdate applies a committed update and returns the source to answer
-// with: the row it wrote, or, when a newer write was applied first, the
-// source as it is now. A source deleted since has no state to read and gets
-// its metadata only.
+// with: the row it wrote, or, when a newer write was applied first or while
+// its details were read, the source as it is now, so the details always
+// describe the row they come with. A source deleted since has no state to
+// read and gets its metadata only.
 func (s *Service) publishUpdate(ctx context.Context, provider Provider, after *models.Source, seq uint64, action publishAction) *models.Source {
+	written := cloneSource(after)
 	if s.publishSource(ctx, provider, cloneSource(after), seq, action) {
 		s.describeSource(ctx, provider, after)
-		return after
+		if s.published.newest(after.ID, seq) {
+			return after
+		}
+		after = written
 	}
 	current, err := s.loadSource(ctx, after.ID)
 	if err != nil {
