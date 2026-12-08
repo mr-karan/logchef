@@ -628,8 +628,10 @@ func (a *App) seedSystemSettings(ctx context.Context) error {
 }
 
 // ensureLocalAdmin creates or updates the bootstrap admin for local
-// email+password auth. Idempotent: safe to run on every startup. A created
-// admin is recorded as an audit event by the system actor.
+// email+password auth. Idempotent: safe to run on every startup. Creating the
+// admin, with its password, and changing its password each store their audit
+// event by the system actor in the same transaction; an event that cannot be
+// stored rolls the change back and fails startup.
 func ensureLocalAdmin(ctx context.Context, cfg *config.Config, db store.Store, rec *audit.Recorder, log *slog.Logger) error {
 	local := cfg.Auth.Local
 	if !local.Enabled || local.AdminEmail == "" {
@@ -640,35 +642,61 @@ func ensureLocalAdmin(ctx context.Context, cfg *config.Config, db store.Store, r
 	if err != nil && !errors.Is(err, models.ErrNotFound) {
 		return fmt.Errorf("looking up local admin: %w", err)
 	}
-	if user == nil || errors.Is(err, models.ErrNotFound) {
-		user, err = core.CreateUser(ctx, db, log, access.SystemPrincipal(), local.AdminEmail, "Local Admin", models.UserRoleAdmin, models.UserStatusActive)
-		if err != nil {
-			return fmt.Errorf("creating local admin: %w", err)
-		}
-		rec.Record(ctx, audit.Event{
-			Action:  audit.UserCreate,
-			Outcome: models.AuditOutcomeSuccess,
-			Actor: audit.Actor{
-				Type:       models.AuditActorSystem,
-				Label:      "auth.local",
-				AuthMethod: models.AuditAuthStartup,
-			},
-			Target: audit.UserTarget(user),
-			After:  audit.UserFields(user),
-		})
+	// Only hash when the stored hash doesn't already match the configured
+	// password: bcrypt on every boot is wasted work. The hash is made before
+	// the transaction, so the write lock is not held across bcrypt.
+	if user != nil && auth.VerifyLocalPassword(user.PasswordHash, local.AdminPassword) {
+		log.Info("local auth admin ensured", "email", local.AdminEmail)
+		return nil
+	}
+	hash, err := auth.HashLocalPassword(local.AdminPassword)
+	if err != nil {
+		return fmt.Errorf("hashing local admin password: %w", err)
 	}
 
-	// Only re-hash when the stored hash doesn't already match the configured
-	// password — bcrypt hashing on every boot is wasted work.
-	if !auth.VerifyLocalPassword(user.PasswordHash, local.AdminPassword) {
-		hash, err := auth.HashLocalPassword(local.AdminPassword)
-		if err != nil {
-			return fmt.Errorf("hashing local admin password: %w", err)
+	actor := audit.Actor{Type: models.AuditActorSystem, Label: "auth.local", AuthMethod: models.AuditAuthStartup}
+	var batch *audit.Batch
+	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+		batch = rec.Batch(tx)
+		current, err := tx.GetUserByEmail(ctx, local.AdminEmail)
+		if errors.Is(err, models.ErrNotFound) {
+			created, err := core.CreateUser(ctx, tx, log, access.SystemPrincipal(), local.AdminEmail, "Local Admin", models.UserRoleAdmin, models.UserStatusActive)
+			if err != nil {
+				return fmt.Errorf("creating local admin: %w", err)
+			}
+			if err := tx.SetUserPasswordHash(ctx, created.ID, hash); err != nil {
+				return err
+			}
+			return batch.Add(ctx, audit.Event{
+				Action: audit.UserCreate, Outcome: models.AuditOutcomeSuccess, Actor: actor,
+				Target: audit.UserTarget(created), After: audit.UserFields(created),
+				Detail: audit.NewFields().Set("local_login", true),
+			})
 		}
-		if err := db.SetUserPasswordHash(ctx, user.ID, hash); err != nil {
+		if err != nil {
+			return fmt.Errorf("looking up local admin: %w", err)
+		}
+		// The row may have changed since the read above.
+		locked, err := tx.GetUserForUpdate(ctx, current.ID)
+		if err != nil {
 			return err
 		}
+		if auth.VerifyLocalPassword(locked.PasswordHash, local.AdminPassword) {
+			return nil
+		}
+		if err := tx.SetUserPasswordHash(ctx, locked.ID, hash); err != nil {
+			return err
+		}
+		return batch.Add(ctx, audit.Event{
+			Action: audit.UserPasswordSet, Outcome: models.AuditOutcomeSuccess, Actor: actor,
+			Target: audit.UserTarget(locked),
+			Detail: audit.NewFields().Set("initial", locked.PasswordHash == ""),
+		})
+	})
+	if err != nil {
+		return err
 	}
+	batch.Publish(ctx)
 	log.Info("local auth admin ensured", "email", local.AdminEmail)
 	return nil
 }

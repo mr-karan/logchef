@@ -24,13 +24,25 @@ import (
 // rollback on dry_run. It never escapes Reconcile.
 var errDryRun = errors.New("provisioning dry-run rollback")
 
-// auditLog collects the events of one reconcile run. Reconcile records them
-// only after the transaction commits, so a rollback or a dry run leaves no
-// row and no log line. Recording inside the transaction would wait on SQLite
-// for the write connection that the transaction holds.
+// auditLog collects the events of one reconcile run. Reconcile inserts them
+// through the run's transaction as its last step, so they commit with the
+// changes, and writes their log lines after the commit. A dry run inserts
+// none.
 type auditLog struct {
 	actor  audit.Actor
 	events []audit.Event
+}
+
+// store inserts the run's events through tx and returns the batch to
+// publish after the commit.
+func (l *auditLog) store(ctx context.Context, rec *audit.Recorder, tx store.AuditStore) (*audit.Batch, error) {
+	batch := rec.Batch(tx)
+	for i := range l.events {
+		if err := batch.Add(ctx, l.events[i]); err != nil {
+			return nil, err
+		}
+	}
+	return batch, nil
 }
 
 func (l *auditLog) add(action audit.Action, target audit.Target, before, after *audit.Fields) {
@@ -53,7 +65,8 @@ func (l *auditLog) addWithDetail(action audit.Action, target audit.Target, befor
 // It runs in a single write transaction. On dry_run, the transaction is rolled
 // back. adminEmails is used to determine global admin role precedence. Each
 // committed change is recorded as an audit event by the system actor, with
-// one run ID per call; a failed audit insert does not undo the reconcile.
+// one run ID per call, in the same transaction: an event that cannot be
+// stored rolls the run back and Reconcile returns its error.
 func Reconcile(ctx context.Context, cfg *config.ProvisioningConfig, db store.Store, ds *datasource.Service, rec *audit.Recorder, log *slog.Logger, adminEmails []string) error {
 	if !cfg.Enabled() {
 		return nil
@@ -88,8 +101,11 @@ func Reconcile(ctx context.Context, cfg *config.ProvisioningConfig, db store.Sto
 	// Sources created/updated in this run, for post-commit datasource setup.
 	var sourcesToConnect []models.Source
 
-	// All mutations run in a single transaction. On dry_run we return errDryRun
-	// to roll the whole thing back without surfacing an error.
+	// All mutations and their audit events run in a single transaction. On
+	// dry_run we return errDryRun to roll the whole thing back without
+	// surfacing an error. An event that cannot be stored rolls the whole run
+	// back and fails startup; the next start reconciles again.
+	var batch *audit.Batch
 	err = db.WithTx(ctx, func(tx store.StoreOps) error {
 		// Share the deletion lock because pruning cascades beyond configured users.
 		if err := tx.LockMembershipWrites(ctx); err != nil {
@@ -120,7 +136,8 @@ func Reconcile(ctx context.Context, cfg *config.ProvisioningConfig, db store.Sto
 		if cfg.DryRun {
 			return errDryRun
 		}
-		return nil
+		batch, err = events.store(ctx, rec, tx)
+		return err
 	})
 	if err != nil {
 		if errors.Is(err, errDryRun) {
@@ -130,10 +147,8 @@ func Reconcile(ctx context.Context, cfg *config.ProvisioningConfig, db store.Sto
 		return err
 	}
 
+	batch.Publish(ctx)
 	log.Info("provisioning reconciliation committed successfully", "run_id", runID.String(), "changes", len(events.events))
-	for i := range events.events {
-		rec.Record(ctx, events.events[i])
-	}
 
 	// Post-commit: establish datasource connections for new/updated sources.
 	for i := range sourcesToConnect {

@@ -553,7 +553,9 @@ func DeleteServiceAccount(ctx context.Context, db store.Store, log *slog.Logger,
 
 // InitAdminUsers ensures that specified admin users exist and are configured
 // correctly. Each user it creates or promotes is recorded as an audit event by
-// the system actor.
+// the system actor, in the transaction of the change: a change whose event
+// cannot be stored rolls back and fails initialization. Users already done
+// stay done, and the next start skips them.
 func InitAdminUsers(ctx context.Context, db store.Store, rec *audit.Recorder, log *slog.Logger, adminEmails []string) error {
 	if len(adminEmails) == 0 {
 		log.Warn("no admin emails configured, skipping admin user initialization")
@@ -572,14 +574,22 @@ func InitAdminUsers(ctx context.Context, db store.Store, rec *audit.Recorder, lo
 			if models.IsNotFound(err) {
 				// User doesn't exist, create a new admin user
 				log.Debug("creating admin user", "email", email)
-				created, createErr := CreateUser(ctx, db, log, access.SystemPrincipal(), email, "Admin User", models.UserRoleAdmin, models.UserStatusActive)
+				var batch *audit.Batch
+				createErr := db.WithTx(ctx, func(tx store.StoreOps) error {
+					created, err := CreateUser(ctx, tx, log, access.SystemPrincipal(), email, "Admin User", models.UserRoleAdmin, models.UserStatusActive)
+					if err != nil {
+						return err
+					}
+					batch, err = recordAdminUser(ctx, rec, tx, audit.UserCreate, nil, created)
+					return err
+				})
 				if createErr != nil {
 					errMsg := fmt.Sprintf("failed to create admin user %s: %v", email, createErr)
 					log.Error(errMsg)
 					setupErrors = append(setupErrors, errors.New(errMsg))
 					continue
 				}
-				recordAdminUser(ctx, rec, audit.UserCreate, nil, created)
+				batch.Publish(ctx)
 				continue
 			}
 
@@ -590,7 +600,7 @@ func InitAdminUsers(ctx context.Context, db store.Store, rec *audit.Recorder, lo
 			continue // Try next email
 		}
 
-		before, after, err := promoteToActiveAdmin(ctx, db, existing.ID)
+		after, err := promoteToActiveAdmin(ctx, db, rec, existing.ID)
 		switch {
 		case err != nil:
 			errMsg := fmt.Sprintf("failed to update admin user %s: %v", email, err)
@@ -598,7 +608,6 @@ func InitAdminUsers(ctx context.Context, db store.Store, rec *audit.Recorder, lo
 			setupErrors = append(setupErrors, errors.New(errMsg))
 		case after != nil:
 			log.Info("updated existing user to active admin", "email", email, "user_id", after.ID)
-			recordAdminUser(ctx, rec, audit.UserUpdate, before, after)
 		}
 	}
 
@@ -632,9 +641,10 @@ func InitAdminUsers(ctx context.Context, db store.Store, rec *audit.Recorder, lo
 }
 
 // promoteToActiveAdmin makes a user an active admin. It reads the user under
-// the row lock of the write and returns the user before and after, or two nil
-// users when the user already is an active admin.
-func promoteToActiveAdmin(ctx context.Context, db store.Store, userID models.UserID) (before, after *models.User, err error) {
+// the row lock of the write, records the change in the same transaction and
+// returns the user after it, or nil when the user already is an active admin.
+func promoteToActiveAdmin(ctx context.Context, db store.Store, rec *audit.Recorder, userID models.UserID) (after *models.User, err error) {
+	var batch *audit.Batch
 	err = db.WithTx(ctx, func(tx store.StoreOps) error {
 		current, err := tx.GetUserForUpdate(ctx, userID)
 		if err != nil {
@@ -648,22 +658,28 @@ func promoteToActiveAdmin(ctx context.Context, db store.Store, userID models.Use
 		if err := tx.UpdateUser(ctx, &updated); err != nil {
 			return err
 		}
-		before, after = current, &updated
-		return nil
+		after = &updated
+		batch, err = recordAdminUser(ctx, rec, tx, audit.UserUpdate, current, after)
+		return err
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return before, after, nil
+	if batch != nil {
+		batch.Publish(ctx)
+	}
+	return after, nil
 }
 
-// recordAdminUser records a change that auth.admin_emails made at startup.
-func recordAdminUser(ctx context.Context, rec *audit.Recorder, action audit.Action, before, after *models.User) {
+// recordAdminUser stores the event of a change that auth.admin_emails made at
+// startup through tx. The caller publishes the batch after the commit.
+func recordAdminUser(ctx context.Context, rec *audit.Recorder, tx store.AuditStore, action audit.Action, before, after *models.User) (*audit.Batch, error) {
 	var beforeFields *audit.Fields
 	if before != nil {
 		beforeFields = audit.UserFields(before)
 	}
-	rec.Record(ctx, audit.Event{
+	batch := rec.Batch(tx)
+	err := batch.Add(ctx, audit.Event{
 		Action:  action,
 		Outcome: models.AuditOutcomeSuccess,
 		Actor: audit.Actor{
@@ -675,4 +691,5 @@ func recordAdminUser(ctx context.Context, rec *audit.Recorder, action audit.Acti
 		Before: beforeFields,
 		After:  audit.UserFields(after),
 	})
+	return batch, err
 }

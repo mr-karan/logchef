@@ -1,13 +1,17 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strconv"
 	"testing"
 
 	"github.com/mr-karan/logchef/internal/audit"
+	"github.com/mr-karan/logchef/internal/auth"
 	"github.com/mr-karan/logchef/internal/config"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/internal/store/sqlite"
 	"github.com/mr-karan/logchef/internal/store/sqlite/sqlitetest"
 	"github.com/mr-karan/logchef/pkg/models"
@@ -57,5 +61,66 @@ func TestEnsureLocalAdminAuditsCreate(t *testing.T) {
 	}
 	if again, _ := db.ListAuditEvents(ctx, models.AuditFilter{Limit: 10}); len(again) != 1 {
 		t.Errorf("a second start left %d events, want the one from the first", len(again))
+	}
+}
+
+// txAuditDownStore fails every audit insert inside a transaction.
+type txAuditDownStore struct{ store.Store }
+
+func (s txAuditDownStore) WithTx(ctx context.Context, fn func(store.StoreOps) error) error {
+	return s.Store.WithTx(ctx, func(tx store.StoreOps) error { return fn(txAuditDownOps{tx}) })
+}
+
+type txAuditDownOps struct{ store.StoreOps }
+
+func (txAuditDownOps) InsertAuditEvent(context.Context, *models.AuditEvent) error {
+	return errors.New("audit table unavailable")
+}
+
+// Creating the admin and changing its configured password each commit with
+// their event: a failed insert leaves neither and fails startup.
+func TestEnsureLocalAdminFailsWhenAuditInsertFails(t *testing.T) {
+	ctx := t.Context()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	db, err := sqlite.New(ctx, sqlite.Options{Logger: log, Config: config.SQLiteConfig{Path: sqlitetest.Path(t)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rec := audit.New(audit.Options{Store: db, Logger: log})
+	cfg := &config.Config{Auth: config.AuthConfig{Local: config.LocalAuthConfig{
+		Enabled: true, AdminEmail: "admin@example.com", AdminPassword: "correct horse battery",
+	}}}
+
+	if err := ensureLocalAdmin(ctx, cfg, txAuditDownStore{db}, rec, log); err == nil {
+		t.Fatal("ensureLocalAdmin succeeded with a failing audit insert")
+	}
+	if _, err := db.GetUserByEmail(ctx, "admin@example.com"); !errors.Is(err, models.ErrNotFound) {
+		t.Fatalf("admin after the failed start: %v, want not found", err)
+	}
+	if err := ensureLocalAdmin(ctx, cfg, db, rec, log); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.Auth.Local.AdminPassword = "a different configured password"
+	if err := ensureLocalAdmin(ctx, cfg, txAuditDownStore{db}, rec, log); err == nil {
+		t.Fatal("password change succeeded with a failing audit insert")
+	}
+	admin, err := db.GetUserByEmail(ctx, "admin@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !auth.VerifyLocalPassword(admin.PasswordHash, "correct horse battery") {
+		t.Fatal("the rolled-back password change replaced the password")
+	}
+	if err := ensureLocalAdmin(ctx, cfg, db, rec, log); err != nil {
+		t.Fatal(err)
+	}
+	events, err := db.ListAuditEvents(ctx, models.AuditFilter{Ascending: true, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || events[0].Action != string(audit.UserCreate) || events[1].Action != string(audit.UserPasswordSet) {
+		t.Fatalf("events = %+v, want user.create then user_password.set", events)
 	}
 }
