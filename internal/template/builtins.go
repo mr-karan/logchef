@@ -45,10 +45,6 @@ var intervals = []Interval{
 // "INTERVAL 5 MINUTE".
 func (i Interval) ClickHouse() string { return i.clickhouse }
 
-// LogsQL is the interval as a LogsQL duration, such as "5m". LogQL reads the
-// same form.
-func (i Interval) LogsQL() string { return i.logsql }
-
 // ParseInterval returns the interval for a histogram window such as "24h".
 func ParseInterval(window string) (Interval, bool) {
 	for _, interval := range intervals {

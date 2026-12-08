@@ -556,15 +556,6 @@ func (s *Service) CachedSourceConnectionStatus(source *models.Source) bool {
 	return provider.CachedSourceConnectionStatus(source.ID)
 }
 
-func (s *Service) CheckSourceConnectionStatus(ctx context.Context, source *models.Source) bool {
-	provider, err := s.ProviderForSource(source)
-	if err != nil {
-		s.log.Warn("failed to resolve provider for source status check", "source_id", source.ID, "error", err)
-		return false
-	}
-	return provider.CheckSourceConnectionStatus(ctx, source)
-}
-
 func (s *Service) ApplySourceMetadata(source *models.Source) error {
 	if source == nil {
 		return fmt.Errorf("source is required")

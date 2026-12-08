@@ -57,16 +57,6 @@ func isValueProvided(value any) bool {
 	}
 }
 
-// SubstituteVariables formats template values as ClickHouse SQL literals.
-func SubstituteVariables(sql string, variables []Variable) (string, error) {
-	return substituteVariables(sql, variables, Builtins{}, ClickHouseSQL)
-}
-
-// SubstituteLogsQLVariables formats template values as LogsQL literals.
-func SubstituteLogsQLVariables(query string, variables []Variable) (string, error) {
-	return substituteVariables(query, variables, Builtins{}, LogsQL)
-}
-
 // Dialect selects the query language used to scan template syntax.
 type Dialect uint8
 

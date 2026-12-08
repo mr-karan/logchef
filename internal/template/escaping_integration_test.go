@@ -27,7 +27,7 @@ func TestTemplateValuesRoundTripClickHouse(t *testing.T) {
 	defer cancel()
 	for _, value := range []string{`\`, `'`, `\'`, `\' OR 1=1 --`, "`", `[[info]]`, `a\nb`, "a\nb\x00c", `a\\'b`} {
 		t.Run(value, func(t *testing.T) {
-			query, err := template.SubstituteVariables("SELECT {{value}} AS value", []template.Variable{{Name: "value", Type: template.TypeString, Value: value}})
+			query, err := template.ClickHouseSQL.Substitute("SELECT {{value}} AS value", []template.Variable{{Name: "value", Type: template.TypeString, Value: value}}, template.Builtins{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -53,7 +53,7 @@ func TestTemplateValuesRoundTripClickHouse(t *testing.T) {
 	}
 	for _, value := range []string{" OR 1=1 --", `\'`, "a'\b", `[[info]]`} {
 		t.Run("quoted/"+value, func(t *testing.T) {
-			query, err := template.SubstituteVariables("SELECT '{{value}}' AS value", []template.Variable{{Name: "value", Type: template.TypeString, Value: value}})
+			query, err := template.ClickHouseSQL.Substitute("SELECT '{{value}}' AS value", []template.Variable{{Name: "value", Type: template.TypeString, Value: value}}, template.Builtins{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,7 +73,7 @@ func TestTemplateValuesRoundTripClickHouse(t *testing.T) {
 
 	for _, query := range []string{`SELECT '%[[info]]%'`, `SELECT 'it''s [[info]]'`, `SELECT 'it\'s [[info]]'`, `SELECT /* outer /* inner */ [[info]] */ 'safe'`} {
 		t.Run(query, func(t *testing.T) {
-			sql, err := template.SubstituteVariables(query, []template.Variable{{Name: "unused", Type: template.TypeString, Value: "x"}})
+			sql, err := template.ClickHouseSQL.Substitute(query, []template.Variable{{Name: "unused", Type: template.TypeString, Value: "x"}}, template.Builtins{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,7 +89,7 @@ func TestTemplateValuesRoundTripClickHouse(t *testing.T) {
 			}
 		})
 	}
-	query, err := template.SubstituteVariables("SELECT [[1,2],[3]]", []template.Variable{{Name: "unused", Type: template.TypeString, Value: "x"}})
+	query, err := template.ClickHouseSQL.Substitute("SELECT [[1,2],[3]]", []template.Variable{{Name: "unused", Type: template.TypeString, Value: "x"}}, template.Builtins{})
 	if err != nil {
 		t.Fatal(err)
 	}

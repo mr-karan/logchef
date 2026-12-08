@@ -24,10 +24,6 @@ func APITokenTarget(t *models.APIToken) Target {
 	return Target{Type: "api_token", ID: id(t.ID), Label: t.Name}
 }
 
-func APITokenIDTarget(tokenID int) Target {
-	return Target{Type: "api_token", ID: id(tokenID)}
-}
-
 func CollectionTarget(collectionID int, name string) Target {
 	return Target{Type: "collection", ID: id(collectionID), Label: name}
 }
@@ -146,10 +142,6 @@ func TeamTarget(t *models.Team) Target {
 	return Target{Type: "team", ID: id(t.ID), Label: t.Name, TeamID: &teamID}
 }
 
-func TeamIDTarget(teamID models.TeamID) Target {
-	return Target{Type: "team", ID: id(teamID), TeamID: &teamID}
-}
-
 // TeamMemberTarget is a member by user ID; the team is in the envelope.
 func TeamMemberTarget(teamID models.TeamID, userID models.UserID) Target {
 	return Target{Type: "team_member", ID: id(userID), TeamID: &teamID}
@@ -162,10 +154,6 @@ func TeamSourceTarget(teamID models.TeamID, sourceID models.SourceID) Target {
 
 func UserTarget(u *models.User) Target {
 	return Target{Type: "user", ID: id(u.ID), Label: u.Email}
-}
-
-func UserIDTarget(userID models.UserID) Target {
-	return Target{Type: "user", ID: id(userID)}
 }
 
 // AlertSilenceTarget is a silence, labelled with its comment. Its rule, when

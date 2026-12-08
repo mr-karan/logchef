@@ -94,14 +94,11 @@ func TestQueryDoesNotWaitForSourceStatus(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	source, err := env.s.store.GetSource(ctx, env.vlSource)
-	if err != nil {
-		t.Fatal(err)
-	}
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		env.s.datasources.CheckSourceConnectionStatus(ctx, source)
+		// GetSource checks the connection, as a team source detail request does.
+		_, _ = env.s.datasources.GetSource(ctx, env.vlSource)
 	}()
 	defer func() {
 		close(release)
