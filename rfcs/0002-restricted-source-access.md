@@ -1,6 +1,6 @@
 # RFC 0002: Restricted Access to Shared Sources
 
-Status: Draft
+Status: Accepted on 2026-12-08. Not built yet.
 Date: 2026-11-03
 Revised: 2026-11-22
 Authors: Karan Sharma
@@ -26,9 +26,9 @@ L17 of RFC 0011 waits for it.
 
 Logchef authorizes a caller for a team and a source, then reads as that
 source's stored connection. `requireTeamHasSource` builds an
-`access.AuthorizedSource` (`internal/server/middleware.go:431`), and
+`access.AuthorizedSource` (`internal/server/middleware.go:462`), and
 `datasource.Service` loads the source by ID for every read
-(`internal/datasource/service.go:635`). Each ClickHouse client belongs to one
+(`internal/datasource/service.go:637`). Each ClickHouse client belongs to one
 source ID (`internal/clickhouse/manager.go:257`). No layer holds a row filter.
 
 Raw SQL is a deliberate feature. `NewExtendedQueryBuilder` accepts any single
@@ -49,9 +49,9 @@ between that decision and a restricted source that is safe to run.
 
 | Gap | Evidence |
 |---|---|
-| A team admin can link a source that they can read to their own team. A user who is a member of `platform` and an admin of `payments` can link the shared source to `payments`, and every member of `payments` then reads all rows | `internal/core/teams.go:392`, `internal/server/server.go:502` |
+| A team admin can link a source that they can read to their own team. A user who is a member of `platform` and an admin of `payments` can link the shared source to `payments`, and every member of `payments` then reads all rows | `internal/core/teams.go:428`, `internal/server/server.go:505` |
 | The ClickHouse identity key is `host/database/table` with no user, so a second source on the same table is refused as a duplicate | `pkg/models/source.go:344`, `internal/datasource/service.go:138` |
-| ClickHouse answers a read outside the grant with `ACCESS_DENIED`, code 497. That code is not in the list of public query errors, so the caller gets a 500 and the `query.run` event says `internal_error` | `internal/clickhouse/query_error.go:28`, `internal/server/query_errors.go:70`, `internal/server/query_run.go:353` |
+| ClickHouse answers a read outside the grant with `ACCESS_DENIED`, code 497. That code is not in the list of public query errors, so the caller gets a 500 and the `query.run` event says `internal_error` | `internal/clickhouse/query_error.go:28`, `internal/server/query_errors.go:76`, `internal/server/query_run.go:353` |
 | The recent-activity route maps two errors to "unavailable". A denied grant is neither, so the route answers 500 | `internal/server/source_handlers.go:244` |
 | Every VictoriaLogs call site adds the scope by calling `applyScopeFilters` itself. The request function does not, so a new call site can leave it out | `internal/victorialogs/querying.go:1171`, `internal/victorialogs/querying.go:1120` |
 | No test proves that a restricted source returns none of the other rows, and a source carries no mark that tells a member why rows are missing | `internal/datasource/providertest/providertest.go:68`, `rfcs/0008-scheduled-reports.md:452` |
@@ -74,14 +74,14 @@ Non-goals:
 
 - A row filter inside Logchef. "Alternatives rejected" has the reasons.
 - One source ID that carries a different scope per team.
-- DDL generated from the admin UI. See open question 4.
+- DDL generated from the admin UI. See decision 4.
 - A restricted boundary inside one Loki tenant. RFC 0011 owns that decision.
 - Control over what a member sends out of the team. An export, an alert
   destination, an external report recipient, a query share and an Ask Chef
   turn carry the rows that the member can read. A restricted source behaves
   as every other source does.
-- Proof that an app cannot forge the filter column at ingestion. See open
-  question 2.
+- Proof that an app cannot forge the filter column at ingestion. See
+  decision 2.
 
 ## Design
 
@@ -162,10 +162,10 @@ GRANT SELECT ON logs.payments_apps TO logchef_payments;
   (`internal/clickhouse/health.go:43`, `internal/clickhouse/schema.go:133`,
   `internal/clickhouse/capabilities.go:145`).
 - A plain view has no sorting key. The recent-activity panel needs a leading
-  timestamp key (`internal/datasource/clickhouse_provider.go:660`), so it is
+  timestamp key (`internal/datasource/clickhouse_provider.go:680`), so it is
   unavailable for the view unless the source sets
   `connection.activity.allow_view`
-  (`internal/datasource/clickhouse_provider.go:647`). Queries still push the
+  (`internal/datasource/clickhouse_provider.go:667`). Queries still push the
   time filter into the base table.
 - A view can also drop columns. A restricted team then cannot read them.
 
@@ -264,12 +264,12 @@ Query and exploration:
 |---|---|---|
 | Native query, buffered | `internal/server/logs_handlers.go:194`, `internal/core/logs.go:13`, `internal/datasource/clickhouse_provider.go:313` | The database filters every table that the text names. A read outside the grant answers 403 after R2 |
 | Native query, streamed, and dashboard panels | `internal/server/query_stream.go:288`, `internal/server/dashcache.go:170` | Same. The cache key holds the team, the source and the source revision (`internal/cache/dashcache.go:284`), so no entry crosses sources |
-| LogchefQL query and aggregations | `internal/server/logchefql_handlers.go:175`, `internal/core/query.go:328` | The compiled query reads only the source table. The filter applies before `GROUP BY` |
-| Histogram | `internal/server/histogram_handlers.go:23`, `internal/core/query.go:509`, `internal/clickhouse/logs.go:101` | The histogram wraps the caller's SQL. The database filters the inner read |
+| LogchefQL query and aggregations | `internal/server/logchefql_handlers.go:177`, `internal/core/query.go:328` | The compiled query reads only the source table. The filter applies before `GROUP BY` |
+| Histogram | `internal/server/histogram_handlers.go:23`, `internal/core/query.go:512`, `internal/clickhouse/logs.go:101` | The histogram wraps the caller's SQL. The database filters the inner read |
 | Log context | `internal/server/log_context_handlers.go:17`, `internal/clickhouse/logs.go:451`, `internal/loki/context.go:28` | Filtered by the database. Neighbouring lines of another app never appear. VictoriaLogs has no log context |
 | Live tail | `internal/server/tail_handlers.go:35`, `internal/datasource/clickhouse_tail.go:255`, `internal/victorialogs/tail.go:42`, `internal/loki/tail.go:38` | Each poll or stream is a read as the source |
-| Field sidebar and field values | `internal/server/schema_fields_handlers.go:68`, `internal/clickhouse/field_values.go:68`, `internal/victorialogs/querying.go:566` | Values and counts come from the permitted rows only |
-| Label preload | `internal/server/schema_fields_handlers.go:157`, `internal/clickhouse/field_values.go:370`, `internal/victorialogs/querying.go:621`, `internal/loki/field_values.go:93` | Same. Loki reads label values of its tenant |
+| Field sidebar and field values | `internal/server/schema_fields_handlers.go:68`, `internal/clickhouse/field_values.go:73`, `internal/victorialogs/querying.go:566` | Values and counts come from the permitted rows only |
+| Label preload | `internal/server/schema_fields_handlers.go:157`, `internal/clickhouse/field_values.go:391`, `internal/victorialogs/querying.go:621`, `internal/loki/field_values.go:93` | Same. Loki reads label values of its tenant |
 | Windowed search and stream fields | `internal/server/windowed_handlers.go:48`, `internal/victorialogs/windowed.go:578`, `internal/victorialogs/stream_fields.go:16` | VictoriaLogs only. `windowForm` adds the scope to every window |
 | Schema | `internal/server/schema_fields_handlers.go:23`, `internal/clickhouse/schema.go:133` | Metadata, no rows. The user sees the columns of the granted object |
 
@@ -277,35 +277,35 @@ Background and derived reads:
 
 | Path | Entry and read | On a restricted source |
 |---|---|---|
-| Alert evaluation, grouped and no-data | `internal/alerts/evaluate.go:42`, `internal/datasource/service.go:471`, `internal/alerts/samples.go:32` | The scheduler runs the query as the source. Groups and the no-data decision come from that one result |
-| Alert test and backtest | `internal/server/alert_handlers.go:305`, `internal/core/visibility.go:82`, `internal/core/alerts.go:651` | Both check that the caller can read the source, then evaluate as the source |
+| Alert evaluation, grouped and no-data | `internal/alerts/evaluate.go:42`, `internal/datasource/service.go:473`, `internal/alerts/samples.go:34` | The scheduler runs the query as the source. Groups and the no-data decision come from that one result |
+| Alert test and backtest | `internal/server/alert_handlers.go:305`, `internal/mcp/alerting.go:108`, `internal/core/visibility.go:83`, `internal/core/alerts.go:660` | Both check that the caller can read the source, then evaluate as the source |
 | Triage samples | `internal/notify/webhook_v2.go:77` | Not built. `triage` is always null. Unit P2 of RFC 0006 must read through `datasource.Service` |
 | Alert notifications | `internal/alerts/messages.go:46` | A message holds the value, the group values and the query text, and no rows. Group values are permitted values |
 | Scheduled reports, HTML and CSV | `internal/core/report_runs.go:498`, `internal/core/report_dashboards.go:161`, `internal/core/report_runs.go:464` | Each run checks that the owner still reaches the source, then reads as the source. A recipient who cannot reach a panel's source gets a locked panel (`internal/core/report_runs.go:613`) |
 | Report preview | `internal/server/report_handlers.go:272`, `internal/core/report_runs.go:773` | Same as a run |
 | Exports, streamed and as a job | `internal/server/export_handlers.go:76`, `internal/server/export_job_handlers.go:330` | ClickHouse only. Both use the client of the source ID. Only the creator or a global admin downloads a job (`internal/server/export_job_handlers.go:283`) |
-| Recent activity | `internal/server/source_handlers.go:218`, `internal/datasource/clickhouse_provider.go:604` | Counts the permitted rows. A view needs `allow_view`. A denied grant answers "unavailable" after R2 |
-| Storage stats | `internal/server/source_handlers.go:167`, `internal/clickhouse/stats.go:64` | Unavailable. `system.parts` is denied and the inspection continues without it (`internal/datasource/clickhouse_provider.go:589`) |
-| Schema advisor | `internal/server/server.go:420`, `internal/clickhouse/advisor_metadata.go:212` | Global admins only. Unavailable when the system tables are denied (`internal/clickhouse/advisor_metadata.go:747`) |
-| Query shapes and Query Activity | `internal/server/query_shapes.go:66`, `internal/server/server.go:428` | Global admins only. Built from Logchef's own query records, never from the log database |
+| Recent activity | `internal/server/source_handlers.go:218`, `internal/datasource/clickhouse_provider.go:624` | Counts the permitted rows. A view needs `allow_view`. A denied grant answers "unavailable" after R2 |
+| Storage stats | `internal/server/source_handlers.go:167`, `internal/clickhouse/stats.go:64` | Unavailable. `system.parts` is denied and the inspection continues without it (`internal/datasource/clickhouse_provider.go:609`) |
+| Schema advisor | `internal/server/server.go:421`, `internal/clickhouse/advisor_metadata.go:212` | Global admins only. Unavailable when the system tables are denied (`internal/clickhouse/advisor_metadata.go:747`) |
+| Query shapes and Query Activity | `internal/server/query_shapes.go:66`, `internal/server/server.go:429` | Global admins only. Built from Logchef's own query records, never from the log database |
 
 Clients and stored objects:
 
 | Path | Entry and read | On a restricted source |
 |---|---|---|
-| MCP tools | `internal/mcp/server.go:229`, `internal/mcp/logs.go:87`, `internal/mcp/logchefql.go:72`, `internal/mcp/investigate.go:106`, `internal/mcp/analysis.go:83` | Every tool authorizes the team and source, then calls the same core functions as HTTP |
+| MCP tools | `internal/mcp/server.go:241`, `internal/mcp/logs.go:87`, `internal/mcp/logchefql.go:73`, `internal/mcp/investigate.go:136`, `internal/mcp/analysis.go:83` | Every tool authorizes the team and source, then calls the same core functions as HTTP |
 | Ask Chef | `internal/server/ask_chef_handlers.go:74`, `internal/askchef/tools.go:238` | Runs the MCP tools as the user. The permitted rows go to the configured AI provider |
 | AI query generation | `internal/server/ai_sql_handlers.go:21` | Sends the schema and no rows (`internal/server/ai_sql_handlers.go:163`) |
-| CLI | `cli/crates/logchef-core/src/api/mod.rs:360` | Calls the HTTP routes above and nothing else |
+| CLI | `cli/crates/logchef-core/src/api/mod.rs:413` | Calls the HTTP routes above and nothing else |
 | Saved views | `internal/core/saved_views.go:193` | Metadata keyed on the source ID. No rows |
 | Query shares | `internal/server/query_share_handlers.go:82` | A share stores query text. The reader needs access to the source |
-| Query history | `internal/server/user_handlers.go:244` | The caller's own query text. No rows |
+| Query history | `internal/server/user_handlers.go:257` | The caller's own query text. No rows |
 
 ### API
 
 | Route | Change | Errors |
 |---|---|---|
-| `POST /api/v1/teams/:teamID/sources` | Only a global admin passes. Scope `teams:write` as today. An OAuth token never passes, whatever the user's role (`internal/core/access/access.go:149`) | 403 with `models.AuthorizationErrorType` and the message "Global admin access is required to link a source to a team" |
+| `POST /api/v1/teams/:teamID/sources` | Only a global admin passes. Scope `teams:write` as today. An OAuth token never passes, whatever the user's role (`internal/core/access/access.go:165`) | 403 with `models.AuthorizationErrorType` and the message "Global admin access is required to link a source to a team" |
 | `DELETE /api/v1/teams/:teamID/sources/:sourceID` | None. A team admin can still unlink | |
 | `POST /api/v1/admin/sources`, `PUT /api/v1/admin/sources/:sourceID` | Accept `access_note`. Scope `sources:write` as today | 400 when the note is longer than 200 characters or holds a control character |
 | Every route that returns a source | The response includes `access_note` | |
@@ -317,7 +317,7 @@ Clients and stored objects:
 **Source links.** `core.AddTeamSource` returns `access.ErrGlobalAdminRequired`
 before it opens the transaction, unless the principal is trusted system work
 or `p.RequireGlobalAdmin()` passes. The `requireSourceVisible` branch at
-`internal/core/teams.go:392` goes away, because a caller who reaches the
+`internal/core/teams.go:428` goes away, because a caller who reaches the
 transaction can link any source. The handler parses the body first, so the
 denied audit event names the source. The route drops
 `requireTeamAdminOrGlobalAdmin`, and the handler maps the error to the 403.
@@ -375,13 +375,13 @@ return an error or a result without the marker.
 ### Client surfaces
 
 - **Web UI.** `TeamSettings.vue` shows the **Add source** button only to a
-  global admin (`frontend/src/views/access/teams/TeamSettings.vue:533`). The
+  global admin (`frontend/src/views/access/teams/TeamSettings.vue:319`). The
   source form in `AddSource.vue` gains an **Access note** field. The source
   picker in Explore
   (`frontend/src/views/explore/components/TeamSourceSelector.vue`) and the
   team's source table show a lock icon and the note next to a source that has
   one. The Query Activity failure chart gets a label for `access_denied`
-  (`frontend/src/i18n/locales/en.json:2266`).
+  (`frontend/src/i18n/locales/en.json:2293`).
 - **CLI.** `logchef sources` prints the note
   (`cli/crates/logchef-cli/src/commands/sources.rs:127`). The CLI has no
   command that links a source.
@@ -399,7 +399,7 @@ return an error or a result without the marker.
   `getting-started/provisioning.md` and `operations/audit-log.md`.
 - **Metrics.** No new metric. A refused link counts in
   `logchef_authorization_failures_total` with the reason `insufficient_role`,
-  as `requireAdmin` does (`internal/server/middleware.go:210`).
+  as `requireAdmin` does (`internal/server/middleware.go:212`).
 
 ### Verification checklist for each restricted source
 
@@ -457,7 +457,7 @@ the same checks in CI for the provider methods.
   shown to members and must hold no secret.
 - **Query text.** Query history and `query.run` events hold query text, never
   rows. A collection still shows a saved query's text to a participant who
-  cannot read its source (`internal/core/collections.go:774`). That finding
+  cannot read its source (`internal/core/collections.go:853`). That finding
   is separate from this RFC.
 - **Outbound requests.** This RFC adds none.
 - **`/metrics`.** The route has no authentication
@@ -480,7 +480,7 @@ the same checks in CI for the provider methods.
 Several replicas on Postgres:
 
 - `AddTeamSource` runs under `LockMembershipWrites`
-  (`internal/core/teams.go:380`), so two replicas cannot interleave a link.
+  (`internal/core/teams.go:416`), so two replicas cannot interleave a link.
 - Two replicas that create the same source race on the unique index, and one
   gets the conflict (`internal/store/postgres/sources.go:58`).
 - During a rolling deploy of R3, an old replica that saves a ClickHouse
@@ -527,9 +527,9 @@ forbidden side, and it does not have to wait for it. The `access_note` chip
 **RFC 0009.** Requires nothing new in the envelope. A handler can already
 stage an outcome and a reason for a 4xx (`internal/server/audit.go:313`).
 RFC 0009 lists refused requests as a non-goal with one exception, the failed
-sign-in. The refused source link is the second exception. Open question 6
-asks Karan to confirm it. `access_note` joins `SourceFields`, as RFC 0009
-expected (`rfcs/0009-audit-log.md:746`).
+sign-in. The refused source link is the second exception, as decision 6
+confirms. `access_note` joins `SourceFields`, as RFC 0009 expected
+(`rfcs/0009-audit-log.md:746`).
 
 **RFC 0008.** The report footer prints `access_note` (R9). External
 recipients stay under the settings of RFC 0008. `access_note` remains
@@ -578,7 +578,7 @@ to the credential. A password change of a ClickHouse source does not set it.
 The denied link carries no `changes`. A reason is a fixed code and never
 holds driver text, as RFC 0009 requires. A caller who is not a member of the
 team is refused earlier, by `requireTeamMember`
-(`internal/server/middleware.go:358`), and records no event, like every other
+(`internal/server/middleware.go:389`), and records no event, like every other
 refused request.
 
 ## Alternatives rejected
@@ -616,7 +616,7 @@ supplies restricts nothing. Rejected.
 ### Keeping the merged link rule
 
 The merged code lets a team admin link a source that they can already read
-(`internal/core/teams.go:392`). That rule stops a team admin from reaching
+(`internal/core/teams.go:428`). That rule stops a team admin from reaching
 an unknown source. It does not stop a person in two teams from widening the
 second team. The first draft chose global admins only, and this revision
 keeps that choice.
@@ -822,7 +822,7 @@ its decisions and changes the following.
   uses the client of the same source ID.
 - **Change 1 is half built.** Commit `9effab52` made `AddTeamSource` require
   that a team admin can already read the source. R1 replaces that rule with
-  the first draft's decision. Open question 5 records the choice.
+  the first draft's decision. Decision 5 records the choice.
 - **Change 2 is partly built.** The inspection skips storage stats for a
   view, activity has an opt-in for views, and the advisor reports
   `unavailable`. R2 covers what is left, and adds the 403 for a denied read,
@@ -839,32 +839,36 @@ its decisions and changes the following.
   `readonly = 2` allows temporary tables, and `system.tables` stays readable
   and shows only granted objects.
 
-## Open questions for Karan
+## Decisions
 
-1. **Is a separate source for each restricted team acceptable?** Default:
-   yes. A "no" makes the rejected link filter necessary.
-2. **Can apps forge the filter column at ingestion?** Default: assume they
+Karan settled the open questions on 2026-12-08 and accepted every default.
+
+1. **Is a separate source for each restricted team acceptable?** Decided:
+   yes. The rejected link filter stays rejected.
+2. **Can apps forge the filter column at ingestion?** Decided: assume they
    cannot, and have the guide tell operators to set the column in the
    collector, not in the app. If they can, a row filter proves nothing.
-3. **Which ClickHouse version and engine back the shared table?** Default:
+3. **Which ClickHouse version and engine back the shared table?** Decided:
    the guide recommends option 1 on 24.2 or newer, and option 2 for older
    servers and for a source that needs the sorting key. R10 is built,
    because a `Distributed` shared table is common.
-4. **Should Logchef generate the DDL from the admin UI later?** Default: no.
+4. **Should Logchef generate the DDL from the admin UI later?** Decided: no.
    Wait until more than a few teams need restricted views.
 5. **Should a team admin keep linking sources that they can already read?**
-   Default: no. Only global admins link, as the first draft decided. The
-   cost is that a team admin must ask a global admin for each source.
+   Decided: no. Only global admins link, as the first draft decided. R1
+   reverses commit `9effab52`, which let a team admin link any source they
+   can read. The cost is that a team admin must ask a global admin for each
+   source.
 6. **Should a refused source link be an audit event, although RFC 0009
-   excludes refused requests?** Default: yes, for this one route. An attempt
+   excludes refused requests?** Decided: yes, for this one route. An attempt
    to widen a restricted team is what an investigator looks for.
-7. **Should a team admin keep unlinking sources?** Default: yes. An unlink
+7. **Should a team admin keep unlinking sources?** Decided: yes. An unlink
    only removes access from the admin's own team.
-8. **Should members see `access_note`?** Default: yes. It tells a member why
+8. **Should members see `access_note`?** Decided: yes. It tells a member why
    rows are missing. Operators who consider the filter itself sensitive
    leave the note empty.
 9. **Should the docs call a VictoriaLogs scope a security boundary after
-   R5?** Default: yes, with the statement that Logchef attaches the filter
+   R5?** Decided: yes, with the statement that Logchef attaches the filter
    and that vmauth can bind it to the credential.
 
 ## Unverified claims
