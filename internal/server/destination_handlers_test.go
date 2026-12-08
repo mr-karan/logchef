@@ -303,7 +303,7 @@ func TestDestinationTestHonorsAllowedHosts(t *testing.T) {
 			if strings.Contains(logs.String(), "secret-userinfo") || strings.Contains(logs.String(), "secret-query") || strings.Contains(logs.String(), "/receiver") {
 				t.Errorf("webhook URL credentials leaked in logs: %s", logs.String())
 			}
-			if tc.wantRequests == 0 && strings.Count(logs.String(), `msg="webhook destination blocked by policy"`) != 2 {
+			if tc.wantRequests == 0 && strings.Count(logs.String(), `msg="destination blocked by policy"`) != 2 {
 				t.Errorf("denial logs: %s", logs.String())
 			}
 			if tc.wantOK && connections.Load() != 1 {

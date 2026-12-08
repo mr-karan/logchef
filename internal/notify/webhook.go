@@ -130,7 +130,7 @@ func (s *WebhookSender) Send(ctx context.Context, dest *models.NotificationDesti
 	if deliveryID > 0 {
 		header = http.Header{"Logchef-Delivery-Id": {strconv.FormatInt(deliveryID, 10)}}
 	}
-	answer, err := s.post(ctx, dest.Name, dest.Secret, header, body)
+	answer, err := s.post(ctx, dest, dest.Secret, header, body)
 	if err == nil && !answer.ok() {
 		// The response body is not logged: a receiver may echo the URL,
 		// which carries the destination's token.
@@ -147,7 +147,7 @@ func (s *WebhookSender) Send(ctx context.Context, dest *models.NotificationDesti
 // and Alertmanager senders share, with its address policy, timeout and body
 // cap.
 type httpPoster interface {
-	post(ctx context.Context, name, target string, header http.Header, body []byte) (*httpAnswer, error)
+	post(ctx context.Context, dest *models.NotificationDestination, target string, header http.Header, body []byte) (*httpAnswer, error)
 }
 
 // httpAnswer is a receiver's answer: its status, its headers and an excerpt
@@ -188,7 +188,7 @@ func (a *httpAnswer) err(detail string) error {
 // post sends body to target through the shared client, with header added,
 // and returns the receiver's answer. The error is a transport failure,
 // classified and stripped of the URL.
-func (s *WebhookSender) post(ctx context.Context, name, target string, header http.Header, body []byte) (*httpAnswer, error) {
+func (s *WebhookSender) post(ctx context.Context, dest *models.NotificationDestination, target string, header http.Header, body []byte) (*httpAnswer, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -207,8 +207,8 @@ func (s *WebhookSender) post(ctx context.Context, name, target string, header ht
 			return nil, context.Canceled
 		}
 		if denied, ok := errors.AsType[*webhookDestinationDeniedError](err); ok {
-			s.logger.Warn("webhook destination blocked by policy", "destination", name, "resolved_ip", denied.ip.String())
-			return nil, Permanent(errWebhookDestinationDenied)
+			s.logger.Warn("destination blocked by policy", "destination", dest.Name, "type", dest.Type, "resolved_ip", denied.ip.String())
+			return nil, Permanent(fmt.Errorf("%s destination is not allowed: %w", dest.Type, errDestinationAddressDenied))
 		}
 		return nil, sanitizeWebhookTransportError(err)
 	}
@@ -290,8 +290,8 @@ func (d *DynamicWebhookSender) Send(ctx context.Context, dest *models.Notificati
 	return d.current(ctx).Send(ctx, dest, recipient, deliveryID, msg)
 }
 
-func (d *DynamicWebhookSender) post(ctx context.Context, name, target string, header http.Header, body []byte) (*httpAnswer, error) {
-	return d.current(ctx).post(ctx, name, target, header, body)
+func (d *DynamicWebhookSender) post(ctx context.Context, dest *models.NotificationDestination, target string, header http.Header, body []byte) (*httpAnswer, error) {
+	return d.current(ctx).post(ctx, dest, target, header, body)
 }
 
 func (d *DynamicWebhookSender) current(ctx context.Context) *WebhookSender {
@@ -314,6 +314,9 @@ func (d *DynamicWebhookSender) current(ctx context.Context) *WebhookSender {
 }
 
 var errWebhookDestinationDenied = errors.New("webhook destination is not allowed")
+
+// errDestinationAddressDenied follows the destination type in a denial.
+var errDestinationAddressDenied = errors.New("its address is not public and its host is not in webhook_allowed_hosts")
 
 type webhookDestinationDeniedError struct {
 	ip netip.Addr

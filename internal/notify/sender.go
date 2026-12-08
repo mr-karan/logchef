@@ -70,6 +70,22 @@ func IsPermanent(err error) bool {
 	return ok
 }
 
+type partialError struct{ err error }
+
+func (e *partialError) Error() string { return e.err.Error() }
+func (e *partialError) Unwrap() error { return e.err }
+
+// Partial marks a send that reached at least one of several targets and
+// failed at others, such as the URLs of an Alertmanager destination. The
+// delivery counts as sent; err, naming the failed targets, is recorded with
+// it.
+func Partial(err error) error { return &partialError{err: err} }
+
+func isPartial(err error) bool {
+	_, ok := errors.AsType[*partialError](err)
+	return ok
+}
+
 type retryAfterError struct {
 	err   error
 	after time.Duration

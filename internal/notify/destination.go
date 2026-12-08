@@ -110,6 +110,9 @@ func NormalizeAlertmanagerConfig(config models.DestinationConfig) (models.Destin
 		if !labelNamePattern.MatchString(name) {
 			return out, fmt.Errorf("invalid label name %q", name)
 		}
+		if strings.HasPrefix(name, alertmanagerReservedPrefix) {
+			return out, fmt.Errorf("label %q: names starting with %s are Logchef's", name, alertmanagerReservedPrefix)
+		}
 		if value == "" {
 			return out, fmt.Errorf("label %q has no value", name)
 		}

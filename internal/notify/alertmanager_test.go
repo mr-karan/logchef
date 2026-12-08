@@ -56,6 +56,7 @@ func TestAlertmanagerAlertRendering(t *testing.T) {
 	wantLabels := map[string]string{
 		"alertname": "High error rate", "severity": "critical", "team": "payments",
 		"cluster": "prod", "service_name": "checkout",
+		"logchef_rule_id": "42", "logchef_group": groupHash(map[string]string{"service.name": "checkout"}),
 	}
 
 	firing, err := alertmanagerAlertOf(extra, amMessage(EventFiring), now)
@@ -229,8 +230,13 @@ func TestAlertmanagerSenderPostsToEachURL(t *testing.T) {
 	// The failing URL comes first, so a failure cannot stop the next send.
 	dest := amDest(models.AlertmanagerAuthBearer, "s3cret-token", down.URL, up.URL+"/prefix")
 
-	if err := sender.Send(t.Context(), dest, "", 7, fresh(EventFiring)); err != nil {
-		t.Fatalf("send with one Alertmanager up = %v, want success", err)
+	// The send counts as sent, and names the URL that failed.
+	err := sender.Send(t.Context(), dest, "", 7, fresh(EventFiring))
+	if err == nil || !isPartial(err) || IsPermanent(err) || !strings.Contains(err.Error(), down.Listener.Addr().String()) || !strings.Contains(err.Error(), "1 of 2") {
+		t.Fatalf("send with one Alertmanager up = %v, want a partial success naming the failed URL", err)
+	}
+	if out := outcome(1, err); out.Status != models.DeliverySent || !strings.Contains(out.Error, down.Listener.Addr().String()) {
+		t.Errorf("outcome of a partial send = %+v, want sent with the failed URL", out)
 	}
 	if down.count() != 1 || up.count() != 1 {
 		t.Fatalf("requests: down %d, up %d; want one each", down.count(), up.count())
@@ -256,7 +262,7 @@ func TestAlertmanagerSenderPostsToEachURL(t *testing.T) {
 	}
 
 	// A test must reach every Alertmanager.
-	err := sender.Send(t.Context(), dest, "", 0, fresh(EventTest))
+	err = sender.Send(t.Context(), dest, "", 0, fresh(EventTest))
 	if err == nil || !strings.Contains(err.Error(), down.Listener.Addr().String()) || !strings.Contains(err.Error(), "status 503") {
 		t.Errorf("test send with one Alertmanager down = %v, want an error naming it", err)
 	}
@@ -268,25 +274,44 @@ func TestAlertmanagerSenderFailures(t *testing.T) {
 	invalid := newAMReceiver(t, http.StatusBadRequest, `{"code":400,"message":"bad alert from user:hunter2, Basic dXNlcjpodW50ZXIy"}`)
 	unauthorized := newAMReceiver(t, http.StatusUnauthorized, "")
 
-	// No failure is retried: a firing alert is sent again by the next
-	// evaluation, and a failed resolve ends at the alert's own endsAt.
-	for _, event := range []Event{EventFiring, EventNoData, EventResolved} {
+	// A firing failure is not retried: the next evaluation sends it again.
+	for _, event := range []Event{EventFiring, EventNoData} {
 		if err := sender.Send(t.Context(), amDest("", "", unavailable.URL), "", 1, fresh(event)); err == nil || !IsPermanent(err) || !strings.Contains(err.Error(), "status 503") {
 			t.Errorf("%s with Alertmanager unavailable = %v, want a permanent error", event, err)
 		}
 	}
-	err := sender.Send(t.Context(), amDest("", "", unavailable.URL, invalid.URL), "", 1, fresh(EventFiring))
-	if err == nil || !IsPermanent(err) {
+	// A recent resolve is retried in a minute, or it stays firing until its
+	// endsAt, four rule intervals later.
+	recent := amMessage(EventResolved)
+	resolvedAt := time.Now().Add(-time.Minute)
+	recent.Webhook.Instances[0].ResolvedAt = &resolvedAt
+	err := sender.Send(t.Context(), amDest("", "", unavailable.URL), "", 1, recent)
+	if err == nil || IsPermanent(err) || !strings.Contains(err.Error(), "status 503") {
+		t.Errorf("recent resolve with Alertmanager unavailable = %v, want a retry", err)
+	}
+	if out := outcome(1, err); out.Status != models.DeliveryPending || out.RetryAfter != alertmanagerResolveRetry {
+		t.Errorf("outcome of a refused resolve = %+v, want a retry in %v", out, alertmanagerResolveRetry)
+	}
+	// Past the window, or refused for good, a resolve fails.
+	if err := sender.Send(t.Context(), amDest("", "", unavailable.URL), "", 1, amMessage(EventResolved)); err == nil || !IsPermanent(err) {
+		t.Errorf("old resolve with Alertmanager unavailable = %v, want a permanent error", err)
+	}
+	if err := sender.Send(t.Context(), amDest("", "", invalid.URL), "", 1, recent); err == nil || !IsPermanent(err) {
+		t.Errorf("recent resolve refused with 400 = %v, want a permanent error", err)
+	}
+	err = sender.Send(t.Context(), amDest("", "", unavailable.URL, invalid.URL), "", 1, fresh(EventFiring))
+	if err == nil || !IsPermanent(err) || !strings.Contains(err.Error(), "bad alert") {
 		t.Errorf("one 503 and one 400 = %v, want a permanent error", err)
 	}
+	// An authenticated destination's errors carry the status only.
 	err = sender.Send(t.Context(), amDest(models.AlertmanagerAuthBasic, "user:hunter2", invalid.URL, unauthorized.URL), "", 1, fresh(EventResolved))
-	if err == nil || !IsPermanent(err) || !strings.Contains(err.Error(), "status 401") || !strings.Contains(err.Error(), "bad alert") {
-		t.Errorf("two permanent failures = %v, want a permanent error with both", err)
+	if err == nil || !IsPermanent(err) || !strings.Contains(err.Error(), "status 401") || !strings.Contains(err.Error(), "status 400") || strings.Contains(err.Error(), "bad alert") {
+		t.Errorf("two permanent failures = %v, want a permanent error with both statuses and no body", err)
 	}
 	if strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "dXNlcjpodW50ZXIy") {
 		t.Errorf("error leaks the credential: %v", err)
 	}
-	if got := invalid.requests[1].Header.Get("Authorization"); got != "Basic dXNlcjpodW50ZXIy" {
+	if got := invalid.requests[len(invalid.requests)-1].Header.Get("Authorization"); got != "Basic dXNlcjpodW50ZXIy" {
 		t.Errorf("basic Authorization = %q", got)
 	}
 
@@ -336,6 +361,7 @@ func TestNormalizeAlertmanagerConfig(t *testing.T) {
 		"bad label name": {URLs: []string{"http://am-0:9093"}, Labels: map[string]string{"service.name": "x"}},
 		"empty label":    {URLs: []string{"http://am-0:9093"}, Labels: map[string]string{"team": " "}},
 		"unknown auth":   {URLs: []string{"http://am-0:9093"}, Auth: "digest"},
+		"reserved label": {URLs: []string{"http://am-0:9093"}, Labels: map[string]string{"logchef_rule_id": "1"}},
 	} {
 		_, err := NormalizeAlertmanagerConfig(config)
 		if err == nil {
@@ -359,5 +385,187 @@ func TestNormalizeAlertmanagerConfig(t *testing.T) {
 		if err := ValidateAlertmanagerSecret(tc.auth, tc.secret); (err == nil) != tc.ok {
 			t.Errorf("ValidateAlertmanagerSecret(%q, %q) = %v, want ok=%t", tc.auth, tc.secret, err, tc.ok)
 		}
+	}
+}
+
+// TestAlertmanagerIdentityLabels: alerts that Alertmanager must keep apart
+// have different labels, and no destination label, rule label or group
+// value can set a logchef_ label.
+func TestAlertmanagerIdentityLabels(t *testing.T) {
+	now := amEvaluated.Add(10 * time.Second)
+	labelsOf := func(msg Message, extra map[string]string) map[string]string {
+		t.Helper()
+		alert, err := alertmanagerAlertOf(extra, msg, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return alert.Labels
+	}
+
+	// Two rules with the same name and severity, on different sources.
+	other := amMessage(EventFiring)
+	other.Webhook.Alert.ID, other.Webhook.Alert.SourceName = 43, "other-logs"
+	first, second := labelsOf(amMessage(EventFiring), nil), labelsOf(other, nil)
+	if maps.Equal(first, second) || second["logchef_rule_id"] != "43" {
+		t.Errorf("two rules share labels %v", first)
+	}
+
+	// A rule grouped by severity: the rule's severity wins the label, and
+	// the group hash keeps the groups apart.
+	bySeverity := func(value string) Message {
+		msg := amMessage(EventFiring)
+		msg.Webhook.Instances[0].Group = map[string]string{"severity": value}
+		return msg
+	}
+	low, high := labelsOf(bySeverity("low"), nil), labelsOf(bySeverity("high"), nil)
+	if low["severity"] != "critical" || high["severity"] != "critical" {
+		t.Errorf("severity labels %q and %q, want the rule's", low["severity"], high["severity"])
+	}
+	if maps.Equal(low, high) {
+		t.Errorf("groups severity=low and severity=high share labels %v", low)
+	}
+
+	// Nothing else sets a logchef_ label.
+	spoof := amMessage(EventFiring)
+	spoof.Webhook.Alert.Labels = map[string]string{"logchef_rule_id": "1", "logchef_test": "true"}
+	spoof.Webhook.Instances[0].Group = map[string]string{"logchef_group": "x", "service.name": "checkout"}
+	got := labelsOf(spoof, map[string]string{"logchef_rule_id": "2", "logchef_extra": "y"})
+	if got["logchef_rule_id"] != "42" || got["logchef_group"] != groupHash(spoof.Webhook.Instances[0].Group) {
+		t.Errorf("spoofed identity labels = %v", got)
+	}
+	for _, name := range []string{"logchef_test", "logchef_extra"} {
+		if _, ok := got[name]; ok {
+			t.Errorf("label %s set by a rule or destination: %v", name, got)
+		}
+	}
+	// An ungrouped rule has no group label.
+	ungrouped := amMessage(EventFiring)
+	ungrouped.Webhook.Instances[0].Group = nil
+	if _, ok := labelsOf(ungrouped, nil)["logchef_group"]; ok {
+		t.Error("an ungrouped rule has a logchef_group label")
+	}
+}
+
+// TestAlertmanagerTestAlertIsResolved: a test alert starts and ends now, so
+// Alertmanager routes it but notifies no one, and is labelled a test.
+func TestAlertmanagerTestAlertIsResolved(t *testing.T) {
+	now := time.Now()
+	msg := amMessage(EventTest)
+	msg.Webhook.Alert.ID = 0
+	alert, err := alertmanagerAlertOf(map[string]string{"team": "payments"}, msg, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !alert.StartsAt.Equal(now.UTC()) || !alert.EndsAt.Equal(alert.StartsAt) {
+		t.Errorf("test alert %v to %v, want it to start and end now", alert.StartsAt, alert.EndsAt)
+	}
+	if alert.Labels["logchef_test"] != "true" || alert.Labels["team"] != "payments" {
+		t.Errorf("test labels = %v, want logchef_test and the destination's labels", alert.Labels)
+	}
+	if _, ok := alert.Labels["logchef_rule_id"]; ok {
+		t.Errorf("test labels = %v, want no rule id", alert.Labels)
+	}
+	if !strings.Contains(alert.Annotations["summary"], "test") {
+		t.Errorf("test summary = %q", alert.Annotations["summary"])
+	}
+}
+
+// TestAlertmanagerAnnotationNames: annotation names follow the label name
+// rules, which classic-mode Alertmanager enforces on both, and a name already
+// valid wins a clash.
+func TestAlertmanagerAnnotationNames(t *testing.T) {
+	msg := amMessage(EventFiring)
+	msg.Webhook.Alert.Annotations = map[string]string{
+		"runbook.url": "https://dotted.example.com", "runbook_url": "https://plain.example.com",
+		"dashboard-link": "https://grafana.example.com", "1st": "first", "empty": "",
+	}
+	alert, err := alertmanagerAlertOf(nil, msg, amEvaluated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range alert.Annotations {
+		if alertmanagerLabelName(name) != name {
+			t.Errorf("annotation %q=%q is not a valid name", name, value)
+		}
+	}
+	if alert.Annotations["runbook_url"] != "https://plain.example.com" || alert.Annotations["dashboard_link"] != "https://grafana.example.com" || alert.Annotations["_st"] != "first" {
+		t.Errorf("annotations = %v", alert.Annotations)
+	}
+	if _, ok := alert.Annotations["empty"]; ok {
+		t.Error("an empty annotation was sent")
+	}
+}
+
+// TestAlertmanagerSenderPostsInParallel: a hung Alertmanager does not hold
+// back the post to the next URL.
+func TestAlertmanagerSenderPostsInParallel(t *testing.T) {
+	sender := testAlertmanagerSender(t, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	release := make(chan struct{})
+	hung := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(hung.Close)
+	t.Cleanup(func() { close(release) })
+	up := newAMReceiver(t, http.StatusOK, "")
+
+	done := make(chan error, 1)
+	go func() { done <- sender.Send(t.Context(), amDest("", "", hung.URL, up.URL), "", 1, fresh(EventFiring)) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for up.count() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if up.count() != 1 {
+		t.Fatal("the second Alertmanager got nothing while the first hung")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("send returned %v while a post hung", err)
+	default:
+	}
+	release <- struct{}{}
+	if err := <-done; err == nil || !isPartial(err) {
+		t.Errorf("send = %v, want a partial success", err)
+	}
+}
+
+// TestAlertmanagerErrorHidesEchoedCredential: a proxy that echoes the
+// Authorization header in a long error body leaks no part of it, even where
+// the body excerpt would cut the credential.
+func TestAlertmanagerErrorHidesEchoedCredential(t *testing.T) {
+	const token = "tok-0123456789abcdefghijklmnopqrstuvwxyz"
+	for pad := maxWebhookResponseBytes - 40; pad < maxWebhookResponseBytes; pad += 7 {
+		echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, strings.Repeat("x", pad)+" got "+r.Header.Get("Authorization"))
+		}))
+		sender := testAlertmanagerSender(t, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		err := sender.Send(t.Context(), amDest(models.AlertmanagerAuthBearer, token, echo.URL), "", 1, fresh(EventFiring))
+		echo.Close()
+		if err == nil || !strings.Contains(err.Error(), "status 401") {
+			t.Fatalf("pad %d: send = %v, want a 401", pad, err)
+		}
+		if strings.Contains(err.Error(), "tok-") || strings.Contains(err.Error(), "xxxx") {
+			t.Errorf("pad %d: error carries the echoed body: %v", pad, err)
+		}
+	}
+}
+
+// TestAlertmanagerDenialNamesType: an address outside the allowed hosts is
+// refused as an Alertmanager destination, not a webhook.
+func TestAlertmanagerDenialNamesType(t *testing.T) {
+	web := NewWebhookSender(WebhookSenderOptions{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	t.Cleanup(web.client.CloseIdleConnections)
+	sender := &AlertmanagerSender{http: web, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	up := newAMReceiver(t, http.StatusOK, "")
+	err := sender.Send(t.Context(), amDest("", "", up.URL), "", 1, fresh(EventFiring))
+	if err == nil || !strings.Contains(err.Error(), "alertmanager destination is not allowed") || strings.Contains(err.Error(), "webhook destination") {
+		t.Errorf("send to a private address = %v, want an Alertmanager denial", err)
+	}
+	if up.count() != 0 {
+		t.Error("a denied address was posted to")
 	}
 }
