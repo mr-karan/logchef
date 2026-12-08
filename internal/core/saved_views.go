@@ -367,9 +367,19 @@ func UpdateSavedView(ctx context.Context, db store.Store, ds *datasource.Service
 		return nil, nil, ErrSavedViewStale
 	}
 
-	next := *before
-	next.Name, next.Description, next.Definition, next.Revision = name, description, def, *req.Revision
+	var next models.SavedView
 	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+		// The snapshot the event describes comes from the transaction
+		// that writes.
+		current, err := editableSavedView(ctx, tx, c, id, false)
+		if err != nil {
+			return err
+		}
+		if current.Revision != *req.Revision {
+			return ErrSavedViewStale
+		}
+		before, next = current, *current
+		next.Name, next.Description, next.Definition, next.Revision = name, description, def, *req.Revision
 		if err := tx.UpdateSavedView(ctx, &next); err != nil {
 			return err
 		}
@@ -380,6 +390,8 @@ func UpdateSavedView(ctx context.Context, db store.Store, ds *datasource.Service
 	})
 	switch {
 	case err == nil:
+	case errors.Is(err, ErrSavedViewStale), errors.Is(err, ErrSavedViewNotFound), errors.Is(err, ErrSavedViewManaged), errors.Is(err, ErrSavedViewForbidden):
+		return nil, nil, err
 	case models.IsNotFound(err):
 		return nil, nil, ErrSavedViewNotFound
 	case models.IsConflict(err):
@@ -417,6 +429,9 @@ func DeleteSavedView(ctx context.Context, db store.Store, c SavedViewCaller, id 
 		return nil, err
 	}
 	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+		if v, err = editableSavedView(ctx, tx, c, id, false); err != nil {
+			return err
+		}
 		if err := tx.DeleteSavedView(ctx, id); err != nil {
 			return err
 		}
@@ -444,9 +459,13 @@ func SetSavedViewDefault(ctx context.Context, db store.Store, c SavedViewCaller,
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	next := *before
-	next.IsDefault = true
+	var next models.SavedView
 	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
+		if before, err = editableSavedView(ctx, tx, c, id, true); err != nil {
+			return err
+		}
+		next = *before
+		next.IsDefault = true
 		clearedID, err = takeSavedViewDefault(ctx, tx, id)
 		return err
 	}, func(tx store.StoreOps) error {
@@ -471,9 +490,13 @@ func ClearSavedViewDefault(ctx context.Context, db store.Store, c SavedViewCalle
 	if err != nil {
 		return nil, nil, err
 	}
-	next := *before
-	next.IsDefault = false
+	var next models.SavedView
 	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+		if before, err = editableSavedView(ctx, tx, c, id, true); err != nil {
+			return err
+		}
+		next = *before
+		next.IsDefault = false
 		if err := tx.ClearSavedViewDefault(ctx, id); err != nil {
 			return err
 		}

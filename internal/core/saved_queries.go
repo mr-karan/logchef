@@ -201,7 +201,11 @@ func validateSavedQueryVariableNames(variables []models.SavedQueryVariable, stor
 }
 
 // CreateSavedQuery persists a new saved query owned by the supplied creator.
-func CreateSavedQuery(ctx context.Context, db store.StoreOps, ds *datasource.Service, log *slog.Logger, sourceID models.SourceID, createdFromTeamID *models.TeamID, name, description, queryContentJSON string, queryLanguage models.QueryLanguage, editorMode models.SavedQueryEditorMode, createdBy models.UserID) (*models.SavedQuery, error) {
+func CreateSavedQuery(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, sourceID models.SourceID, createdFromTeamID *models.TeamID, name, description, queryContentJSON string, queryLanguage models.QueryLanguage, editorMode models.SavedQueryEditorMode, createdBy models.UserID,
+	record func(tx store.StoreOps, created *models.SavedQuery) error,
+) (*models.SavedQuery, error) {
+	// The datasource reads the source through its own connection, so the
+	// checks run before the transaction takes one.
 	queryLanguage, editorMode, err := resolveSavedQueryMetadata(ctx, ds, sourceID, queryLanguage, editorMode)
 	if err != nil {
 		return nil, err
@@ -212,7 +216,17 @@ func CreateSavedQuery(ctx context.Context, db store.StoreOps, ds *datasource.Ser
 	}
 
 	owner := createdBy
-	created, err := db.CreateSavedQuery(ctx, sourceID, createdFromTeamID, name, description, queryLanguage, editorMode, queryContentJSON, &owner)
+	var created *models.SavedQuery
+	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+		var err error
+		if created, err = tx.CreateSavedQuery(ctx, sourceID, createdFromTeamID, name, description, queryLanguage, editorMode, queryContentJSON, &owner); err != nil {
+			return err
+		}
+		if record != nil {
+			return record(tx, created)
+		}
+		return nil
+	})
 	if err != nil {
 		log.Error("failed to create saved query", "error", err, "source_id", sourceID, "name", name)
 		return nil, fmt.Errorf("error creating saved query: %w", err)
