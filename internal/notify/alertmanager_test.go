@@ -83,7 +83,7 @@ func TestAlertmanagerAlertRendering(t *testing.T) {
 
 	// A resend of a later evaluation keeps the episode's start and moves the end.
 	resend := amMessage(EventFiring)
-	resend.Resend, resend.EvaluatedAt = true, amEvaluated.Add(2*time.Minute)
+	resend.EvaluatedAt = amEvaluated.Add(2 * time.Minute)
 	again, err := alertmanagerAlertOf(extra, resend, now)
 	if err != nil {
 		t.Fatal(err)
@@ -124,6 +124,36 @@ func TestAlertmanagerAlertRendering(t *testing.T) {
 
 	if _, err := alertmanagerAlertOf(nil, Message{Event: EventFiring}, now); err == nil {
 		t.Error("a message without version 2 content rendered")
+	}
+}
+
+// TestAlertmanagerAlertAccepted: what Alertmanager would reject is left out
+// or clamped. A generatorURL that is not an absolute http(s) URL is dropped,
+// and a resolve never ends before it starts.
+func TestAlertmanagerAlertAccepted(t *testing.T) {
+	now := amEvaluated.Add(time.Hour)
+	for raw, want := range map[string]string{
+		"":                                   "",
+		"/logs/alerts/42":                    "",
+		"logchef.example.com/logs/alerts/42": "",
+		"ftp://logchef.example.com/alerts":   "",
+		"http://%zz":                         "",
+		"http://logchef.local:5173/alerts/1": "http://logchef.local:5173/alerts/1",
+	} {
+		msg := amMessage(EventFiring)
+		msg.Webhook.URL = raw
+		alert, err := alertmanagerAlertOf(nil, msg, now)
+		if err != nil || alert.GeneratorURL != want {
+			t.Errorf("generatorURL of %q = %q, %v; want %q", raw, alert.GeneratorURL, err, want)
+		}
+	}
+
+	resolve := amMessage(EventResolved)
+	early := amTriggered.Add(-time.Second)
+	resolve.Webhook.Instances[0].ResolvedAt = &early
+	alert, err := alertmanagerAlertOf(nil, resolve, now)
+	if err != nil || !alert.EndsAt.Equal(amTriggered) || !alert.StartsAt.Equal(amTriggered) {
+		t.Errorf("resolve before its start = %v to %v, %v; want it to end at its start", alert.StartsAt, alert.EndsAt, err)
 	}
 }
 
@@ -227,36 +257,37 @@ func TestAlertmanagerSenderPostsToEachURL(t *testing.T) {
 
 	// A test must reach every Alertmanager.
 	err := sender.Send(t.Context(), dest, "", 0, fresh(EventTest))
-	if err == nil || IsPermanent(err) || !strings.Contains(err.Error(), down.Listener.Addr().String()) || !strings.Contains(err.Error(), "status 503") {
-		t.Errorf("test send with one Alertmanager down = %v, want a transient error naming it", err)
+	if err == nil || !strings.Contains(err.Error(), down.Listener.Addr().String()) || !strings.Contains(err.Error(), "status 503") {
+		t.Errorf("test send with one Alertmanager down = %v, want an error naming it", err)
 	}
 }
 
 func TestAlertmanagerSenderFailures(t *testing.T) {
 	sender := testAlertmanagerSender(t, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	unavailable := newAMReceiver(t, http.StatusServiceUnavailable, "")
-	invalid := newAMReceiver(t, http.StatusBadRequest, `{"code":400,"message":"bad alert from user:hunter2"}`)
+	invalid := newAMReceiver(t, http.StatusBadRequest, `{"code":400,"message":"bad alert from user:hunter2, Basic dXNlcjpodW50ZXIy"}`)
 	unauthorized := newAMReceiver(t, http.StatusUnauthorized, "")
 
+	// No failure is retried: a firing alert is sent again by the next
+	// evaluation, and a failed resolve ends at the alert's own endsAt.
+	for _, event := range []Event{EventFiring, EventNoData, EventResolved} {
+		if err := sender.Send(t.Context(), amDest("", "", unavailable.URL), "", 1, fresh(event)); err == nil || !IsPermanent(err) || !strings.Contains(err.Error(), "status 503") {
+			t.Errorf("%s with Alertmanager unavailable = %v, want a permanent error", event, err)
+		}
+	}
 	err := sender.Send(t.Context(), amDest("", "", unavailable.URL, invalid.URL), "", 1, fresh(EventFiring))
-	if err == nil || IsPermanent(err) {
-		t.Errorf("one transient and one permanent failure = %v, want a transient error", err)
+	if err == nil || !IsPermanent(err) {
+		t.Errorf("one 503 and one 400 = %v, want a permanent error", err)
 	}
 	err = sender.Send(t.Context(), amDest(models.AlertmanagerAuthBasic, "user:hunter2", invalid.URL, unauthorized.URL), "", 1, fresh(EventResolved))
 	if err == nil || !IsPermanent(err) || !strings.Contains(err.Error(), "status 401") || !strings.Contains(err.Error(), "bad alert") {
 		t.Errorf("two permanent failures = %v, want a permanent error with both", err)
 	}
-	if strings.Contains(err.Error(), "hunter2") {
-		t.Errorf("error leaks the password: %v", err)
+	if strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "dXNlcjpodW50ZXIy") {
+		t.Errorf("error leaks the credential: %v", err)
 	}
 	if got := invalid.requests[1].Header.Get("Authorization"); got != "Basic dXNlcjpodW50ZXIy" {
 		t.Errorf("basic Authorization = %q", got)
-	}
-
-	resend := fresh(EventFiring)
-	resend.Resend = true
-	if err := sender.Send(t.Context(), amDest("", "", unavailable.URL), "", 1, resend); err == nil || !IsPermanent(err) {
-		t.Errorf("failed resend = %v, want a permanent error: the next evaluation sends another", err)
 	}
 
 	before := unavailable.count()

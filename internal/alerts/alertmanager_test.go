@@ -2,6 +2,7 @@ package alerts
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -68,7 +69,7 @@ func TestAlertmanagerResendsWhileFiring(t *testing.T) {
 		}
 		msg := rowMessage(t, rows[0])
 		instance := msg.Webhook.Instances[0]
-		if !msg.Resend || msg.Alert != nil || msg.Text != "" || msg.EvaluatedAt.IsZero() {
+		if msg.Alert != nil || msg.Text != "" || msg.EvaluatedAt.IsZero() {
 			t.Errorf("resend message = %+v, want a slim resend with its evaluation time", msg)
 		}
 		if !instance.TriggeredAt.Equal(triggeredAt) || instance.Value == nil || *instance.Value != value {
@@ -134,6 +135,68 @@ func TestAlertmanagerResolveWithoutNotifyOnResolve(t *testing.T) {
 	}
 }
 
+// alertmanagerDrainer drains the queue to Alertmanager destinations on
+// 127.0.0.1.
+func alertmanagerDrainer(t *testing.T, db store.Store, logger *slog.Logger) *notify.Drainer {
+	t.Helper()
+	allowlist, err := config.ParseWebhookAllowlist([]string{"127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := notify.NewDynamicWebhookSender(db, notify.WebhookSenderOptions{AllowedHosts: allowlist, Logger: logger})
+	return notify.NewDrainer(notify.DrainerOptions{Store: db, Logger: logger,
+		Senders: map[models.DestinationType]notify.Sender{models.DestinationTypeAlertmanager: notify.NewAlertmanagerSender(web, logger)}})
+}
+
+// TestAlertmanagerFailedFiringDoesNotBlockResend: a firing post that
+// Alertmanager refuses with a 503 fails at once instead of waiting for a
+// retry, so the next evaluation's resend is delivered.
+func TestAlertmanagerFailedFiringDoesNotBlockResend(t *testing.T) {
+	var mu sync.Mutex
+	posts := 0
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		posts++
+		if posts == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	defer receiver.Close()
+
+	db, alert, logger := newManagerTestAlert(t)
+	linkDestinations(t, db, alert, alertmanagerDestination(t, db, receiver.URL, true))
+	m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 100}})
+	drainer := alertmanagerDrainer(t, db, logger)
+
+	for _, value := range []float64{12, 15} {
+		if err := m.evaluateValue(t.Context(), alert, value); err != nil {
+			t.Fatal(err)
+		}
+		if err := drainer.Drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if posts != 2 {
+		t.Fatalf("Alertmanager got %d posts, want the refused firing and the delivered resend", posts)
+	}
+	history, err := db.ListAlertHistory(t.Context(), alert.ID, 10)
+	if err != nil || len(history) != 1 {
+		t.Fatalf("history = %+v, %v", history, err)
+	}
+	ref := DeliveryRef(alert.ID, history[0].ID)
+	summaries, err := db.ListDeliverySummaries(t.Context(), DeliveryProducer, []string{ref})
+	if err != nil || len(summaries[ref]) != 1 || summaries[ref][0].Status != models.DeliveryFailed || summaries[ref][0].Attempts != 1 {
+		t.Errorf("firing deliveries = %+v, %v; want one failed after one attempt", summaries[ref], err)
+	}
+	resends, err := db.ListDeliverySummaries(t.Context(), ResendProducer, []string{ref})
+	if err != nil || len(resends[ref]) != 1 || resends[ref][0].Status != models.DeliverySent {
+		t.Errorf("resends = %+v, %v; want one sent", resends[ref], err)
+	}
+}
+
 // TestAlertmanagerEpisodeEndToEnd drains an episode to a fake Alertmanager:
 // every post of the episode has the same labels and startsAt, the firing ones
 // end in the future, and the resolve ends at the resolve time.
@@ -161,13 +224,7 @@ func TestAlertmanagerEpisodeEndToEnd(t *testing.T) {
 	db, alert, logger := newManagerTestAlert(t)
 	linkDestinations(t, db, alert, alertmanagerDestination(t, db, receiver.URL, true))
 	m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 100}})
-	allowlist, err := config.ParseWebhookAllowlist([]string{"127.0.0.1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	web := notify.NewDynamicWebhookSender(db, notify.WebhookSenderOptions{AllowedHosts: allowlist, Logger: logger})
-	drainer := notify.NewDrainer(notify.DrainerOptions{Store: db, Logger: logger,
-		Senders: map[models.DestinationType]notify.Sender{models.DestinationTypeAlertmanager: notify.NewAlertmanagerSender(web, logger)}})
+	drainer := alertmanagerDrainer(t, db, logger)
 
 	for _, value := range []float64{12, 15, 1} {
 		if err := m.evaluateValue(t.Context(), alert, value); err != nil {
