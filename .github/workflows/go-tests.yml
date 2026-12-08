@@ -165,6 +165,21 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
+      # Only the alert step uses it, for the cancellation cases that need a
+      # Postgres store and a ClickHouse source at once.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: logchef
+          POSTGRES_PASSWORD: logchef
+          POSTGRES_DB: logchef
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U logchef -d logchef"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     env:
       LOGCHEF_TEST_CLICKHOUSE_ADDR: localhost:9000
       LOGCHEF_TEST_CLICKHOUSE_UDF: '1'
@@ -197,6 +212,8 @@ jobs:
       - name: Query, schema, and lifecycle compatibility
         run: go test -race ./internal/clickhouse ./internal/datasource ./internal/logchefql ./internal/advisor ./internal/core ./internal/template -count=1
       - name: Alert conditions against ClickHouse
+        env:
+          LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable
         run: >-
           go test -race ./internal/alerts -count=1 -v
           -run '^(TestLogchefQLConditionClickHouse|TestManagerEvaluatesNumericTypesClickHouse|TestManagerStopCancelsClickHouseQuery|TestGroupedRuleClickHouse|TestLiveEvaluationCancellationHistory)$'

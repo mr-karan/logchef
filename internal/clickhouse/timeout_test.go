@@ -105,10 +105,9 @@ func TestIsTimeoutError(t *testing.T) {
 }
 
 // TestIsTimeoutError_LiveDeadlineExceeded proves the classifier fires against
-// a real driver round-trip, not just a hand-built error value: it opens a
-// client against LOGCHEF_TEST_CLICKHOUSE_ADDR and issues a query with an
-// impossibly small context timeout, then asserts the resulting error
-// classifies as a timeout.
+// a real driver round-trip, not just a hand-built error value: it connects to
+// LOGCHEF_TEST_CLICKHOUSE_ADDR, then runs a query that outlives a short
+// deadline and asserts the resulting error classifies as a timeout.
 func TestIsTimeoutError_LiveDeadlineExceeded(t *testing.T) {
 	opts := &clickhouse.Options{
 		Addr: []string{testClickHouseAddr(t)},
@@ -121,17 +120,24 @@ func TestIsTimeoutError_LiveDeadlineExceeded(t *testing.T) {
 		t.Fatalf("clickhouse.Open: %v", err)
 	}
 	defer chConn.Close()
+	if err := chConn.Ping(t.Context()); err != nil {
+		t.Fatalf("ping: %v", err)
+	}
 
-	// A 1-nanosecond deadline guarantees the context is already expired by
-	// the time the driver issues the query.
-	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
+	// The deadline expires while the server is still running the query.
+	const deadline = 200 * time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), deadline)
 	defer cancel()
-
-	queryErr := chConn.Ping(ctx)
+	started := time.Now()
+	queryErr := chConn.Exec(ctx, "SELECT sleep(2)")
+	elapsed := time.Since(started)
 	if queryErr == nil {
-		t.Fatal("expected an error from Ping with an already-expired context, got nil")
+		t.Fatal("a query that outlives its deadline succeeded")
+	}
+	if elapsed < deadline || elapsed > 1500*time.Millisecond {
+		t.Errorf("query returned after %v, want it cut off by the %v deadline", elapsed, deadline)
 	}
 	if !IsTimeoutError(queryErr) {
-		t.Errorf("IsTimeoutError(%v) = false, want true for an expired-context query", queryErr)
+		t.Errorf("IsTimeoutError(%v) = false, want true for a query past its deadline", queryErr)
 	}
 }
