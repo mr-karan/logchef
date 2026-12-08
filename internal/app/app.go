@@ -676,12 +676,15 @@ func ensureLocalAdmin(ctx context.Context, cfg *config.Config, db store.Store, r
 		if err != nil {
 			return fmt.Errorf("looking up local admin: %w", err)
 		}
-		// The row may have changed since the read above.
+		// The row may have changed since the read above, which already
+		// found the configured password missing. A change since then was
+		// another start's, so this one leaves it; bcrypt stays outside the
+		// lock.
 		locked, err := tx.GetUserForUpdate(ctx, current.ID)
 		if err != nil {
 			return err
 		}
-		if auth.VerifyLocalPassword(locked.PasswordHash, local.AdminPassword) {
+		if user == nil || locked.PasswordHash != user.PasswordHash {
 			return nil
 		}
 		if err := tx.SetUserPasswordHash(ctx, locked.ID, hash); err != nil {
