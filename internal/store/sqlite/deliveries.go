@@ -92,6 +92,14 @@ func (db *DB) CancelDeliveries(ctx context.Context, producer, producerRef, errTe
 	return n, nil
 }
 
+func (db *DB) SupersedeDeliveries(ctx context.Context, producer, producerRef, errText string) (int64, error) {
+	n, err := db.writeQueries.SupersedeDeliveries(ctx, sqlc.SupersedeDeliveriesParams{LastError: nullString(errText), Producer: producer, ProducerRef: producerRef})
+	if err != nil {
+		return 0, fmt.Errorf("error superseding deliveries of %s %s: %w", producer, producerRef, translateBusy(err))
+	}
+	return n, nil
+}
+
 func (db *DB) FinishDelivery(ctx context.Context, id, token int64, out models.DeliveryOutcome) (bool, error) {
 	n, err := db.writeQueries.FinishDelivery(ctx, sqlc.FinishDeliveryParams{
 		Status:        string(out.Status),

@@ -29,9 +29,11 @@ func RunDeliveries(t *testing.T, open Opener, hooks LeaseHooks) {
 	t.Run("ReleaseUnsent", func(t *testing.T) { testReleaseUnsent(t, open(t)) })
 	t.Run("ReleaseWithDelay", func(t *testing.T) { testReleaseWithDelay(t, open(t)) })
 	t.Run("Cancel", func(t *testing.T) { testCancelDeliveries(t, open(t), open(t)) })
+	t.Run("Supersede", func(t *testing.T) { testSupersedeDeliveries(t, open(t)) })
 	t.Run("Summaries", func(t *testing.T) { testDeliverySummaries(t, open(t)) })
 	t.Run("Prune", func(t *testing.T) { testPruneDeliveries(t, open(t)) })
 	t.Run("PruneProducer", func(t *testing.T) { testPruneProducerDeliveries(t, open(t)) })
+	t.Run("DestinationLastDelivery", func(t *testing.T) { testDestinationLastDelivery(t, open(t)) })
 	t.Run("OverLimitMessageStartsFailed", func(t *testing.T) { testOverLimitMessage(t, open(t)) })
 	t.Run("TwoDrainsSendEachRowOnce", func(t *testing.T) { testTwoDrains(t, open(t), open(t)) })
 }
@@ -267,6 +269,29 @@ func testPruneDeliveries(t *testing.T, s store.Store) {
 	}
 }
 
+// testDestinationLastDelivery: a destination reads back its last delivery,
+// with the error a sent delivery may carry.
+func testDestinationLastDelivery(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	dest := deliveryDestination(t, s)
+	got, err := s.GetNotificationDestination(ctx, dest)
+	if err != nil || got.LastDelivery != nil {
+		t.Fatalf("new destination last delivery = %+v, %v; want none", got.LastDelivery, err)
+	}
+	before := time.Now().Add(-2 * time.Second)
+	if err := s.RecordDestinationDelivery(ctx, dest, models.DeliverySent, "am-1:9093: status 503"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.GetNotificationDestination(ctx, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := got.LastDelivery
+	if last == nil || last.Status != models.DeliverySent || last.Error != "am-1:9093: status 503" || last.At.Before(before) {
+		t.Errorf("last delivery = %+v, want sent now with the error", last)
+	}
+}
+
 func testPruneProducerDeliveries(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	rows := sentAndRetrying(t, s, "3")
@@ -464,6 +489,54 @@ func testCancelDeliveries(t *testing.T, a, b store.Store) {
 	}
 	if row := mustGetDelivery(t, a, reserved.ID); row.LastError != "cancelled" {
 		t.Errorf("cancelled row last_error = %q, want %q", row.LastError, "cancelled")
+	}
+}
+
+// testSupersedeDeliveries: superseding a ref ends its pending rows that no
+// drain holds, and leaves a held row to finish its send.
+func testSupersedeDeliveries(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	dest := deliveryDestination(t, s)
+	held := delivery(dest, "supersede-held", notify.EventFiring)
+	held.ProducerRef = "supersede-episode"
+	enqueue(t, s, held)
+	var heldRow *models.NotificationDelivery
+	for _, row := range reserve(t, s, "a") {
+		if row.SequenceKey == "supersede-held" {
+			heldRow = row
+		}
+	}
+	if heldRow == nil {
+		t.Fatal("the held row was not reserved")
+	}
+	waiting := delivery(dest, "supersede-waiting", notify.EventFiring)
+	waiting.ProducerRef = "supersede-episode"
+	enqueue(t, s, waiting, delivery(dest, "supersede-other", notify.EventFiring))
+	n, err := s.SupersedeDeliveries(ctx, "test", "supersede-episode", "superseded")
+	if err != nil || n != 1 {
+		t.Fatalf("SupersedeDeliveries = %d, %v; want the one unheld pending row of the ref", n, err)
+	}
+	if ok, err := s.FinishDelivery(ctx, heldRow.ID, heldRow.ReservedToken, models.DeliveryOutcome{Status: models.DeliverySent}); err != nil || !ok {
+		t.Errorf("FinishDelivery of the held row = %v, %v; want its outcome written", ok, err)
+	}
+	rows, err := s.ListDeliverySummaries(ctx, "test", []string{"supersede-episode", "supersede-other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]models.DeliveryStatus{}
+	for ref, list := range rows {
+		for _, row := range list {
+			statuses[ref+":"+string(row.Status)+":"+row.LastError] = row.Status
+		}
+	}
+	for _, want := range []string{"supersede-episode:sent:", "supersede-episode:failed:superseded", "supersede-other:pending:"} {
+		if _, ok := statuses[want]; !ok {
+			t.Errorf("rows = %v, want %s", statuses, want)
+		}
+	}
+	// The other subtests share the table: leave nothing to reserve.
+	if _, err := s.CancelDeliveries(ctx, "test", "supersede-other", "cleanup"); err != nil {
+		t.Fatal(err)
 	}
 }
 

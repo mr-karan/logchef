@@ -2503,6 +2503,16 @@ SET status = 'failed',
     last_error = sqlc.arg(last_error)
 WHERE producer = sqlc.arg(producer) AND producer_ref = sqlc.arg(producer_ref) AND status = 'pending';
 
+-- name: SupersedeDeliveries :execrows
+-- Ends the pending rows of one producer ref that no drain holds, as a newer
+-- row replaces them. A row a drain holds keeps its send and its outcome.
+UPDATE notification_deliveries
+SET status = 'failed',
+    reserved_token = reserved_token + 1,
+    last_error = sqlc.arg(last_error)
+WHERE producer = sqlc.arg(producer) AND producer_ref = sqlc.arg(producer_ref) AND status = 'pending'
+  AND (reserved_until IS NULL OR reserved_until < strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
 -- name: FinishDelivery :execrows
 -- Writes one attempt's outcome while the reservation is current. A pending
 -- outcome is due again after retry_modifier.

@@ -195,6 +195,9 @@ func destinationFromSQLC(row sqlc.NotificationDestination) (*models.Notification
 		createdBy := models.UserID(row.CreatedBy.Int64)
 		d.CreatedBy = &createdBy
 	}
+	if row.LastDeliveryAt.Valid {
+		d.LastDelivery = &models.DestinationDelivery{At: row.LastDeliveryAt.Time, Status: models.DeliveryStatus(row.LastDeliveryStatus.String), Error: row.LastDeliveryError.String}
+	}
 	d.HasSecret = d.Secret != ""
 	d.SecretHint = models.DestinationSecretHint(d.Type, d.Secret)
 	return d, nil

@@ -72,6 +72,17 @@ type NotificationDestination struct {
 	CreatedBy  *UserID           `json:"created_by,omitempty"`
 	CreatedAt  time.Time         `json:"created_at"`
 	UpdatedAt  time.Time         `json:"updated_at"`
+	// LastDelivery is the outcome of the destination's latest delivery, nil
+	// before its first. A sent delivery may carry an error: an Alertmanager
+	// destination names the URLs that refused an alert another accepted.
+	LastDelivery *DestinationDelivery `json:"last_delivery,omitempty"`
+}
+
+// DestinationDelivery is the outcome of one delivery to a destination.
+type DestinationDelivery struct {
+	At     time.Time      `json:"at"`
+	Status DeliveryStatus `json:"status"`
+	Error  string         `json:"error,omitempty"`
 }
 
 // DestinationSummary names a destination without its config or secret hint:
