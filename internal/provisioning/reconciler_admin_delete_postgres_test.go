@@ -122,7 +122,7 @@ func TestReconcilePostgresConcurrentAdminSourceDelete(t *testing.T) {
 	wrapped := observedStore{Store: db, observe: func(tx store.StoreOps) store.StoreOps {
 		return afterSourceUnlink{StoreOps: tx, after: func() error {
 			started = true
-			go func() { _, err := service.DeleteSource(ctx, source.ID); result <- err }()
+			go func() { _, err := service.DeleteSource(ctx, source.ID, nil); result <- err }()
 			return waitForProvisioningContention(ctx, observer, applicationName(dsn), nil)
 		}}
 	}}

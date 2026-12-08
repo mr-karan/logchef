@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/mr-karan/logchef/internal/datasource"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -48,8 +49,10 @@ func normalizeDatasourceError(err error) error {
 	return err
 }
 
-func CreateSourceFromRequest(ctx context.Context, ds *datasource.Service, req *models.CreateSourceRequest) (*models.Source, error) {
-	source, err := ds.CreateSource(ctx, req)
+// CreateSourceFromRequest creates a source. record, when set, runs last in
+// the transaction that stores it.
+func CreateSourceFromRequest(ctx context.Context, ds *datasource.Service, req *models.CreateSourceRequest, record func(tx store.StoreOps, created *models.Source) error) (*models.Source, error) {
+	source, err := ds.CreateSource(ctx, req, record)
 	if err != nil {
 		return nil, normalizeDatasourceError(err)
 	}

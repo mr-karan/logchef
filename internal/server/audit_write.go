@@ -85,6 +85,9 @@ var mandatoryAuditRoutes = map[string]bool{
 	"POST /api/v1/reports/:reportID/resume":                                        true,
 	"POST /api/v1/reports/:reportID/claim":                                         true,
 	"DELETE /api/v1/reports/:reportID/recipients/me":                               true,
+	"POST /api/v1/admin/sources":                                                   true,
+	"PUT /api/v1/admin/sources/:sourceID":                                          true,
+	"DELETE /api/v1/admin/sources/:sourceID":                                       true,
 }
 
 func mandatoryAuditRoute(method, path string) bool {

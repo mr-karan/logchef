@@ -8,6 +8,7 @@ import (
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/datasource"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 
 	"github.com/gofiber/fiber/v3"
@@ -43,8 +44,12 @@ func (s *Server) handleCreateSource(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 
-	createdSource, err := core.CreateSourceFromRequest(c.Context(), s.datasources, &req)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusCreated)
+	createdSource, err := core.CreateSourceFromRequest(c.Context(), s.datasources, &req, func(tx store.StoreOps, created *models.Source) error {
+		auditSet(c, audit.SourceTarget(created), nil, audit.SourceFields(created))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if validationErr, ok := errors.AsType[*core.ValidationError](err); ok {
 			s.log.Warn("source validation failed", "error", err, "field", validationErr.Field)
 			return SendErrorWithType(c, fiber.StatusBadRequest, validationErr.Message, models.ValidationErrorType)
@@ -67,7 +72,6 @@ func (s *Server) handleCreateSource(c fiber.Ctx) error {
 		}
 		s.log.Info("source.create", attrs...)
 	}
-	auditSet(c, audit.SourceTarget(createdSource), nil, audit.SourceFields(createdSource))
 	return SendSuccess(c, fiber.StatusCreated, createdSource.ToResponse())
 }
 
@@ -85,16 +89,18 @@ func (s *Server) handleDeleteSource(c fiber.Ctx) error {
 	}
 
 	// Call core function to remove from manager and delete from DB.
-	deleted, err := core.DeleteSource(c.Context(), s.datasources, sourceID)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, err = core.DeleteSource(c.Context(), s.datasources, sourceID, func(tx store.StoreOps, deleted *models.Source) error {
+		auditSet(c, audit.SourceTarget(deleted), audit.SourceFields(deleted), nil)
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if errors.Is(err, core.ErrSourceNotFound) {
 			return SendError(c, fiber.StatusNotFound, "Source not found")
 		}
 		s.log.Error("failed to delete source", "error", err, "source_id", sourceID)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Error deleting source", models.DatabaseErrorType)
 	}
-
-	auditSet(c, audit.SourceTarget(deleted), audit.SourceFields(deleted), nil)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Source deleted successfully"})
 }
 
@@ -116,10 +122,17 @@ func (s *Server) handleUpdateSource(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 
-	before, updatedSource, err := core.UpdateSource(c.Context(), s.datasources, sourceID, &req)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, updatedSource, err := core.UpdateSource(c.Context(), s.datasources, sourceID, &req, func(tx store.StoreOps, before, after *models.Source) error {
+		auditSet(c, audit.SourceTarget(after), audit.SourceFields(before), audit.SourceFields(after))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if errors.Is(err, core.ErrSourceNotFound) {
 			return SendError(c, fiber.StatusNotFound, "Source not found")
+		}
+		if errors.Is(err, datasource.ErrSourceChanged) {
+			return SendErrorWithType(c, fiber.StatusConflict, datasource.ErrSourceChanged.Error(), models.ConflictErrorType)
 		}
 		if errors.Is(err, core.ErrSourceAlreadyExists) {
 			return SendErrorWithType(c, fiber.StatusConflict, err.Error(), models.ConflictErrorType)
@@ -131,8 +144,6 @@ func (s *Server) handleUpdateSource(c fiber.Ctx) error {
 		s.log.Error("failed to update source", "error", err, "source_id", sourceID)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Error updating source", models.DatabaseErrorType)
 	}
-
-	auditSet(c, audit.SourceTarget(updatedSource), audit.SourceFields(before), audit.SourceFields(updatedSource))
 	return SendSuccess(c, fiber.StatusOK, updatedSource.ToResponse())
 }
 
