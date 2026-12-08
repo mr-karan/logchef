@@ -5,11 +5,15 @@ on:
     branches: [ main, develop ]
     paths:
       - 'frontend/**'
+      - 'internal/logchefql/testdata/**'
+      - 'pkg/models/testdata/**'
       - '.github/workflows/frontend-tests.yml'
   pull_request:
     branches: [ main, develop ]
     paths:
       - 'frontend/**'
+      - 'internal/logchefql/testdata/**'
+      - 'pkg/models/testdata/**'
       - '.github/workflows/frontend-tests.yml'
 
 jobs:
