@@ -53,17 +53,9 @@ function typeLabel(d: NotificationDestination): string {
   return d.config.payload_version ? t("destinations.webhookVersion", { version: d.config.payload_version }) : t("destinations.typeWebhook");
 }
 
-function urlHost(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-}
-
 function target(d: NotificationDestination): string {
   if (d.type === "email") return t("destinations.recipientCount", (d.config.user_ids?.length ?? 0) + (d.config.addresses?.length ?? 0));
-  if (d.type === "alertmanager") return (d.config.urls ?? []).map(urlHost).join(", ");
+  if (d.type === "alertmanager") return (d.config.urls ?? []).join(", ");
   return d.secret_hint ?? "";
 }
 
