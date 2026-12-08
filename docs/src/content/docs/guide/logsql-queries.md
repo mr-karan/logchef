@@ -33,6 +33,24 @@ service:="api" level:="error" | stats count() as errors
 
 is left exactly as written (it has a `stats` pipe), and returns one row.
 
+### Filters from the table and the sidebar
+
+In native mode, the **+** and **−** filters on a table cell, in an expanded row
+and in the fields sidebar add LogsQL to your query instead of switching to
+LogchefQL. **+** adds `field:="value"` and **−** adds `NOT field:="value"`.
+A contains filter adds `field:~"text"` with the text escaped as a literal.
+
+If the query has no pipes, the filter joins the others and a bare `*` is
+replaced. If it has a top-level `or`, Logchef wraps it in parentheses first, so
+`a:=1 or b:=2` becomes `(a:=1 or b:=2) c:=3`. If the query has a pipe, a filter
+from a table cell or an expanded row goes at the end as `| filter`, because the
+table shows values after the pipes: `* | stats by (level) count() as c` becomes
+`* | stats by (level) count() as c | filter c:="784"`. A filter from the sidebar
+goes before the first pipe, because the sidebar lists values stored in the
+source: `* | stats count() as c` becomes `level:="error" | stats count() as c`.
+Keys inside a JSON string, such as a nested key in `_msg`, get no filter: LogsQL
+filters on stored fields only.
+
 ## Common LogsQL patterns
 
 These are standard [LogsQL](https://docs.victoriametrics.com/victorialogs/logsql/) syntax, usable in Logchef's native mode exactly as you'd use them against VictoriaLogs directly.

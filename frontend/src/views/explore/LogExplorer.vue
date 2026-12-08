@@ -44,6 +44,7 @@ import type { SavedQuery } from "@/api/savedQueries";
 import type { FilterCondition } from "@/api/logchefql";
 import { copyText } from "@/utils/clipboard";
 import { addSelectField, appendCondition, buildCondition, fieldPath, filteredColumns, removeColumnConditions, type FilterOperator } from "@/utils/logchefql/filters";
+import { appendLogsqlFilter, buildLogsqlFilter, logsqlField } from "@/utils/logsql/filters";
 import { epochMs, toRfc3339 } from "@/utils/timeWindow";
 import { calculateOptimalGranularity } from "@/services/HistogramService";
 import type { CompletionValuesWindow } from "@/composables/useCompletionFieldValues";
@@ -291,10 +292,23 @@ const regexHighlights = computed(() => {
   return highlights;
 });
 
-// Adds a filter from a table cell or an expanded row to the LogchefQL query and runs it.
+// The query language that cell and row filters edit: LogchefQL, or native
+// LogsQL on a VictoriaLogs source. Other native languages get no filters.
+const filterLanguage = computed<"logchefql" | "logsql" | null>(() => {
+  if (activeMode.value === "logchefql") return "logchefql";
+  if (activeMode.value === "native" && sourceDetails.value && getNativeQueryLanguageForSource(sourceDetails.value) === "logsql") return "logsql";
+  return null;
+});
+
+// Adds a filter from a table cell or an expanded row to the active query.
 const handleDrillDown = (data: { column: string; value: unknown; operator: FilterOperator }) => {
-  if (activeMode.value !== "logchefql") return;
-  logchefQuery.value = appendCondition(logchefQuery.value ?? "", buildCondition(data.column, data.operator, data.value));
+  if (filterLanguage.value === "logsql") {
+    sqlQuery.value = appendLogsqlFilter(sqlQuery.value ?? "", buildLogsqlFilter(data.column, data.operator, data.value), "result");
+  } else if (filterLanguage.value === "logchefql") {
+    logchefQuery.value = appendCondition(logchefQuery.value ?? "", buildCondition(data.column, data.operator, data.value));
+  } else {
+    return;
+  }
   nav.run();
 };
 
@@ -691,38 +705,12 @@ const handleGenerateAISQL = async ({ naturalLanguageQuery }: { naturalLanguageQu
   }
 };
 
-const formatLogsqlValue = (value: string) => {
-  if (/^-?(?:\d+|\d*\.\d+)$/.test(value) || /^(?:true|false)$/i.test(value)) {
-    return value;
-  }
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-};
-
-const appendLogsqlExpression = (query: string, expression: string) => {
-  const trimmed = query.trim();
-  if (!trimmed) {
-    return expression;
-  }
-
-  const pipeIndex = trimmed.indexOf('|');
-  if (pipeIndex === -1) {
-    return `${trimmed} ${expression}`;
-  }
-
-  const base = trimmed.slice(0, pipeIndex).trimEnd();
-  const pipeSection = trimmed.slice(pipeIndex).trimStart();
-  const nextBase = base ? `${base} ${expression}` : expression;
-  return `${nextBase} ${pipeSection}`;
-};
-
 // Adds a field filter from the sidebar to the query and runs it.
 const handleAddFieldFilter = async (field: string, value: string, operator: '=' | '!=') => {
-  if (!supportsLogchefQL.value) {
-    const exactFilter = `${field}:=${formatLogsqlValue(value)}`;
-    const filterExpression = operator === '!=' ? `NOT ${exactFilter}` : exactFilter;
-    const currentQuery = exploreStore.nativeQuery?.trim() || '';
-
-    exploreStore.setNativeQuery(appendLogsqlExpression(currentQuery, filterExpression));
+  // Native LogsQL keeps its own query; other sources filter through LogchefQL.
+  if (!supportsLogchefQL.value || filterLanguage.value === 'logsql') {
+    const currentQuery = exploreStore.nativeQuery ?? '';
+    exploreStore.setNativeQuery(appendLogsqlFilter(currentQuery, buildLogsqlFilter(field, operator, value), 'source'));
 
     if (activeMode.value !== 'native') {
       await changeMode('native');
@@ -745,9 +733,9 @@ const handleAddFieldFilter = async (field: string, value: string, operator: '=' 
 
 // Handle field name click from sidebar - inserts field name into query
 const handleFieldClick = (fieldName: string) => {
-  if (!supportsLogchefQL.value) {
+  if (!supportsLogchefQL.value || filterLanguage.value === 'logsql') {
     const currentQuery = exploreStore.nativeQuery?.trim() || '';
-    exploreStore.setNativeQuery(appendLogsqlExpression(currentQuery, `${fieldName}:=`));
+    exploreStore.setNativeQuery(appendLogsqlFilter(currentQuery, `${logsqlField(fieldName)}:=`, 'source'));
 
     if (activeMode.value !== 'native') {
       changeMode('native');
@@ -1166,6 +1154,7 @@ const onSaveQueryModalSave = async (formData: SaveQueryFormData, done?: () => vo
                     :query-fields="queryFields"
                     :regex-highlights="regexHighlights"
                     :active-mode="activeMode"
+                    :filter-language="filterLanguage"
                     :display-mode="displayMode"
                     v-bind="displayMode === 'table' ? {
                       filteredColumns: columnFilters,
