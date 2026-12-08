@@ -25,6 +25,7 @@ import (
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/auth"
 	"github.com/mr-karan/logchef/internal/config"
+	"github.com/mr-karan/logchef/internal/datasource"
 	"github.com/mr-karan/logchef/internal/oauth"
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/internal/store/sqlite/sqlitetest"
@@ -144,6 +145,9 @@ type auditEnvSetup struct {
 	opts ServerOptions
 	// logAudit makes the recorder write each event's log line to logs.
 	logAudit bool
+	// datasources, when set, builds the server's datasource service on the
+	// server's store.
+	datasources func(store.Store) *datasource.Service
 }
 
 // auditEnvOption changes the server before New starts its goroutines.
@@ -188,6 +192,9 @@ func newAuditRouteEnvOn(t *testing.T, db store.Store, options ...auditEnvOption)
 	}}
 	for _, option := range options {
 		option(setup)
+	}
+	if setup.datasources != nil {
+		setup.opts.Datasources = setup.datasources(setup.opts.SQLite)
 	}
 	setup.opts.Audit = testAuditRecorder(t, setup.opts.SQLite)
 	if setup.logAudit {

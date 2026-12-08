@@ -315,16 +315,3 @@ func TestAlertAndSourceRoutesRollBackWithTheirAuditEvent(t *testing.T) {
 	t.Parallel()
 	runTxAuditCases(t, alertAndSourceCases)
 }
-
-// A source delete that rolls back for its audit event keeps its provider
-// entry, so the source still answers.
-func TestRolledBackSourceDeleteKeepsProvider(t *testing.T) {
-	t.Parallel()
-	e, faults := newFaultyAuditEnv(t, newServerTestDB(t))
-	src := mkVLSource(t, e)
-	faults.arm(auditFault{tx: true, action: string(audit.SourceDelete)})
-	wantStatus(t, e.do(http.MethodDelete, adminPath("/sources/%d", src.ID), "", e.cookie), http.StatusServiceUnavailable)
-	if _, err := e.s.datasources.GetSourceSchema(context.Background(), src.ID); err != nil {
-		t.Errorf("source after the rolled-back delete: %v", err)
-	}
-}

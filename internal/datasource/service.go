@@ -48,6 +48,7 @@ type Service struct {
 	activitySlots  chan struct{}
 	advisorRuns    singleflight.Group
 	advisorSlots   chan struct{}
+	published      *sourcePublisher
 }
 
 type Capability string
@@ -86,6 +87,7 @@ func NewService(db store.Store, log *slog.Logger) *Service {
 		activities:    make(map[models.SourceID]activityCacheEntry),
 		activitySlots: make(chan struct{}, 2),
 		advisorSlots:  make(chan struct{}, schemaAdvisorMaxRuns),
+		published:     newSourcePublisher(),
 	}
 }
 
@@ -121,10 +123,10 @@ func (s *Service) InitializeSource(ctx context.Context, source *models.Source) e
 }
 
 // CreateSource stores the source from req and adds it to its provider. The
-// row, the provider entry and record, when set, share one transaction: a
-// failure in any of them, the audit event included, leaves neither the row
-// nor the entry. The provider entry is built from the request alone, with
-// no backend I/O, so the transaction holds no lock across the network.
+// provider checks the source off-cache first; the row and record, when set,
+// share one transaction; the provider entry is built only after the commit.
+// Nothing the provider does holds the transaction open across the network,
+// and a rolled-back create leaves no entry.
 func (s *Service) CreateSource(ctx context.Context, req *models.CreateSourceRequest, record func(tx store.StoreOps, created *models.Source) error) (*models.Source, error) {
 	if req == nil {
 		return nil, fmt.Errorf("create source request is required")
@@ -139,7 +141,11 @@ func (s *Service) CreateSource(ctx context.Context, req *models.CreateSourceRequ
 	if err != nil {
 		return nil, err
 	}
+	if err := checkCandidate(ctx, provider, source); err != nil {
+		return nil, fmt.Errorf("initialize source: %w", err)
+	}
 
+	var seq uint64
 	err = s.db.WithTx(ctx, func(tx store.StoreOps) error {
 		existingSource, err := tx.GetSourceByIdentityKey(ctx, source.IdentityKey)
 		if err == nil && existingSource != nil {
@@ -151,32 +157,45 @@ func (s *Service) CreateSource(ctx context.Context, req *models.CreateSourceRequ
 		if err := tx.CreateSource(ctx, source); err != nil {
 			return fmt.Errorf("save source configuration: %w", err)
 		}
-		if err := provider.InitializeSource(ctx, source); err != nil {
-			return fmt.Errorf("initialize source: %w", err)
-		}
+		seq = s.published.take(source.ID, true)
 		if record != nil {
 			return record(tx, source)
 		}
 		return nil
 	})
 	if err != nil {
-		// InitializeSource may have cached the connection before a later
-		// step failed; a rolled-back source leaves no live entry.
-		if source.ID != 0 {
-			if rmErr := provider.RemoveSource(source.ID); rmErr != nil {
-				s.log.Warn("failed to remove cached provider entry after rollback",
-					"source_id", source.ID, "error", rmErr)
-			}
-		}
 		return nil, err
 	}
 
+	s.publishSource(ctx, provider, source, seq, reinitEntry)
+	// Enrichment after the commit cannot undo it, so it only logs.
 	if err := s.ApplySourceMetadata(source); err != nil {
-		return nil, err
+		s.log.Warn("failed to apply metadata to a created source", "source_id", source.ID, "error", err)
 	}
-	source.IsConnected = provider.CheckSourceConnectionStatus(ctx, source)
-
+	source.IsConnected = provider.CachedSourceConnectionStatus(source.ID)
 	return source, nil
+}
+
+// publishSource applies a committed write of source to its provider entry,
+// in commit order and on a context the request cannot cancel.
+func (s *Service) publishSource(ctx context.Context, provider Provider, source *models.Source, seq uint64, action publishAction) {
+	pubCtx := publicationContext(ctx)
+	apply := func() {
+		if err := provider.RemoveSource(source.ID); err != nil {
+			s.log.Debug("failed to remove the previous datasource connection", "source_id", source.ID, "error", err)
+		}
+		// A failed initialization leaves the entry disconnected, as a
+		// failed connection at startup does; the health checker retries.
+		if err := provider.InitializeSource(pubCtx, source); err != nil {
+			s.log.Warn("datasource connection not established after save", "source_id", source.ID, "error", err)
+		}
+	}
+	evict := func() {
+		if err := provider.RemoveSource(source.ID); err != nil {
+			s.log.Warn("failed to remove datasource connection after delete", "source_id", source.ID, "error", err)
+		}
+	}
+	s.published.publish(source.ID, seq, action, apply, evict)
 }
 
 func (s *Service) ValidateConnection(ctx context.Context, req *models.ValidateConnectionRequest) (*models.ConnectionValidationResult, error) {
