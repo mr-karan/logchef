@@ -286,35 +286,15 @@ func (g *LogsQLGenerator) visitLogical(node *LogicalNode) (string, *ParseError) 
 }
 
 func (g *LogsQLGenerator) visitGroup(node *GroupNode) (string, *ParseError) {
-	if len(node.Children) == 0 {
-		return "", nil
+	child, err := node.condition()
+	if err != nil {
+		return "", err
 	}
-	if len(node.Children) == 1 {
-		part, err := g.visit(node.Children[0])
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("(%s)", part), nil
+	part, err := g.visit(child)
+	if err != nil {
+		return "", err
 	}
-
-	parts := make([]string, 0, len(node.Children))
-	for _, child := range node.Children {
-		if child == nil {
-			return "", &ParseError{Code: ErrUnsupportedFeature, Message: "group contains a nil child"}
-		}
-		part, err := g.visit(child)
-		if err != nil {
-			return "", err
-		}
-		if strings.TrimSpace(part) == "" {
-			return "", &ParseError{Code: ErrUnsupportedFeature, Message: "group contains an empty child"}
-		}
-		parts = append(parts, part)
-	}
-	if len(parts) == 0 {
-		return "", nil
-	}
-	return fmt.Sprintf("(%s)", strings.Join(parts, " AND ")), nil
+	return "(" + part + ")", nil
 }
 
 func (g *LogsQLGenerator) visitExpression(node *ExpressionNode) (string, *ParseError) {

@@ -202,32 +202,14 @@ func (g *SQLGenerator) visitLogical(node *LogicalNode) (string, *ParseError) {
 	return strings.Join(wrapped, fmt.Sprintf(" %s ", node.Operator)), nil
 }
 
+// visitGroup renders the group's condition bare: visitLogical already wraps
+// every operand in parentheses.
 func (g *SQLGenerator) visitGroup(node *GroupNode) (string, *ParseError) {
-	if len(node.Children) == 0 {
-		return "", &ParseError{Code: ErrUnsupportedFeature, Message: "group has no children"}
+	child, err := node.condition()
+	if err != nil {
+		return "", err
 	}
-
-	if len(node.Children) == 1 {
-		if node.Children[0] == nil {
-			return "", &ParseError{Code: ErrUnsupportedFeature, Message: "group contains a nil child"}
-		}
-		return g.visit(node.Children[0])
-	}
-
-	// Handle multiple expressions in a group - default to AND
-	var conditions []string
-	for _, child := range node.Children {
-		sql, err := g.visit(child)
-		if err != nil {
-			return "", err
-		}
-		if sql == "" {
-			return "", &ParseError{Code: ErrUnsupportedFeature, Message: "group contains an empty child"}
-		}
-		conditions = append(conditions, sql)
-	}
-
-	return fmt.Sprintf("(%s)", strings.Join(conditions, " AND ")), nil
+	return g.visit(child)
 }
 
 func (g *SQLGenerator) formatValue(value any) string {

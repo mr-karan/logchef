@@ -237,9 +237,9 @@ func flattenAnd(node ASTNode) []ASTNode {
 	case nil:
 		return nil
 	case *GroupNode:
-		if len(n.Children) == 1 {
-			if inner, ok := n.Children[0].(*LogicalNode); !ok || inner.Operator == BoolAnd {
-				return flattenAnd(n.Children[0])
+		if child, err := n.condition(); err == nil {
+			if inner, ok := child.(*LogicalNode); !ok || inner.Operator == BoolAnd {
+				return flattenAnd(child)
 			}
 		}
 	case *LogicalNode:
@@ -257,10 +257,14 @@ func flattenAnd(node ASTNode) []ASTNode {
 func unwrapGroups(node ASTNode) ASTNode {
 	for {
 		group, ok := node.(*GroupNode)
-		if !ok || len(group.Children) != 1 {
+		if !ok {
 			return node
 		}
-		node = group.Children[0]
+		child, err := group.condition()
+		if err != nil {
+			return node
+		}
+		node = child
 	}
 }
 
@@ -386,15 +390,15 @@ func (q *logQLQuery) labelFilter(node ASTNode) (string, *ParseError) {
 	case *ExpressionNode:
 		return q.labelComparison(n)
 	case *GroupNode:
-		parts := make([]string, 0, len(n.Children))
-		for _, child := range n.Children {
-			part, err := q.labelFilter(child)
-			if err != nil {
-				return "", err
-			}
-			parts = append(parts, part)
+		child, err := n.condition()
+		if err != nil {
+			return "", err
 		}
-		return "(" + strings.Join(parts, " and ") + ")", nil
+		part, err := q.labelFilter(child)
+		if err != nil {
+			return "", err
+		}
+		return "(" + part + ")", nil
 	case *LogicalNode:
 		children := n.Children
 		if n.Operator == BoolOr {

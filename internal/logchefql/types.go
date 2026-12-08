@@ -98,6 +98,15 @@ type GroupNode struct {
 
 func (g *GroupNode) nodeType() string { return "group" }
 
+// condition returns the group's only child. The grammar builds every group
+// with exactly one child (convertTerm), so any other shape is a hand-built AST.
+func (g *GroupNode) condition() (ASTNode, *ParseError) {
+	if len(g.Children) != 1 || g.Children[0] == nil {
+		return nil, &ParseError{Code: ErrUnsupportedFeature, Message: "group must contain exactly one condition"}
+	}
+	return g.Children[0], nil
+}
+
 // QueryNode represents the top-level query with an optional WHERE and one
 // optional pipe: a field selection or an aggregation, never both.
 type QueryNode struct {
