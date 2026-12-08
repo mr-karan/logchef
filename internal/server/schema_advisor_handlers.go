@@ -9,6 +9,7 @@ import (
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/datasource"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -75,11 +76,14 @@ func (s *Server) handleSetSchemaAdviceSchedule(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Request body must be {\"enabled\": true or false}", models.ValidationErrorType)
 	}
 	p := principalFromLocals(c)
-	before, err := core.SetSchemaAdviceSchedule(c.Context(), s.store, s.datasources, p, sourceID, *req.Enabled)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, err = core.SetSchemaAdviceSchedule(c.Context(), s.store, s.datasources, p, sourceID, *req.Enabled, func(tx store.StoreOps, before bool) error {
+		auditSet(c, audit.SourceIDTarget(sourceID), audit.SchemaAdvisorScheduleFields(before), audit.SchemaAdvisorScheduleFields(*req.Enabled))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendSchemaAdviceError(c, p, sourceID, err)
 	}
-	auditSet(c, audit.SourceIDTarget(sourceID), audit.SchemaAdvisorScheduleFields(before), audit.SchemaAdvisorScheduleFields(*req.Enabled))
 	return SendSuccess(c, fiber.StatusOK, req)
 }
 
@@ -102,17 +106,21 @@ func (s *Server) handleDismissSchemaFinding(c fiber.Ctx) error {
 		}
 	}
 	p := principalFromLocals(c)
-	before, after, rule, err := core.DismissSchemaFinding(c.Context(), s.store, s.datasources, p, sourceID, c.Params("findingID"), req.Reason)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, after, _, err := core.DismissSchemaFinding(c.Context(), s.store, s.datasources, p, sourceID, c.Params("findingID"), req.Reason,
+		func(tx store.StoreOps, before, after *models.SchemaAdvisorDismissal, rule string) error {
+			var beforeFields *audit.Fields
+			if before != nil {
+				beforeFields = audit.SchemaAdvisorDismissalFields(before)
+			}
+			auditSet(c, audit.SourceIDTarget(sourceID), beforeFields, audit.SchemaAdvisorDismissalFields(after))
+			auditDetail(c, "finding_id", after.FindingID)
+			auditDetail(c, "rule", rule)
+			return w.record(tx)
+		})
+	if err := w.done(err); err != nil {
 		return s.sendSchemaAdviceError(c, p, sourceID, err)
 	}
-	var beforeFields *audit.Fields
-	if before != nil {
-		beforeFields = audit.SchemaAdvisorDismissalFields(before)
-	}
-	auditSet(c, audit.SourceIDTarget(sourceID), beforeFields, audit.SchemaAdvisorDismissalFields(after))
-	auditDetail(c, "finding_id", after.FindingID)
-	auditDetail(c, "rule", rule)
 	return SendSuccess(c, fiber.StatusOK, after)
 }
 
@@ -124,12 +132,15 @@ func (s *Server) handleRestoreSchemaFinding(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid source ID", models.ValidationErrorType)
 	}
 	p := principalFromLocals(c)
-	dismissal, err := core.RestoreSchemaFinding(c.Context(), s.store, s.datasources, p, sourceID, c.Params("findingID"))
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusNoContent)
+	_, err = core.RestoreSchemaFinding(c.Context(), s.store, s.datasources, p, sourceID, c.Params("findingID"), func(tx store.StoreOps, dismissal *models.SchemaAdvisorDismissal) error {
+		auditSet(c, audit.SourceIDTarget(sourceID), audit.SchemaAdvisorDismissalFields(dismissal), nil)
+		auditDetail(c, "finding_id", dismissal.FindingID)
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendSchemaAdviceError(c, p, sourceID, err)
 	}
-	auditSet(c, audit.SourceIDTarget(sourceID), audit.SchemaAdvisorDismissalFields(dismissal), nil)
-	auditDetail(c, "finding_id", dismissal.FindingID)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 

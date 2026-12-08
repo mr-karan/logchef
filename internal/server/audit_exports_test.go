@@ -21,7 +21,6 @@ import (
 	"github.com/mr-karan/logchef/internal/clickhouse"
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/store"
-	"github.com/mr-karan/logchef/internal/store/sqlite"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -111,7 +110,7 @@ func (o jobSpyOps) CreateExportJob(ctx context.Context, job *models.ExportJob) e
 func TestAuditExportsFailClosed(t *testing.T) {
 	var spy *jobSpyStore
 	e := newExportAuditEnv(t,
-		withAuditStore(func(db *sqlite.DB) store.Store {
+		withAuditStore(func(db store.Store) store.Store {
 			spy = &jobSpyStore{auditDownStore: auditDownStore{Store: db}}
 			return spy
 		}),

@@ -165,8 +165,11 @@ func storeSchemaReport(ctx context.Context, db store.Store, stored *models.Store
 // DismissSchemaFinding dismisses a finding of the source's stored report, or
 // replaces the reason of its dismissal. It returns the dismissal it
 // replaced (nil for a new one), the new dismissal and the finding's rule.
-// The principal must be a global admin and hold sources:write.
-func DismissSchemaFinding(ctx context.Context, db store.Store, ds *datasource.Service, p access.Principal, sourceID models.SourceID, findingID, reason string) (before, after *models.SchemaAdvisorDismissal, rule string, err error) {
+// The principal must be a global admin and hold sources:write. record, when
+// set, runs last in the transaction with the same results.
+func DismissSchemaFinding(ctx context.Context, db store.Store, ds *datasource.Service, p access.Principal, sourceID models.SourceID, findingID, reason string,
+	record func(tx store.StoreOps, before, after *models.SchemaAdvisorDismissal, rule string) error,
+) (before, after *models.SchemaAdvisorDismissal, rule string, err error) {
 	if err := requireSchemaDismissalAccess(p, findingID); err != nil {
 		return nil, nil, "", err
 	}
@@ -201,7 +204,13 @@ func DismissSchemaFinding(ctx context.Context, db store.Store, ds *datasource.Se
 			DismissedBy: &p.User.ID,
 			DismissedAt: time.Now().UTC(),
 		}
-		return tx.UpsertSchemaAdvisorDismissal(ctx, after)
+		if err := tx.UpsertSchemaAdvisorDismissal(ctx, after); err != nil {
+			return err
+		}
+		if record != nil {
+			return record(tx, before, after, rule)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, nil, "", err
@@ -211,8 +220,11 @@ func DismissSchemaFinding(ctx context.Context, db store.Store, ds *datasource.Se
 
 // RestoreSchemaFinding deletes the dismissal of a finding and returns it. A
 // finding that is not dismissed is ErrSchemaFindingNotFound. The principal
-// must be a global admin and hold sources:write.
-func RestoreSchemaFinding(ctx context.Context, db store.Store, ds *datasource.Service, p access.Principal, sourceID models.SourceID, findingID string) (*models.SchemaAdvisorDismissal, error) {
+// must be a global admin and hold sources:write. record, when set, runs last
+// in the transaction with the deleted dismissal.
+func RestoreSchemaFinding(ctx context.Context, db store.Store, ds *datasource.Service, p access.Principal, sourceID models.SourceID, findingID string,
+	record func(tx store.StoreOps, dismissal *models.SchemaAdvisorDismissal) error,
+) (*models.SchemaAdvisorDismissal, error) {
 	if err := requireSchemaDismissalAccess(p, findingID); err != nil {
 		return nil, err
 	}
@@ -225,7 +237,13 @@ func RestoreSchemaFinding(ctx context.Context, db store.Store, ds *datasource.Se
 		if dismissal, err = tx.GetSchemaAdvisorDismissal(ctx, sourceID, findingID); err != nil {
 			return err
 		}
-		return tx.DeleteSchemaAdvisorDismissal(ctx, sourceID, findingID)
+		if err := tx.DeleteSchemaAdvisorDismissal(ctx, sourceID, findingID); err != nil {
+			return err
+		}
+		if record != nil {
+			return record(tx, dismissal)
+		}
+		return nil
 	})
 	if errors.Is(err, models.ErrNotFound) {
 		return nil, ErrSchemaFindingNotFound

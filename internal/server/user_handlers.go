@@ -86,6 +86,13 @@ func (s *Server) loadHumanUser(c fiber.Ctx) (*models.User, bool) {
 	return user, true
 }
 
+// Audit failure messages that predate the shared one.
+const (
+	msgUserAuditFailed = "Audit log unavailable: no user was created"
+	// #nosec G101 -- an error message, not a credential
+	msgTokenAuditFailed = "Audit log unavailable: no token was created"
+)
+
 // handleCreateUser creates a new user in the system.
 // URL: POST /api/v1/admin/users
 // Requires: Admin privileges (requireAdmin middleware). With a password, an
@@ -113,12 +120,21 @@ func (s *Server) handleCreateUser(c fiber.Ctx) error {
 	if req.Password != "" {
 		return s.createUserWithPassword(c, principal, req.Email, req.FullName, models.UserRole(req.Role), models.UserStatus(req.Status), req.Password)
 	}
-	user, err := core.CreateUser(c.Context(), s.store, s.log, principal, req.Email, req.FullName, models.UserRole(req.Role), models.UserStatus(req.Status))
+	var user *models.User
+	err := s.auditedTx(c, fiber.StatusCreated, func(tx store.StoreOps) error {
+		var err error
+		if user, err = core.CreateUser(c.Context(), tx, s.log, principal, req.Email, req.FullName, models.UserRole(req.Role), models.UserStatus(req.Status)); err != nil {
+			return err
+		}
+		auditSet(c, audit.UserTarget(user), nil, audit.UserFields(user))
+		return nil
+	})
 	if err != nil {
+		if audit.IsError(err) {
+			return sendAuditFailure(c, msgUserAuditFailed)
+		}
 		return s.sendCreateUserError(c, principal, req.Email, err)
 	}
-
-	auditSet(c, audit.UserTarget(user), nil, audit.UserFields(user))
 	return SendSuccess(c, fiber.StatusCreated, user)
 }
 
@@ -149,22 +165,21 @@ func (s *Server) createUserWithPassword(c fiber.Ctx, principal access.Principal,
 		return nil
 	}
 
-	rec := &passwordEventRecorder{s: s, c: c, status: fiber.StatusCreated}
+	w := s.beginAuditedWrite(c, fiber.StatusCreated)
 	user, err := core.CreateUserWithPassword(c.Context(), s.store, s.log, principal, email, fullName, role, status, hash, s.guardConfigLocalAdmin,
-		rec.record(func(created *models.User) {
+		passwordEvent(w, func(created *models.User) {
 			auditSet(c, audit.UserTarget(created), nil, audit.UserFields(created))
 			auditDetail(c, "local_login", true)
 		}))
-	if err != nil {
-		if rec.failed(err) {
-			return SendError(c, fiber.StatusServiceUnavailable, "Audit log unavailable: no user was created")
+	if err := w.done(err); err != nil {
+		if audit.IsError(err) {
+			return sendAuditFailure(c, msgUserAuditFailed)
 		}
 		if ok, handled := s.sendPasswordWriteError(c, principal, err); ok {
 			return handled
 		}
 		return s.sendCreateUserError(c, principal, email, err)
 	}
-	rec.publish(c.Context())
 	return SendSuccess(c, fiber.StatusCreated, user)
 }
 
@@ -398,8 +413,8 @@ func (s *Server) handleCreateAPIToken(c fiber.Ctx) error {
 		if valErr, ok := errors.AsType[*core.ValidationError](err); ok {
 			return SendError(c, fiber.StatusBadRequest, valErr.Error())
 		}
-		if errors.Is(err, errAuditUnavailable) {
-			return SendError(c, fiber.StatusServiceUnavailable, "Audit log unavailable: no token was created")
+		if audit.IsError(err) {
+			return sendAuditFailure(c, msgTokenAuditFailed)
 		}
 
 		s.log.Error("failed to create API token", "error", err, "user_id", user.ID)
@@ -408,43 +423,21 @@ func (s *Server) handleCreateAPIToken(c fiber.Ctx) error {
 	return SendSuccess(c, fiber.StatusCreated, response)
 }
 
-// errAuditUnavailable means the api_token.create event could not be stored,
-// so the token was not created.
-var errAuditUnavailable = errors.New("audit event not stored")
-
 // createAPITokenWithEvent creates a token for ownerID and its api_token.create
 // event in one transaction: no token exists without a stored event (RFC 0009,
 // "When an audit write fails"). The handler stages any detail before the call.
 func (s *Server) createAPITokenWithEvent(c fiber.Ctx, ownerID models.UserID, req models.CreateAPITokenRequest) (*models.CreateAPITokenResponse, error) {
-	ctx := c.Context()
-	var (
-		response *models.CreateAPITokenResponse
-		batch    *audit.Batch
-		auditErr error
-	)
-	err := s.store.WithTx(ctx, func(tx store.StoreOps) error {
+	var response *models.CreateAPITokenResponse
+	err := s.auditedTx(c, fiber.StatusCreated, func(tx store.StoreOps) error {
 		var err error
-		response, err = core.CreateAPIToken(ctx, tx, s.log, &s.config.Auth, ownerID, req.Name, req.ExpiresAt, req.Scopes)
+		response, err = core.CreateAPIToken(c.Context(), tx, s.log, &s.config.Auth, ownerID, req.Name, req.ExpiresAt, req.Scopes)
 		if err != nil {
 			return err
 		}
 		auditSet(c, audit.APITokenTarget(response.APIToken), nil, audit.APITokenFields(response.APIToken))
-		batch = s.audit.Batch(tx)
-		auditErr = s.addRouteEvent(ctx, c, batch, fiber.StatusCreated)
-		return auditErr
+		return nil
 	})
-	if err != nil {
-		if auditErr != nil {
-			s.log.Error("api token not created: audit event not stored", "error", auditErr, "user_id", ownerID)
-			clearAuditFields(c)
-			return nil, errAuditUnavailable
-		}
-		clearAuditFields(c)
-		return nil, err
-	}
-	batch.Publish(ctx)
-	markAuditRecorded(c)
-	return response, nil
+	return response, err
 }
 
 func authorizeAPITokenCreation(c fiber.Ctx, req models.CreateAPITokenRequest) error {
@@ -598,8 +591,8 @@ func (s *Server) handleCreateServiceAccountToken(c fiber.Ctx) error {
 		if valErr, ok := errors.AsType[*core.ValidationError](err); ok {
 			return SendError(c, fiber.StatusBadRequest, valErr.Error())
 		}
-		if errors.Is(err, errAuditUnavailable) {
-			return SendError(c, fiber.StatusServiceUnavailable, "Audit log unavailable: no token was created")
+		if audit.IsError(err) {
+			return sendAuditFailure(c, msgTokenAuditFailed)
 		}
 		s.log.Error("failed to create service account token", "error", err, "user_id", account.ID)
 		return SendError(c, fiber.StatusInternalServerError, "Error creating service account token")

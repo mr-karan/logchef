@@ -13,7 +13,6 @@ import (
 
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/store"
-	"github.com/mr-karan/logchef/internal/store/sqlite"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -212,7 +211,7 @@ func (auditDownOps) InsertAuditEvent(context.Context, *models.AuditEvent) error 
 func TestAuditTokenCreationFailsClosed(t *testing.T) {
 	t.Parallel()
 	e := newAuditRouteEnv(t,
-		withAuditStore(func(db *sqlite.DB) store.Store { return auditDownStore{Store: db} }),
+		withAuditStore(func(db store.Store) store.Store { return auditDownStore{Store: db} }),
 		withAuditLogLines(),
 	)
 	account, err := core.CreateServiceAccount(context.Background(), e.db, e.s.log, "audit-bot")

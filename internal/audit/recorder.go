@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -26,6 +27,9 @@ type Options struct {
 	// DemoReadOnly skips the table and writes the log line only: a read-only
 	// demo shares one login and refuses changes anyway.
 	DemoReadOnly bool
+	// Inspect, when set, sees every event the recorder builds, before it is
+	// stored. Tests use it to check events that a transaction inserts.
+	Inspect func(models.AuditEvent)
 }
 
 // Recorder writes audit events to the metadata store and to the log stream.
@@ -34,6 +38,7 @@ type Recorder struct {
 	log       *slog.Logger
 	logEvents bool
 	demo      bool
+	inspect   func(models.AuditEvent)
 	now       func() time.Time
 }
 
@@ -44,6 +49,7 @@ func New(opts Options) *Recorder {
 		log:       opts.Logger,
 		logEvents: opts.LogEvents,
 		demo:      opts.DemoReadOnly,
+		inspect:   opts.Inspect,
 		now:       time.Now,
 	}
 }
@@ -60,7 +66,7 @@ func (r *Recorder) build(e Event) (models.AuditEvent, error) {
 	}
 	enc := encodeEvent(e)
 	metrics.RecordAuditRedactions(enc.redactions)
-	return models.AuditEvent{
+	ev := models.AuditEvent{
 		ID:           id.String(),
 		OccurredAt:   r.now(),
 		Action:       string(e.Action),
@@ -84,7 +90,11 @@ func (r *Recorder) build(e Event) (models.AuditEvent, error) {
 		Status:       e.Request.Status,
 		Changes:      enc.changes,
 		Detail:       enc.detail,
-	}, nil
+	}
+	if r.inspect != nil {
+		r.inspect(ev)
+	}
+	return ev, nil
 }
 
 func truncateBytes(s string, n int) string {
@@ -177,18 +187,40 @@ type Batch struct {
 	pending []models.AuditEvent
 }
 
-// Add inserts the event through the transaction. Return its error from the
-// WithTx callback to abort the transaction.
+// Error is an event that a change must store with it and that could not be
+// built or stored. The change rolls back with it. Err keeps the cause, so
+// errors.Is still sees a database error under it.
+type Error struct {
+	Action Action
+	Err    error
+}
+
+func (e *Error) Error() string {
+	return fmt.Sprintf("audit: store %s event: %v", e.Action, e.Err)
+}
+
+func (e *Error) Unwrap() error { return e.Err }
+
+// IsError reports whether err, or an error it wraps, is an *Error.
+func IsError(err error) bool {
+	_, ok := errors.AsType[*Error](err)
+	return ok
+}
+
+// Add inserts the event through the transaction. Return its error, an
+// *Error, from the WithTx callback to abort the transaction.
 func (b *Batch) Add(ctx context.Context, e Event) error {
 	ev, err := b.r.build(e)
 	if err != nil {
-		return err
+		metrics.RecordAuditEvent("failed")
+		return &Error{Action: e.Action, Err: err}
 	}
 	if !b.r.demo {
 		ctx, cancel := context.WithTimeout(ctx, insertTimeout)
 		defer cancel()
 		if err := b.tx.InsertAuditEvent(ctx, &ev); err != nil {
-			return fmt.Errorf("audit: store %s event: %w", ev.Action, err)
+			metrics.RecordAuditEvent("failed")
+			return &Error{Action: e.Action, Err: err}
 		}
 	}
 	b.pending = append(b.pending, ev)

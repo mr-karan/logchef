@@ -40,8 +40,11 @@ func SchemaAdviceJobKind(db store.Store, ds *datasource.Service) jobs.KindSpec {
 
 // SetSchemaAdviceSchedule turns the weekly refresh of a source's report on
 // or off, and returns whether it was on before. The principal must be a
-// global admin and hold sources:write.
-func SetSchemaAdviceSchedule(ctx context.Context, db store.Store, ds *datasource.Service, p access.Principal, sourceID models.SourceID, enabled bool) (before bool, err error) {
+// global admin and hold sources:write. record, when set, runs last in the
+// transaction with the state it replaced.
+func SetSchemaAdviceSchedule(ctx context.Context, db store.Store, ds *datasource.Service, p access.Principal, sourceID models.SourceID, enabled bool,
+	record func(tx store.StoreOps, before bool) error,
+) (before bool, err error) {
 	if err := p.RequireGlobalAdmin(); err != nil {
 		return false, err
 	}
@@ -56,16 +59,26 @@ func SetSchemaAdviceSchedule(ctx context.Context, db store.Store, ds *datasource
 		if before, err = schemaAdviceScheduled(ctx, tx, sourceID); err != nil {
 			return err
 		}
-		if !enabled {
-			return jobs.Delete(ctx, tx, SchemaAdviceRefreshKind, key)
-		}
-		schedule, err := jobs.Cron(schemaAdviceRefreshCron, "UTC")
-		if err != nil {
+		if err := setSchemaAdviceJob(ctx, tx, key, enabled); err != nil {
 			return err
 		}
-		return jobs.Upsert(ctx, tx, jobs.Spec{Kind: SchemaAdviceRefreshKind, Key: key, Schedule: schedule, Misfire: jobs.RunOnce, Enabled: true})
+		if record != nil {
+			return record(tx, before)
+		}
+		return nil
 	})
 	return before, err
+}
+
+func setSchemaAdviceJob(ctx context.Context, tx store.StoreOps, key string, enabled bool) error {
+	if !enabled {
+		return jobs.Delete(ctx, tx, SchemaAdviceRefreshKind, key)
+	}
+	schedule, err := jobs.Cron(schemaAdviceRefreshCron, "UTC")
+	if err != nil {
+		return err
+	}
+	return jobs.Upsert(ctx, tx, jobs.Spec{Kind: SchemaAdviceRefreshKind, Key: key, Schedule: schedule, Misfire: jobs.RunOnce, Enabled: true})
 }
 
 func schemaAdviceScheduled(ctx context.Context, db store.JobStore, sourceID models.SourceID) (bool, error) {

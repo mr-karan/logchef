@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/url"
 	"reflect"
+	"slices"
 	"time"
 )
 
@@ -46,6 +48,16 @@ type Fields struct {
 // NewFields returns an empty snapshot.
 func NewFields() *Fields {
 	return &Fields{fields: map[string]field{}}
+}
+
+// Clone returns a copy of f, or nil for a nil f.
+func (f *Fields) Clone() *Fields {
+	if f == nil {
+		return nil
+	}
+	c := &Fields{order: slices.Clone(f.order), fields: make(map[string]field, len(f.fields))}
+	maps.Copy(c.fields, f.fields)
+	return c
 }
 
 func (f *Fields) put(key string, v field) *Fields {
