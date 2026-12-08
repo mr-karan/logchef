@@ -458,10 +458,15 @@ func (m *Manager) planOpen(alert *models.Alert, rule Rule, current *models.Alert
 		m.log.Debug("suppressing duplicate alert notification", "alert_id", alert.ID, "group_key", change.GroupKey)
 		if len(silencedBy) == 0 {
 			// The outbox sends a resend's version 2 content only, which has
-			// no version 1 labels or annotations.
+			// no version 1 labels or annotations. A group without a row under
+			// the keep policy reports its last value, not the 0 it compared.
 			entry := *prev
+			value := change.Value
+			if step.instance.Value != nil {
+				value = *step.instance.Value
+			}
 			step.resend = true
-			step.notification = messages().notification(&entry, nil, nil, status, change.Value)
+			step.notification = messages().notification(&entry, nil, nil, status, value)
 		}
 		return step
 	}

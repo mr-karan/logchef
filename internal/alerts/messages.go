@@ -168,36 +168,50 @@ type outbox struct {
 	enqueued     int
 }
 
+// outboxKind says which destinations a notification goes to.
+type outboxKind int
+
+const (
+	// toAll is a notification for every destination of the rule.
+	toAll outboxKind = iota
+	// toResend repeats an announced firing or no-data notification to the
+	// active Alertmanager destinations.
+	toResend
+	// toAlertmanager is a notification for the Alertmanager destinations
+	// only, such as the resolve of a rule's previous labels.
+	toAlertmanager
+)
+
 // add writes the rows of one notification of the episode: one per
 // destination, and one per recipient of an email destination. An address
 // that two active email destinations reach is mailed once. tag tells apart the
 // notifications of one episode, such as the evaluation's eval_seq.
 func (o *outbox) add(ctx context.Context, tx store.StoreOps, n AlertNotification, episode *models.AlertHistoryEntry, tag string) error {
-	return o.enqueue(ctx, tx, n, episode, tag, false)
+	return o.enqueue(ctx, tx, n, episode, tag, toAll)
 }
 
 // resend writes a repeat of the episode's announced firing or no-data
 // notification for the rule's active Alertmanager destinations, which keep
 // an alert only while it is sent again.
 func (o *outbox) resend(ctx context.Context, tx store.StoreOps, n AlertNotification, episode *models.AlertHistoryEntry, tag string) error {
-	return o.enqueue(ctx, tx, n, episode, tag, true)
+	return o.enqueue(ctx, tx, n, episode, tag, toResend)
 }
 
 // takes reports whether destination d gets a notification of event ev. A
 // resend goes to the active Alertmanager destinations only. A resolved
 // notification of a rule that does not notify on resolve still goes to
 // Alertmanager, which would otherwise keep the alert until its validity ends.
-func (o *outbox) takes(d *models.NotificationDestination, ev notify.Event, resend bool) bool {
+func (o *outbox) takes(d *models.NotificationDestination, ev notify.Event, kind outboxKind) bool {
 	switch {
-	case resend:
+	case kind == toResend:
 		return d.Type == models.DestinationTypeAlertmanager && d.IsActive
-	case ev == notify.EventResolved && !o.alert.NotifyOnResolve:
+	case kind == toAlertmanager, ev == notify.EventResolved && !o.alert.NotifyOnResolve:
 		return d.Type == models.DestinationTypeAlertmanager
 	}
 	return true
 }
 
-func (o *outbox) enqueue(ctx context.Context, tx store.StoreOps, n AlertNotification, episode *models.AlertHistoryEntry, tag string, resend bool) error {
+func (o *outbox) enqueue(ctx context.Context, tx store.StoreOps, n AlertNotification, episode *models.AlertHistoryEntry, tag string, kind outboxKind) error {
 	if !o.loaded {
 		destinations, err := tx.ListAlertDestinations(ctx, o.alert.ID)
 		if err != nil {
@@ -223,9 +237,11 @@ func (o *outbox) enqueue(ctx context.Context, tx store.StoreOps, n AlertNotifica
 	msg.DedupKey = IncidentKey(o.alert.ID, episode.GroupKey)
 	msg.EvaluatedAt = o.at
 	producer := DeliveryProducer
-	if resend {
+	if kind != toAll {
 		// Alertmanager reads only the version 2 content.
 		msg.Title, msg.Text, msg.Alert = "", "", nil
+	}
+	if kind == toResend {
 		producer = ResendProducer
 	}
 	ref := DeliveryRef(o.alert.ID, episode.ID)
@@ -242,7 +258,7 @@ func (o *outbox) enqueue(ctx context.Context, tx store.StoreOps, n AlertNotifica
 	var rows []notify.Delivery
 	mailed := make(map[string]struct{})
 	for _, d := range o.destinations {
-		if !o.takes(d, ev, resend) {
+		if !o.takes(d, ev, kind) {
 			continue
 		}
 		if d.Type != models.DestinationTypeEmail {
@@ -268,9 +284,19 @@ func (o *outbox) enqueue(ctx context.Context, tx store.StoreOps, n AlertNotifica
 			rows = append(rows, row(d.ID, recipient))
 		}
 	}
+	if kind == toResend {
+		// A resend replaces the episode's resends that still wait, so a slow
+		// Alertmanager holds back one per group, not one per evaluation.
+		if _, err := tx.SupersedeDeliveries(ctx, ResendProducer, ref, supersededError); err != nil {
+			return fmt.Errorf("failed to supersede the queued resends of episode %d: %w", episode.ID, err)
+		}
+	}
 	o.enqueued += len(rows)
 	return notify.Enqueue(ctx, tx, rows)
 }
+
+// supersededError ends a queued resend that a later one replaced.
+const supersededError = "not sent: a later evaluation's resend replaced it"
 
 func testNotification(description string) AlertNotification {
 	return AlertNotification{
