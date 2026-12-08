@@ -28,6 +28,9 @@ Click on any field name to expand it and see its top values. Each value shows:
 - **Alt/Option+click a value** to exclude it: `field!="value"`
 
 The filter is automatically added to your LogchefQL query, and results update immediately.
+On a VictoriaLogs source in native mode, the sidebar adds a LogsQL filter to
+your LogsQL query instead: `field:="value"` or `NOT field:="value"`. See
+[LogsQL Queries](/guide/logsql-queries/#filters-from-the-table-and-the-sidebar).
 
 ## Field Loading Behavior
 

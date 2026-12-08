@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In the dashboard panel builder, table panel columns can be reordered by
   dragging their chips or with each chip's left and right arrow buttons. The
   order is stored in `visible_columns`, so existing panels are unchanged.
+- On a VictoriaLogs source in native LogsQL mode, the + and − filters on table
+  cells and in the expanded row add LogsQL filters, such as `level:="error"`
+  and `NOT level:="error"`. Before, they did nothing in native mode.
 
 ### Changed
 
@@ -86,6 +89,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Postgres 18, deleting a notification destination that an alert rule
   still uses returns 409 Conflict instead of 500. Postgres 18 reports
   the blocked delete with a different error code.
+- Sidebar filters in native LogsQL mode stay in native mode instead of
+  switching to LogchefQL. On a query with pipes they go before the first pipe
+  outside quoted strings, comments and parentheses, instead of at the first
+  `|`, which could be inside a quoted string. They wrap a top-level `or` in
+  parentheses before adding the filter, and they replace a bare `*`.
 
 ## [2.8.3] - 2026-11-26
 
