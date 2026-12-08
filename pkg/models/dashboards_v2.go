@@ -505,17 +505,6 @@ func dashboardFeaturesOf(blob *dashboardPanelsV2) []string {
 	return features
 }
 
-// DashboardFeatures is the pure function over a valid schema 2 blob that
-// returns the sorted names of the features the blob uses. An upgraded schema 1
-// blob uses none.
-func DashboardFeatures(raw json.RawMessage) ([]string, error) {
-	blob, err := decodeDashboardPanelsV2(raw)
-	if err != nil {
-		return nil, err
-	}
-	return dashboardFeaturesOf(blob), nil
-}
-
 // DashboardPanelsStoredFeatures reads the features list of a schema 2 blob
 // without validating the rest of it, so the write path can refuse a stale
 // client and the read path can detect a feature this server does not know.

@@ -267,42 +267,30 @@ func TestUpdateTeamNameConflict(t *testing.T) {
 	}
 }
 
-// TestUserHasAccessToTeamSourceRequiresBothMembershipAndLink pins the
-// two-part access rule: a user must be a member of the team AND the team
-// must have the source linked. Either alone is not enough.
-func TestUserHasAccessToTeamSourceRequiresBothMembershipAndLink(t *testing.T) {
+// TestTeamHasSourceAccessFollowsTheLink: the team-source check that the
+// team source detail and saved query handlers make is true only while the
+// source is linked to the team.
+func TestTeamHasSourceAccessFollowsTheLink(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	log := discardLogger()
 	ctx := context.Background()
 
-	team, memberID := seedTeamWithMember(t, db, "access-team", "access-member@example.com", models.TeamRoleMember)
+	team, _ := seedTeamWithMember(t, db, "access-team", "access-member@example.com", models.TeamRoleMember)
 	src := newTestSource(t, db, "access-src")
-	nonMember := newTestUser(t, db, "access-nonmember@example.com", "Non Member")
+	other := newTestSource(t, db, "access-other")
 
-	// Team member, but source not yet linked to the team: no access.
-	has, err := UserHasAccessToTeamSource(ctx, db, log, memberID, team, src.ID)
-	if err != nil {
-		t.Fatalf("UserHasAccessToTeamSource: %v", err)
+	if has, err := TeamHasSourceAccess(ctx, db, team, src.ID); err != nil || has {
+		t.Fatalf("before the link: TeamHasSourceAccess = %v, %v; want false", has, err)
 	}
-	if has {
-		t.Error("member should not have access before the source is linked")
-	}
-
 	if _, err := AddTeamSource(ctx, db, log, access.SystemPrincipal(), team, src.ID); err != nil {
 		t.Fatalf("AddTeamSource: %v", err)
 	}
-
-	// Now the member has access...
-	has, err = UserHasAccessToTeamSource(ctx, db, log, memberID, team, src.ID)
-	if err != nil || !has {
-		t.Errorf("UserHasAccessToTeamSource(member, linked) = %v / %v, want true", has, err)
+	if has, err := TeamHasSourceAccess(ctx, db, team, src.ID); err != nil || !has {
+		t.Errorf("linked source: TeamHasSourceAccess = %v, %v; want true", has, err)
 	}
-	// ...but a non-member of the team still doesn't, even though the source
-	// is linked to the team.
-	has, err = UserHasAccessToTeamSource(ctx, db, log, nonMember.ID, team, src.ID)
-	if err != nil || has {
-		t.Errorf("UserHasAccessToTeamSource(non-member, linked) = %v / %v, want false", has, err)
+	if has, err := TeamHasSourceAccess(ctx, db, team, other.ID); err != nil || has {
+		t.Errorf("unlinked source: TeamHasSourceAccess = %v, %v; want false", has, err)
 	}
 }
 

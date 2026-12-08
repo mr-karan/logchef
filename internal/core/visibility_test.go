@@ -68,13 +68,12 @@ func TestVisibilityForPrincipal(t *testing.T) {
 			if !tc.visible && !errors.Is(err, ErrAlertNotFound) {
 				t.Fatalf("GetAlertForPrincipal error = %v, want ErrAlertNotFound", err)
 			}
-
-			history, err := ListAlertHistoryForPrincipal(ctx, db, log, p, alert.ID, 10)
-			if tc.visible && (err != nil || history == nil) {
-				t.Fatalf("ListAlertHistoryForPrincipal = %v, %v", history, err)
-			}
-			if !tc.visible && !errors.Is(err, ErrAlertNotFound) {
-				t.Fatalf("ListAlertHistoryForPrincipal error = %v, want ErrAlertNotFound", err)
+			// The history route and the MCP history tool list an alert's
+			// history only after GetAlertForPrincipal returned it.
+			if tc.visible {
+				if history, err := ListAlertHistory(ctx, db, gotAlert.ID, 10); err != nil || history == nil {
+					t.Fatalf("ListAlertHistory = %v, %v", history, err)
+				}
 			}
 
 			alerts, err := ListAlertsBySourceForPrincipal(ctx, db, p, src.ID)

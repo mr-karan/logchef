@@ -707,11 +707,11 @@ func TestDashboardFeatures(t *testing.T) {
 		"schema 2 chart":    v2Blob(v2Layout, v2ChartPanel),
 		"schema 2 table":    v2Blob(v2Layout, v2TablePanel),
 	} {
-		got, err := DashboardFeatures(blob)
+		canonical, err := CanonicalDashboardPanels(blob)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if len(got) != 0 || got == nil {
+		if got := DashboardPanelsStoredFeatures(canonical); len(got) != 0 || got == nil {
 			t.Fatalf("%s: features = %v, want an empty list", name, got)
 		}
 	}
@@ -1134,9 +1134,9 @@ func TestDashboardResultFrames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	features, err := DashboardFeatures(canonical)
-	if err != nil || !slices.Equal(features, []string{"formats", "result_frames"}) {
-		t.Fatalf("features %v: %v", features, err)
+	features := DashboardPanelsStoredFeatures(canonical)
+	if !slices.Equal(features, []string{"formats", "result_frames"}) {
+		t.Fatalf("features %v", features)
 	}
 	for _, replacement := range [][2]string{{`"last"`, `"median"`}, {`"confirmed"`, `"guessed"`}, {`"decimals":2`, `"decimals":11`}, {`"scale":1e-7`, `"scale":0`}, {`"suffix":" Cr"`, `"suffix":"12345678901234567"`}, {`"kind":"number"`, `"kind":"numeric"`}, {`"value":"n"`, `"value":""`}} {
 		if err := ValidateDashboardPanels(json.RawMessage(strings.Replace(string(raw), replacement[0], replacement[1], 1))); err == nil {
@@ -1155,9 +1155,9 @@ func TestDashboardEmptyColumnKindsKeepFeature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	features, err := DashboardFeatures(canonical)
-	if err != nil || !slices.Equal(features, []string{"result_frames"}) {
-		t.Fatalf("features %v: %v; blob %s", features, err, canonical)
+	features := DashboardPanelsStoredFeatures(canonical)
+	if !slices.Equal(features, []string{"result_frames"}) {
+		t.Fatalf("features %v; blob %s", features, canonical)
 	}
 	if !slices.Equal(features, DashboardPanelsStoredFeatures(canonical)) {
 		t.Fatalf("stored features disagree with canonical blob %s", canonical)
@@ -1180,9 +1180,9 @@ func TestDashboardResultFrameFeatureTriggers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			features, err := DashboardFeatures(canonical)
-			if err != nil || !slices.Equal(features, tc.features) {
-				t.Fatalf("features %v: %v; blob %s", features, err, canonical)
+			features := DashboardPanelsStoredFeatures(canonical)
+			if !slices.Equal(features, tc.features) {
+				t.Fatalf("features %v; blob %s", features, canonical)
 			}
 			again, err := CanonicalDashboardPanels(canonical)
 			if err != nil || !bytes.Equal(canonical, again) {
@@ -1197,9 +1197,9 @@ func TestDashboardResultFrameFeatureTriggers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			features, err := DashboardFeatures(canonical)
-			if err != nil || !slices.Equal(features, []string{"result_frames"}) {
-				t.Fatalf("features %v: %v; blob %s", features, err, canonical)
+			features := DashboardPanelsStoredFeatures(canonical)
+			if !slices.Equal(features, []string{"result_frames"}) {
+				t.Fatalf("features %v; blob %s", features, canonical)
 			}
 		})
 	}
@@ -1218,9 +1218,9 @@ func TestDashboardResultCharts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		features, err := DashboardFeatures(canonical)
-		if err != nil || !slices.Contains(features, "result_charts") {
-			t.Fatalf("features %v: %v", features, err)
+		features := DashboardPanelsStoredFeatures(canonical)
+		if !slices.Contains(features, "result_charts") {
+			t.Fatalf("features %v", features)
 		}
 		for _, future := range []string{`"combine":"sum"`} {
 			bad := strings.Replace(string(raw), `"type":`, future+`,"type":`, 1)
@@ -1263,9 +1263,9 @@ func TestDashboardCountChartFormats(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", viz, err)
 		}
-		features, err := DashboardFeatures(canonical)
-		if err != nil || !slices.Contains(features, "result_charts") {
-			t.Fatalf("%s features %v: %v", viz, features, err)
+		features := DashboardPanelsStoredFeatures(canonical)
+		if !slices.Contains(features, "result_charts") {
+			t.Fatalf("%s features %v", viz, features)
 		}
 	}
 }
@@ -1277,9 +1277,9 @@ func TestDashboardStatCompare(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		features, err := DashboardFeatures(canonical)
-		if err != nil || !slices.Contains(features, "stat_compare") {
-			t.Fatalf("features %v: %v", features, err)
+		features := DashboardPanelsStoredFeatures(canonical)
+		if !slices.Contains(features, "stat_compare") {
+			t.Fatalf("features %v", features)
 		}
 	}
 	for _, viz := range []string{
@@ -1339,9 +1339,9 @@ func TestDashboardPanelTime(t *testing.T) {
 			if err != nil {
 				t.Fatalf("a valid blob was refused: %v", err)
 			}
-			features, err := DashboardFeatures(canonical)
-			if err != nil || slices.Contains(features, "panel_time") != tc.uses {
-				t.Fatalf("features %v error %v, want panel_time = %v", features, err, tc.uses)
+			features := DashboardPanelsStoredFeatures(canonical)
+			if slices.Contains(features, "panel_time") != tc.uses {
+				t.Fatalf("features %v, want panel_time = %v", features, tc.uses)
 			}
 			again, err := CanonicalDashboardPanels(canonical)
 			if err != nil || string(again) != string(canonical) {

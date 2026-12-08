@@ -44,11 +44,11 @@ func TestSetupSkillDashboardExample(t *testing.T) {
 			t.Errorf("%s declares %q, which this server does not know", DashboardFeaturesHeader, name)
 		}
 	}
-	used, err := DashboardFeatures(req.Panels)
+	canonical, err := CanonicalDashboardPanels(req.Panels)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range used {
+	for _, name := range DashboardPanelsStoredFeatures(canonical) {
 		if !client.Supports(name) {
 			t.Errorf("the dashboard body uses %q, which %s %q does not declare", name, DashboardFeaturesHeader, features)
 		}
