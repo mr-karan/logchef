@@ -102,9 +102,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change back. A provisioning run is rolled back whole; the next start
   reconciles again. A changed `auth.local.admin_password` now records
   `user_password.set`.
-- A source update answers 409 when the source changed while the update was
-  being prepared. Deleting a source drops its connection only after the
-  delete commits.
+- A source update answers 409 when another change to the same source was
+  saved after the update read it, even within the same second.
+- A source's connection now changes only after its create, update or
+  delete commits, and VictoriaLogs and Loki run their health check before
+  the save instead of while it holds the database. A connection that still
+  fails after the save leaves the source disconnected, as at startup,
+  instead of undoing the save.
 - `logchef_audit_invariant_violations_total` counts a configuration change
   that succeeded without storing its event. See
   [When an audit write fails](https://logchef.app/operations/audit-log/#when-an-audit-write-fails).

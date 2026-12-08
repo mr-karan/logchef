@@ -432,7 +432,7 @@ milliseconds apart can sort out of order under clock skew.
 
 | Metric | Meaning |
 |--------|---------|
-| `logchef_audit_events_total{result}` | Events by result: `stored`, `failed` (the insert failed; the log line has the event), `limited` (the failed sign-in bound kept it out of the table) or `dropped` (a full query queue lost a `query.run` event, which has no log line either) |
+| `logchef_audit_events_total{result}` | Events by result: `stored`, `failed` (the event could not be stored: an event recorded after its change is still in the `audit` log line, and a change that stores its event in its own transaction rolled back), `limited` (the failed sign-in bound kept it out of the table) or `dropped` (a full query queue lost a `query.run` event, which has no log line either) |
 | `logchef_audit_redactions_total` | Values the serializer replaced with `[redacted]` |
 | `logchef_audit_unstaged_total` | Events whose handler staged no target or fields. Above zero means a code path is missing its audit fields |
 | `logchef_audit_invariant_violations_total` | Changes on a fail-closed route that succeeded without storing their event in the change's transaction. Above zero is a bug; the server logs each one |
