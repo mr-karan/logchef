@@ -131,7 +131,7 @@ func (e *reportEnv) input() *ReportInput {
 
 func (e *reportEnv) create() *models.Report {
 	e.t.Helper()
-	r, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), e.input())
+	r, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), e.input(), nil)
 	if err != nil {
 		e.t.Fatalf("CreateReport: %v", err)
 	}
@@ -556,7 +556,7 @@ func TestReportValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			in := e.input()
 			tc.mutate(in)
-			_, err := CreateReport(ctx, e.db, p, in)
+			_, err := CreateReport(ctx, e.db, p, in, nil)
 			if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.field) {
 				t.Fatalf("CreateReport = %v, want %v naming %s", err, tc.want, tc.field)
 			}
@@ -571,11 +571,11 @@ func TestReportValidation(t *testing.T) {
 		}
 		in := e.input()
 		in.Source.SavedQueryID = &sq.ID
-		if _, err := CreateReport(ctx, e.db, p, in); !errors.Is(err, ErrInvalidReport) || !strings.Contains(err.Error(), `"host" needs a value`) {
+		if _, err := CreateReport(ctx, e.db, p, in, nil); !errors.Is(err, ErrInvalidReport) || !strings.Contains(err.Error(), `"host" needs a value`) {
 			t.Fatalf("CreateReport = %v", err)
 		}
 		in.Variables = map[string]any{"host": "api-1"}
-		if _, err := CreateReport(ctx, e.db, p, in); err != nil {
+		if _, err := CreateReport(ctx, e.db, p, in, nil); err != nil {
 			t.Fatalf("with the value: %v", err)
 		}
 	})
@@ -585,7 +585,7 @@ func TestReportValidation(t *testing.T) {
 func TestReportOwnerMustViewTheSource(t *testing.T) {
 	e := newReportEnv(t)
 	outsider := newTestUser(t, e.db, "outsider@example.com", "Outsider")
-	if _, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(outsider), e.input()); !errors.Is(err, ErrReportForbidden) {
+	if _, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(outsider), e.input(), nil); !errors.Is(err, ErrReportForbidden) {
 		t.Fatalf("CreateReport = %v, want ErrReportForbidden", err)
 	}
 }
@@ -607,7 +607,7 @@ func TestReportAdminEditChecksTheOwner(t *testing.T) {
 	}
 	in := e.input()
 	in.Source.SavedQueryID = &sq.ID
-	if _, _, err := UpdateReport(ctx, e.db, access.SessionPrincipal(admin), r.ID, in); !errors.Is(err, ErrReportForbidden) {
+	if _, _, err := UpdateReport(ctx, e.db, access.SessionPrincipal(admin), r.ID, in, nil); !errors.Is(err, ErrReportForbidden) {
 		t.Fatalf("UpdateReport = %v, want ErrReportForbidden", err)
 	}
 }
@@ -620,17 +620,17 @@ func TestReportClaim(t *testing.T) {
 	if err := e.db.AddTeamMember(ctx, e.team.ID, member.ID, models.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ClaimReport(ctx, e.db, access.SessionPrincipal(member), r.ID); !errors.Is(err, ErrReportForbidden) {
+	if _, _, err := ClaimReport(ctx, e.db, access.SessionPrincipal(member), r.ID, nil); !errors.Is(err, ErrReportForbidden) {
 		t.Fatalf("claiming an owned report = %v, want ErrReportForbidden", err)
 	}
 	if err := e.db.PauseReport(ctx, r.ID, models.ReportPauseOwnerInactive); err != nil {
 		t.Fatal(err)
 	}
 	outsider := newTestUser(t, e.db, "outsider@example.com", "Outsider")
-	if _, _, err := ClaimReport(ctx, e.db, access.SessionPrincipal(outsider), r.ID); !errors.Is(err, ErrReportNotFound) {
+	if _, _, err := ClaimReport(ctx, e.db, access.SessionPrincipal(outsider), r.ID, nil); !errors.Is(err, ErrReportNotFound) {
 		t.Fatalf("a claim by a user without the source = %v, want ErrReportNotFound", err)
 	}
-	before, after, err := ClaimReport(ctx, e.db, access.SessionPrincipal(member), r.ID)
+	before, after, err := ClaimReport(ctx, e.db, access.SessionPrincipal(member), r.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

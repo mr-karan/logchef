@@ -332,9 +332,12 @@ func ListDestinationSummariesForPrincipal(ctx context.Context, db store.StoreOps
 }
 
 // CreateDestination creates a destination owned by the user.
-func CreateDestination(ctx context.Context, db store.Store, user *models.User, req *models.DestinationRequest) (*models.NotificationDestination, error) {
+// record, when set, runs last in the transaction with the result.
+func CreateDestination(ctx context.Context, db store.Store, user *models.User, req *models.DestinationRequest,
+	record func(tx store.StoreOps, created *models.NotificationDestination) error,
+) (*models.NotificationDestination, error) {
 	var created *models.NotificationDestination
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		d, err := buildDestination(ctx, tx, user, req, nil)
 		if err != nil {
 			return err
@@ -347,13 +350,21 @@ func CreateDestination(ctx context.Context, db store.Store, user *models.User, r
 		}
 		created = d
 		return nil
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, created)
+	}))
 	return created, err
 }
 
 // UpdateDestination changes a destination the user may edit.
-func UpdateDestination(ctx context.Context, db store.Store, user *models.User, id models.DestinationID, req *models.DestinationRequest) (before, after *models.NotificationDestination, err error) {
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+// record, when set, runs last in the transaction with the result.
+func UpdateDestination(ctx context.Context, db store.Store, user *models.User, id models.DestinationID, req *models.DestinationRequest,
+	record func(tx store.StoreOps, before, after *models.NotificationDestination) error,
+) (before, after *models.NotificationDestination, err error) {
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		existing, err := loadEditableDestination(ctx, tx, user, id)
 		if err != nil {
 			return err
@@ -370,7 +381,12 @@ func UpdateDestination(ctx context.Context, db store.Store, user *models.User, i
 		}
 		before, after = existing, d
 		return nil
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, before, after)
+	}))
 	return before, after, err
 }
 
@@ -405,9 +421,12 @@ func sameTeam(a, b *models.TeamID) bool {
 }
 
 // DeleteDestination deletes a destination the user may edit and no rule uses.
-func DeleteDestination(ctx context.Context, db store.Store, user *models.User, id models.DestinationID) (*models.NotificationDestination, error) {
+// record, when set, runs last in the transaction with the result.
+func DeleteDestination(ctx context.Context, db store.Store, user *models.User, id models.DestinationID,
+	record func(tx store.StoreOps, deleted *models.NotificationDestination) error,
+) (*models.NotificationDestination, error) {
 	var deleted *models.NotificationDestination
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		d, err := loadEditableDestination(ctx, tx, user, id)
 		if err != nil {
 			return err
@@ -427,7 +446,12 @@ func DeleteDestination(ctx context.Context, db store.Store, user *models.User, i
 		}
 		deleted = d
 		return nil
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, deleted)
+	}))
 	return deleted, err
 }
 

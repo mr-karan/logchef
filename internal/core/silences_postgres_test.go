@@ -92,7 +92,7 @@ func TestSilenceLimitHoldsUnderConcurrency(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range errs {
 		wg.Go(func() {
-			_, errs[i] = CreateSilenceForPrincipal(ctx, db, log, access.SessionPrincipal(user), req, now)
+			_, errs[i] = CreateSilenceForPrincipal(ctx, db, log, access.SessionPrincipal(user), req, now, nil)
 		})
 	}
 	wg.Wait()

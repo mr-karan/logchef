@@ -71,7 +71,7 @@ func TestOAuthListsDestinationSummaries(t *testing.T) {
 		if _, err := core.CreateDestination(t.Context(), e.db, owner, &models.DestinationRequest{
 			Name: name, Type: models.DestinationTypeWebhook, Scope: models.DestinationScopePrivate,
 			Secret: "https://hooks.example.com/services/secret-" + name,
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatalf("CreateDestination(%s): %v", name, err)
 		}
 	}

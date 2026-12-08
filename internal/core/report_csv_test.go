@@ -26,7 +26,7 @@ func TestReportAttachesTheSavedQueryAsCSV(t *testing.T) {
 	}
 	in := e.input()
 	in.AttachCSV = true
-	saved, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), in)
+	saved, err := CreateReport(context.Background(), e.db, access.SessionPrincipal(e.owner), in, nil)
 	if err != nil {
 		t.Fatalf("CreateReport with attach_csv: %v", err)
 	}

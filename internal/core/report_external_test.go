@@ -44,7 +44,7 @@ func TestExternalRecipientSaveRules(t *testing.T) {
 	e := newReportEnv(t)
 	ctx := context.Background()
 	owner := access.SessionPrincipal(e.owner)
-	saved, err := CreateReport(ctx, e.db, owner, e.input())
+	saved, err := CreateReport(ctx, e.db, owner, e.input(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestExternalRecipientSaveRules(t *testing.T) {
 	save := func(p access.Principal, rows ...json.RawMessage) (*SavedReport, error) {
 		in := e.input()
 		in.Recipients = rows
-		_, after, err := UpdateReport(ctx, e.db, p, id, in)
+		_, after, err := UpdateReport(ctx, e.db, p, id, in, nil)
 		return after, err
 	}
 	refused := func(name, want string, rows ...json.RawMessage) {
@@ -76,7 +76,7 @@ func TestExternalRecipientSaveRules(t *testing.T) {
 	refused("an address listed twice", "listed twice", emailRow("oncall@example.com"), emailRow("ONCALL@example.com"))
 	in := e.input()
 	in.Recipients = []json.RawMessage{json.RawMessage(`{"kind":"email","email":"a@example.com","user_id":1}`)}
-	if _, _, err := UpdateReport(ctx, e.db, owner, id, in); !errors.Is(err, ErrInvalidReport) {
+	if _, _, err := UpdateReport(ctx, e.db, owner, id, in, nil); !errors.Is(err, ErrInvalidReport) {
 		t.Errorf("an email entry with a user id: err = %v, want ErrInvalidReport", err)
 	}
 
@@ -111,14 +111,14 @@ func TestKnownAddressIsStoredAsUser(t *testing.T) {
 	}
 	stranger := newTestUser(t, e.db, "stranger@example.com", "Stranger")
 	newTestTeam(t, e.db, "elsewhere", models.TeamRoleMember, stranger)
-	saved, err := CreateReport(ctx, e.db, owner, e.input())
+	saved, err := CreateReport(ctx, e.db, owner, e.input(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	save := func(rows ...json.RawMessage) (*SavedReport, error) {
 		in := e.input()
 		in.Recipients = rows
-		_, after, err := UpdateReport(ctx, e.db, owner, saved.Report.ID, in)
+		_, after, err := UpdateReport(ctx, e.db, owner, saved.Report.ID, in, nil)
 		return after, err
 	}
 
@@ -157,7 +157,7 @@ func TestExternalRecipientDelivery(t *testing.T) {
 	in := e.input()
 	in.AttachCSV = true
 	in.Recipients = []json.RawMessage{userRow(e.owner), emailRow("oncall@partner.example")}
-	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in)
+	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestExternalAddressThatBecomesAUser(t *testing.T) {
 	in := e.input()
 	in.AttachCSV = true
 	in.Recipients = []json.RawMessage{userRow(e.owner), emailRow("Late@Partner.example")}
-	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in)
+	saved, err := CreateReport(ctx, e.db, access.SessionPrincipal(e.owner), in, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestExternalRecipientNeverSeesOwnerLockedPanels(t *testing.T) {
 		Schedule:   json.RawMessage(`{"frequency":"daily","hour":9,"minute":0}`),
 		Timezone:   "UTC",
 		Recipients: []json.RawMessage{emailRow(addr)},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("CreateReport: %v", err)
 	}

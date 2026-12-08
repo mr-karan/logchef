@@ -683,29 +683,12 @@ var auditBestEffortRoutes = []auditExemption{
 	{http.MethodPost, "/api/v1/admin/sources", pendingTxAudit},
 	{http.MethodPut, "/api/v1/admin/sources/:sourceID", pendingTxAudit},
 	{http.MethodDelete, "/api/v1/admin/sources/:sourceID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/alerts/", pendingTxAudit},
-	{http.MethodPut, "/api/v1/alerts/:alertID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/alerts/:alertID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/alerts/:alertID/resolve", pendingTxAudit},
-	{http.MethodPost, "/api/v1/alert-silences/", pendingTxAudit},
-	{http.MethodPut, "/api/v1/alert-silences/:silenceID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/alert-silences/:silenceID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/notification-destinations/", pendingTxAudit},
-	{http.MethodPut, "/api/v1/notification-destinations/:destinationID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/notification-destinations/:destinationID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/reports/", pendingTxAudit},
-	{http.MethodPut, "/api/v1/reports/:reportID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/reports/:reportID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/reports/:reportID/pause", pendingTxAudit},
-	{http.MethodPost, "/api/v1/reports/:reportID/resume", pendingTxAudit},
-	{http.MethodPost, "/api/v1/reports/:reportID/claim", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/reports/:reportID/recipients/me", pendingTxAudit},
 	{http.MethodPost, "/api/v1/oauth/requests/:requestID/decision", pendingTxAudit},
 	{http.MethodDelete, "/api/v1/me/connected-apps/:grantID", pendingTxAudit},
 }
 
 // txAuditCaseTables lists every table of txAuditCase.
-var txAuditCaseTables = [][]txAuditCase{credentialAndPilotCases, configCases}
+var txAuditCaseTables = [][]txAuditCase{credentialAndPilotCases, configCases, alertAndSourceCases}
 
 // auditPolicyProblems names each route with an audit action that is neither
 // mandatory nor best-effort, or both; each mandatory route without an

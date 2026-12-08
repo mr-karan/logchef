@@ -11,6 +11,7 @@ import (
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/jobs"
 	"github.com/mr-karan/logchef/internal/reports"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -108,11 +109,14 @@ func (s *Server) handleCreateReport(c fiber.Ctx) error {
 	if err := c.Bind().Body(&in); err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
-	saved, err := core.CreateReport(c.Context(), s.store, principalFromLocals(c), &in)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusCreated)
+	saved, err := core.CreateReport(c.Context(), s.store, principalFromLocals(c), &in, func(tx store.StoreOps, saved *core.SavedReport) error {
+		auditSet(c, audit.ReportTarget(saved.Report), nil, reportAuditFields(saved))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendReportError(c, err, "create the report")
 	}
-	auditSet(c, audit.ReportTarget(saved.Report), nil, reportAuditFields(saved))
 	return s.sendReport(c, fiber.StatusCreated, saved.Report)
 }
 
@@ -138,11 +142,14 @@ func (s *Server) handleUpdateReport(c fiber.Ctx) error {
 	if err := c.Bind().Body(&in); err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
-	before, after, err := core.UpdateReport(c.Context(), s.store, principalFromLocals(c), id, &in)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, after, err := core.UpdateReport(c.Context(), s.store, principalFromLocals(c), id, &in, func(tx store.StoreOps, before, after *core.SavedReport) error {
+		auditSet(c, audit.ReportTarget(after.Report), reportAuditFields(before), reportAuditFields(after))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendReportError(c, err, "update the report")
 	}
-	auditSet(c, audit.ReportTarget(after.Report), reportAuditFields(before), reportAuditFields(after))
 	return s.sendReport(c, fiber.StatusOK, after.Report)
 }
 
@@ -151,11 +158,14 @@ func (s *Server) handleDeleteReport(c fiber.Ctx) error {
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
-	r, err := core.DeleteReport(c.Context(), s.store, principalFromLocals(c), id)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusNoContent)
+	_, err = core.DeleteReport(c.Context(), s.store, principalFromLocals(c), id, func(tx store.StoreOps, r *models.Report) error {
+		auditTarget(c, audit.ReportTarget(r))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendReportError(c, err, "delete the report")
 	}
-	auditTarget(c, audit.ReportTarget(r))
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -164,12 +174,15 @@ func (s *Server) handlePauseReport(c fiber.Ctx) error {
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
-	r, err := core.PauseReport(c.Context(), s.store, principalFromLocals(c), id)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	r, err := core.PauseReport(c.Context(), s.store, principalFromLocals(c), id, func(tx store.StoreOps, r *models.Report) error {
+		auditTarget(c, audit.ReportTarget(r))
+		auditDetail(c, "reason", models.ReportPauseUser)
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendReportError(c, err, "pause the report")
 	}
-	auditTarget(c, audit.ReportTarget(r))
-	auditDetail(c, "reason", models.ReportPauseUser)
 	return s.sendReport(c, fiber.StatusOK, r)
 }
 
@@ -178,11 +191,14 @@ func (s *Server) handleResumeReport(c fiber.Ctx) error {
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
-	r, err := core.ResumeReport(c.Context(), s.store, principalFromLocals(c), id)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	r, err := core.ResumeReport(c.Context(), s.store, principalFromLocals(c), id, func(tx store.StoreOps, r *models.Report) error {
+		auditTarget(c, audit.ReportTarget(r))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendReportError(c, err, "resume the report")
 	}
-	auditTarget(c, audit.ReportTarget(r))
 	return s.sendReport(c, fiber.StatusOK, r)
 }
 
@@ -191,12 +207,15 @@ func (s *Server) handleClaimReport(c fiber.Ctx) error {
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
-	before, after, err := core.ClaimReport(c.Context(), s.store, principalFromLocals(c), id)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, after, err := core.ClaimReport(c.Context(), s.store, principalFromLocals(c), id, func(tx store.StoreOps, before, after *models.Report) error {
+		auditTarget(c, audit.ReportTarget(after))
+		auditDetail(c, "previous_owner_id", before.OwnerID)
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendReportError(c, err, "claim the report")
 	}
-	auditTarget(c, audit.ReportTarget(after))
-	auditDetail(c, "previous_owner_id", before.OwnerID)
 	return s.sendReport(c, fiber.StatusOK, after)
 }
 
@@ -209,12 +228,18 @@ func (s *Server) handleRemoveMyReportRecipient(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
 	p := principalFromLocals(c)
-	if _, err := core.RemoveMyReportRecipient(c.Context(), s.store, p, id); err != nil {
+	err = s.auditedTx(c, fiber.StatusNoContent, func(tx store.StoreOps) error {
+		if _, err := core.RemoveMyReportRecipient(c.Context(), tx, p, id); err != nil {
+			return err
+		}
+		auditTarget(c, audit.ReportRecipientTarget(id, "user:"+strconv.FormatInt(int64(p.User.ID), 10)))
+		auditDetail(c, "kind", models.ReportRecipientUser)
+		auditDetail(c, "user_id", p.User.ID)
+		return nil
+	})
+	if err != nil {
 		return s.sendReportError(c, err, "remove you from the report")
 	}
-	auditTarget(c, audit.ReportRecipientTarget(id, "user:"+strconv.FormatInt(int64(p.User.ID), 10)))
-	auditDetail(c, "kind", models.ReportRecipientUser)
-	auditDetail(c, "user_id", p.User.ID)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 

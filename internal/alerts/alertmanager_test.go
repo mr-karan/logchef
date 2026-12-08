@@ -128,7 +128,7 @@ func TestAlertmanagerResolveWithoutNotifyOnResolve(t *testing.T) {
 		t.Fatal(err)
 	}
 	queue.rows()
-	if err := m.ManualResolve(t.Context(), alert.ID, nil, "done"); err != nil {
+	if err := m.ManualResolve(t.Context(), alert.ID, nil, "done", nil); err != nil {
 		t.Fatal(err)
 	}
 	if rows := queue.rows(); len(rows) != 1 || rows[0].DestinationID != am || rows[0].Event != string(notify.EventResolved) {

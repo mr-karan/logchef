@@ -392,7 +392,7 @@ func TestManualResolveOneGroup(t *testing.T) {
 	f.tick(t, groupedResult(row("checkout", 12), row("search", 30)))
 	f.queue.take()
 	key := `["checkout"]`
-	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, &key, "fixed"); err != nil {
+	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, &key, "fixed", nil); err != nil {
 		t.Fatal(err)
 	}
 	f.sent = f.queue.take()
@@ -402,11 +402,11 @@ func TestManualResolveOneGroup(t *testing.T) {
 	if got, want := f.instances(t), map[string]models.AlertInstanceState{"search": "firing"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("instances after resolving checkout = %v, want %v", got, want)
 	}
-	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, &key, "again"); !models.IsNotFound(err) {
+	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, &key, "again", nil); !models.IsNotFound(err) {
 		t.Errorf("second resolve of checkout err = %v, want not found", err)
 	}
 	f.queue.take()
-	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "all"); err != nil {
+	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "all", nil); err != nil {
 		t.Fatal(err)
 	}
 	f.sent = f.queue.take()
@@ -420,7 +420,7 @@ func TestManualResolveAllGroups(t *testing.T) {
 	f := newGroupedFixture(t)
 	f.tick(t, groupedResult(row("checkout", 12), row("search", 30)))
 	f.queue.take()
-	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "all"); err != nil {
+	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "all", nil); err != nil {
 		t.Fatal(err)
 	}
 	f.sent = f.queue.take()

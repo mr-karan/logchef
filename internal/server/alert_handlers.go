@@ -13,6 +13,7 @@ import (
 	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/datasource"
 	"github.com/mr-karan/logchef/internal/metrics"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 
 	"github.com/gofiber/fiber/v3"
@@ -136,8 +137,12 @@ func (s *Server) handleCreateAlert(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusForbidden, "No team you belong to has access to this source", models.AuthorizationErrorType)
 	}
 
-	alert, err := core.CreateAlert(c.Context(), s.store, s.datasources, s.log, req.SourceID, user, &req)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusCreated)
+	alert, err := core.CreateAlert(c.Context(), s.store, s.datasources, s.log, req.SourceID, user, &req, func(tx store.StoreOps, alert *models.Alert) error {
+		auditSet(c, audit.AlertTarget(alert), nil, audit.AlertFields(alert))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if errors.Is(err, core.ErrInvalidAlertConfiguration) {
 			return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 		}
@@ -147,7 +152,6 @@ func (s *Server) handleCreateAlert(c fiber.Ctx) error {
 		s.log.Error("failed to create alert", "source_id", req.SourceID, "error", err)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to create alert", models.GeneralErrorType)
 	}
-	auditSet(c, audit.AlertTarget(alert), nil, audit.AlertFields(alert))
 	return SendSuccess(c, fiber.StatusCreated, alert)
 }
 
@@ -196,8 +200,12 @@ func (s *Server) handleUpdateAlert(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 
-	before, updated, updateErr := core.UpdateAlert(c.Context(), s.store, s.datasources, s.log, user, alert.ID, &req)
-	if updateErr != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, updated, updateErr := core.UpdateAlert(c.Context(), s.store, s.datasources, s.log, user, alert.ID, &req, func(tx store.StoreOps, before, updated *models.Alert) error {
+		auditSet(c, audit.AlertTarget(updated), audit.AlertFields(before), audit.AlertFields(updated))
+		return w.record(tx)
+	})
+	if updateErr := w.done(updateErr); updateErr != nil {
 		switch {
 		case errors.Is(updateErr, core.ErrInvalidAlertConfiguration):
 			return SendErrorWithType(c, fiber.StatusBadRequest, updateErr.Error(), models.ValidationErrorType)
@@ -210,7 +218,6 @@ func (s *Server) handleUpdateAlert(c fiber.Ctx) error {
 			return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to update alert", models.GeneralErrorType)
 		}
 	}
-	auditSet(c, audit.AlertTarget(updated), audit.AlertFields(before), audit.AlertFields(updated))
 	return SendSuccess(c, fiber.StatusOK, updated)
 }
 
@@ -224,14 +231,17 @@ func (s *Server) handleDeleteAlert(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can delete this alert", models.AuthorizationErrorType)
 	}
 
-	deleted, delErr := core.DeleteAlert(c.Context(), s.store, s.log, alert.ID)
-	if delErr != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, delErr := core.DeleteAlert(c.Context(), s.store, s.log, alert.ID, func(tx store.StoreOps, deleted *models.Alert) error {
+		auditSet(c, audit.AlertTarget(deleted), audit.AlertFields(deleted), nil)
+		return w.record(tx)
+	})
+	if delErr := w.done(delErr); delErr != nil {
 		if errors.Is(delErr, core.ErrAlertNotFound) {
 			return SendErrorWithType(c, fiber.StatusNotFound, "Alert not found", models.NotFoundErrorType)
 		}
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to delete alert", models.GeneralErrorType)
 	}
-	auditSet(c, audit.AlertTarget(deleted), audit.AlertFields(deleted), nil)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Alert deleted"})
 }
 
@@ -251,8 +261,16 @@ func (s *Server) handleResolveAlert(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	record := func(tx store.StoreOps) error {
+		auditTarget(c, audit.AlertTarget(alert))
+		if req.GroupKey != nil {
+			auditDetail(c, "group_key", *req.GroupKey)
+		}
+		return w.record(tx)
+	}
 	if s.alertsManager != nil {
-		if err := s.alertsManager.ManualResolve(c.Context(), alert.ID, req.GroupKey, strings.TrimSpace(req.Message)); err != nil {
+		if err := w.done(s.alertsManager.ManualResolve(c.Context(), alert.ID, req.GroupKey, strings.TrimSpace(req.Message), record)); err != nil {
 			if models.IsNotFound(err) {
 				return SendErrorWithType(c, fiber.StatusNotFound, "Alert is not active", models.NotFoundErrorType)
 			}
@@ -260,16 +278,18 @@ func (s *Server) handleResolveAlert(c fiber.Ctx) error {
 			return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to resolve alert", models.GeneralErrorType)
 		}
 	} else {
-		if err := core.ResolveAlert(c.Context(), s.store, s.log, alert.ID, req.GroupKey, strings.TrimSpace(req.Message)); err != nil {
+		err := w.done(s.store.WithTx(c.Context(), func(tx store.StoreOps) error {
+			if err := core.ResolveAlert(c.Context(), tx, s.log, alert.ID, req.GroupKey, strings.TrimSpace(req.Message)); err != nil {
+				return err
+			}
+			return record(tx)
+		}))
+		if err != nil {
 			if errors.Is(err, core.ErrAlertNotFound) {
 				return SendErrorWithType(c, fiber.StatusNotFound, "Alert is not active", models.NotFoundErrorType)
 			}
 			return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to resolve alert", models.GeneralErrorType)
 		}
-	}
-	auditTarget(c, audit.AlertTarget(alert))
-	if req.GroupKey != nil {
-		auditDetail(c, "group_key", *req.GroupKey)
 	}
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Alert resolved"})
 }

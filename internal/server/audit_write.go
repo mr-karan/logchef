@@ -68,6 +68,23 @@ var mandatoryAuditRoutes = map[string]bool{
 	"POST /api/v1/dashboards/":                                                     true,
 	"PUT /api/v1/dashboards/:dashboardID":                                          true,
 	"DELETE /api/v1/dashboards/:dashboardID":                                       true,
+	"POST /api/v1/alerts/":                                                         true,
+	"PUT /api/v1/alerts/:alertID":                                                  true,
+	"DELETE /api/v1/alerts/:alertID":                                               true,
+	"POST /api/v1/alerts/:alertID/resolve":                                         true,
+	"POST /api/v1/alert-silences/":                                                 true,
+	"PUT /api/v1/alert-silences/:silenceID":                                        true,
+	"DELETE /api/v1/alert-silences/:silenceID":                                     true,
+	"POST /api/v1/notification-destinations/":                                      true,
+	"PUT /api/v1/notification-destinations/:destinationID":                         true,
+	"DELETE /api/v1/notification-destinations/:destinationID":                      true,
+	"POST /api/v1/reports/":                                                        true,
+	"PUT /api/v1/reports/:reportID":                                                true,
+	"DELETE /api/v1/reports/:reportID":                                             true,
+	"POST /api/v1/reports/:reportID/pause":                                         true,
+	"POST /api/v1/reports/:reportID/resume":                                        true,
+	"POST /api/v1/reports/:reportID/claim":                                         true,
+	"DELETE /api/v1/reports/:reportID/recipients/me":                               true,
 }
 
 func mandatoryAuditRoute(method, path string) bool {

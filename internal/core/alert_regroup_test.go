@@ -63,7 +63,7 @@ func TestGroupByChangeResolvesOldGroups(t *testing.T) {
 			req.Query = "SELECT service, region, count() AS value FROM logs GROUP BY service, region"
 			req.GroupBy = []string{"service"}
 			req.NotifyOnResolve = &tc.notifyOnResolve
-			alert, err := CreateAlert(ctx, db, ds, log, source.ID, owner, req)
+			alert, err := CreateAlert(ctx, db, ds, log, source.ID, owner, req, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,7 +98,7 @@ func TestGroupByChangeResolvesOldGroups(t *testing.T) {
 			}
 
 			groupBy := []string{"service", "region"}
-			if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{GroupBy: &groupBy, DestinationIDs: &[]models.DestinationID{}}); err != nil {
+			if _, _, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{GroupBy: &groupBy, DestinationIDs: &[]models.DestinationID{}}, nil); err != nil {
 				t.Fatal(err)
 			}
 			if open, err := db.ListOpenAlertHistory(ctx, alert.ID); err != nil || len(open) != 0 {
