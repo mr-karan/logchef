@@ -130,7 +130,8 @@ func TestStalledEvaluationWritesNothingAfterTakeover(t *testing.T) {
 type countingProvider struct {
 	datasource.Provider
 	queries *atomic.Int32
-	hang    string // a query that blocks until its context ends
+	hang    string        // a query that blocks until its context ends
+	delay   time.Duration // how long every other query takes
 }
 
 func (countingProvider) Type() models.SourceType { return models.SourceTypeClickHouse }
@@ -141,6 +142,11 @@ func (p countingProvider) EvaluateAlert(ctx context.Context, _ *models.Source, r
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
+	select {
+	case <-time.After(p.delay):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	return &models.QueryResult{
 		Columns: []models.ColumnInfo{{Name: "value", Type: "UInt64"}},
 		Logs:    []map[string]any{{"value": uint64(12)}},
@@ -148,13 +154,15 @@ func (p countingProvider) EvaluateAlert(ctx context.Context, _ *models.Source, r
 }
 
 // TestTwoReplicasEvaluateEachTickOnce runs two replicas, each with its own
-// store, manager and job runner, over one database and one rule at the
-// 10-second floor for one minute. The rule fires once: one history row and one
-// notification, and each tick ran on one replica.
+// store, manager and job runner, over one database and one rule. The rule's
+// job is due seven times. Each tick runs on exactly one replica, and the rule
+// fires once: one history row and one notification.
+//
+// The test makes the job due with KickJob instead of waiting out the schedule.
+// A claim compares next_run_at with the database clock, which testing/synctest
+// cannot move, so a fake clock would not bring the next tick any closer.
 func TestTwoReplicasEvaluateEachTickOnce(t *testing.T) {
-	if testing.Short() {
-		t.Skip("runs for one minute")
-	}
+	const ticks = 7
 	for name, opener := range replicaOpeners() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -162,7 +170,8 @@ func TestTwoReplicasEvaluateEachTickOnce(t *testing.T) {
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 			first := open()
 			alert := createManagerTestAlert(t, first)
-			alert.FrequencySeconds = MinFrequencySeconds
+			// Only the kicks make the job due while the test runs.
+			alert.FrequencySeconds = 3600
 			if err := first.UpdateAlert(t.Context(), alert); err != nil {
 				t.Fatal(err)
 			}
@@ -173,16 +182,49 @@ func TestTwoReplicasEvaluateEachTickOnce(t *testing.T) {
 			var runners []*jobs.Runner
 			for _, db := range []store.Store{first, open()} {
 				sources := datasource.NewService(db, logger)
-				sources.Register(countingProvider{queries: &queries})
+				// Each query takes five polls, so the other runner tries to
+				// claim the tick while it runs.
+				sources.Register(countingProvider{queries: &queries, delay: 100 * time.Millisecond})
 				m := NewManager(Options{DB: db, Datasources: sources, Logger: logger, Config: config.AlertsConfig{MaxConcurrentEvaluations: 4, HistoryLimit: 100}})
-				runner := jobs.New(jobs.Options{Store: db, Logger: logger, PollInterval: 100 * time.Millisecond})
+				runner := jobs.New(jobs.Options{Store: db, Logger: logger, PollInterval: 20 * time.Millisecond})
 				runner.Register(m.EvaluationKind())
 				runners = append(runners, runner)
 			}
 			for _, runner := range runners {
 				runner.Start(t.Context())
 			}
-			time.Sleep(time.Minute)
+
+			kind, key := string(EvaluateKind), evaluationJobKey(alert.ID)
+			// finished waits until tick n has run and released its claim. A
+			// kick sent while a run holds the claim would be overwritten by
+			// that run's next_run_at. The count is read before the row: a
+			// run counts its query while it holds the claim, so a free claim
+			// read after the count means that run has finished.
+			finished := func(n int32) {
+				t.Helper()
+				deadline := time.Now().Add(30 * time.Second)
+				for {
+					ran := queries.Load()
+					job, err := first.GetJob(t.Context(), kind, key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if ran >= n && job.LeaseOwner == "" && job.LastFinishedAt != nil {
+						return
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("tick %d did not finish; evaluations = %d", n, queries.Load())
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			finished(1)
+			for n := int32(2); n <= ticks; n++ {
+				if err := first.KickJob(t.Context(), kind, key); err != nil {
+					t.Fatal(err)
+				}
+				finished(n)
+			}
 			for _, runner := range runners {
 				if err := runner.Stop(context.Background()); err != nil {
 					t.Fatal(err)
@@ -196,13 +238,10 @@ func TestTwoReplicasEvaluateEachTickOnce(t *testing.T) {
 			if rows := queue.rows(); len(rows) != 1 {
 				t.Errorf("queued notifications = %d, want 1", len(rows))
 			}
-			// Ticks at 0, 10, ... 60 seconds: at most seven. A tick that ran on
-			// both replicas would push the count past that. A starved runner
-			// runs fewer, because a late claim runs only the latest due tick,
-			// but a rule that never runs again after its first evaluation
-			// stops at one.
-			if n := queries.Load(); n < 2 || n > 7 {
-				t.Errorf("evaluations = %d, want 2 to 7", n)
+			// A tick that both runners could claim runs twice and pushes the
+			// count past the number of ticks.
+			if n := queries.Load(); n != ticks {
+				t.Errorf("evaluations = %d, want %d", n, ticks)
 			}
 		})
 	}
