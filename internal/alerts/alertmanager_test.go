@@ -474,3 +474,42 @@ func TestAlertmanagerPartialFailureRecorded(t *testing.T) {
 		t.Errorf("destination last delivery = %+v, %v; want sent naming %s", stored.LastDelivery, err, downHost)
 	}
 }
+
+// TestAlertmanagerDestinationErrorHidesAnswer: an Alertmanager's answer may
+// echo a rule's group values. The rule's history keeps it; the destination's
+// last delivery, which anyone who can use the destination reads, has the
+// URL and status only.
+func TestAlertmanagerDestinationErrorHidesAnswer(t *testing.T) {
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid label tenant=secret-tenant"}`))
+	}))
+	defer receiver.Close()
+	db, alert, logger := newManagerTestAlert(t)
+	am := alertmanagerDestination(t, db, receiver.URL, true)
+	linkDestinations(t, db, alert, am)
+	m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 100}})
+	if err := m.evaluateValue(t.Context(), alert, 12); err != nil {
+		t.Fatal(err)
+	}
+	if err := alertmanagerDrainer(t, db, logger).Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	history, err := db.ListAlertHistory(t.Context(), alert.ID, 10)
+	if err != nil || len(history) != 1 {
+		t.Fatalf("history = %+v, %v", history, err)
+	}
+	ref := DeliveryRef(alert.ID, history[0].ID)
+	summaries, err := db.ListDeliverySummaries(t.Context(), DeliveryProducer, []string{ref})
+	if err != nil || len(summaries[ref]) != 1 || !strings.Contains(summaries[ref][0].LastError, "secret-tenant") {
+		t.Errorf("history delivery = %+v, %v; want the answer for the rule's viewers", summaries[ref], err)
+	}
+	stored, err := db.GetNotificationDestination(t.Context(), am)
+	if err != nil || stored.LastDelivery == nil {
+		t.Fatalf("destination = %+v, %v", stored, err)
+	}
+	host := receiver.Listener.Addr().String()
+	if last := stored.LastDelivery; last.Status != models.DeliveryFailed || !strings.Contains(last.Error, host+": status 400") || strings.Contains(last.Error, "secret-tenant") {
+		t.Errorf("destination last delivery = %+v, want the URL and status without the answer", last)
+	}
+}

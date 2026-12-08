@@ -86,6 +86,27 @@ func isPartial(err error) bool {
 	return ok
 }
 
+// summarizedError is an error with a summary that leaves out what a
+// receiver answered.
+type summarizedError interface {
+	error
+	Summary() string
+}
+
+// DestinationError is the error recorded as a destination's last delivery,
+// which anyone who can use the destination reads, including people who
+// cannot see the rule that sent it. A receiver's answer may echo the rule's
+// labels, so an error with a summary records the summary.
+func DestinationError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if s, ok := errors.AsType[summarizedError](err); ok {
+		return BoundedError(errors.New(s.Summary()))
+	}
+	return BoundedError(err)
+}
+
 type retryAfterError struct {
 	err   error
 	after time.Duration

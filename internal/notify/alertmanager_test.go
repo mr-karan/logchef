@@ -569,3 +569,57 @@ func TestAlertmanagerDenialNamesType(t *testing.T) {
 		t.Error("a denied address was posted to")
 	}
 }
+
+// TestAlertmanagerResolveRetryWindow: a resolve's last retry is due by the
+// end of its window, never after it.
+func TestAlertmanagerResolveRetryWindow(t *testing.T) {
+	sender := testAlertmanagerSender(t, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	unavailable := newAMReceiver(t, http.StatusServiceUnavailable, "")
+	resolveAt := func(age time.Duration) Message {
+		msg := amMessage(EventResolved)
+		at := time.Now().Add(-age)
+		msg.Webhook.Instances[0].ResolvedAt = &at
+		return msg
+	}
+	err := sender.Send(t.Context(), amDest("", "", unavailable.URL), "", 1, resolveAt(alertmanagerResolveWindow-10*time.Second))
+	if out := outcome(1, err); out.Status != models.DeliveryPending || out.RetryAfter <= 0 || out.RetryAfter > 10*time.Second {
+		t.Errorf("resolve with 10s of its window left = %+v, want a retry within those 10s", out)
+	}
+	err = sender.Send(t.Context(), amDest("", "", unavailable.URL), "", 1, resolveAt(alertmanagerResolveWindow-500*time.Millisecond))
+	if err == nil || !IsPermanent(err) {
+		t.Errorf("resolve with under a second of its window left = %v, want a permanent error", err)
+	}
+}
+
+// TestAlertmanagerFailureNamesEveryURL: long answers do not push a later
+// failed URL out of the stored error, and the destination's error leaves
+// the answers out.
+func TestAlertmanagerFailureNamesEveryURL(t *testing.T) {
+	sender := testAlertmanagerSender(t, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	echo := `{"error":"invalid label value tenant=secret-tenant ` + strings.Repeat("x", 300) + `"}`
+	receivers := []*amReceiver{newAMReceiver(t, http.StatusBadRequest, echo), newAMReceiver(t, http.StatusBadRequest, echo), newAMReceiver(t, http.StatusBadRequest, echo)}
+	urls := make([]string, len(receivers))
+	for i, r := range receivers {
+		urls[i] = r.URL
+	}
+	err := sender.Send(t.Context(), amDest("", "", urls...), "", 1, fresh(EventFiring))
+	stored, summary := outcome(1, err).Error, DestinationError(err)
+	for _, r := range receivers {
+		host := r.Listener.Addr().String()
+		if !strings.Contains(stored, host) || !strings.Contains(summary, host+": status 400") {
+			t.Errorf("stored %q / summary %q, want %s in both", stored, summary, host)
+		}
+	}
+	if !strings.Contains(stored, "secret-tenant") || len(stored) > maxDeliveryErrorBytes {
+		t.Errorf("stored error = %q (%d bytes), want each answer cut within the limit", stored, len(stored))
+	}
+	if strings.Contains(summary, "secret-tenant") || strings.Contains(summary, "xxx") {
+		t.Errorf("destination error = %q, want no answer body", summary)
+	}
+
+	partial := []string{newAMReceiver(t, http.StatusOK, "").URL, receivers[0].URL}
+	err = sender.Send(t.Context(), amDest("", "", partial...), "", 1, fresh(EventFiring))
+	if summary := DestinationError(err); !strings.Contains(summary, "1 of 2") || strings.Contains(summary, "secret-tenant") {
+		t.Errorf("partial destination error = %q", summary)
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mr-karan/logchef/pkg/models"
 )
@@ -116,76 +117,117 @@ func (s *AlertmanagerSender) Send(ctx context.Context, dest *models.Notification
 	case len(failures) == 0:
 		return nil
 	case len(failures) < len(dest.Config.URLs) && msg.Event != EventTest:
-		return Partial(fmt.Errorf("alertmanager delivery failed at %d of %d URLs: %w", len(failures), len(dest.Config.URLs), joinFailures(failures)))
+		return Partial(&alertmanagerFailure{prefix: fmt.Sprintf("alertmanager delivery failed at %d of %d URLs", len(failures), len(dest.Config.URLs)), peers: failures})
 	}
-	err = fmt.Errorf("alertmanager delivery failed: %w", joinFailures(failures))
-	if msg.Event == EventResolved && slices.ContainsFunc(failures, func(err error) bool { return !IsPermanent(err) }) &&
-		now.Before(alert.EndsAt.Add(alertmanagerResolveWindow)) {
-		return RetryAfter(err, alertmanagerResolveRetry)
+	err = &alertmanagerFailure{prefix: "alertmanager delivery failed", peers: failures}
+	if msg.Event == EventResolved && slices.ContainsFunc(failures, func(f alertmanagerPeerFailure) bool { return !IsPermanent(f.err) }) {
+		// The last retry is due by the end of the window, never after it.
+		if left := alert.EndsAt.Add(alertmanagerResolveWindow).Sub(now); left >= time.Second {
+			return RetryAfter(err, min(alertmanagerResolveRetry, left))
+		}
 	}
 	return Permanent(err)
 }
 
 // postAll posts body to each URL of dest, at most alertmanagerParallelPosts
-// at once, and returns the failures in the order of the URLs, each prefixed
-// with its host.
-func (s *AlertmanagerSender) postAll(ctx context.Context, dest *models.NotificationDestination, body []byte) []error {
+// at once, and returns the failures in the order of the URLs.
+func (s *AlertmanagerSender) postAll(ctx context.Context, dest *models.NotificationDestination, body []byte) []alertmanagerPeerFailure {
 	header := alertmanagerAuthHeader(dest)
-	errs := make([]error, len(dest.Config.URLs))
+	results := make([]alertmanagerPeerFailure, len(dest.Config.URLs))
 	slots := make(chan struct{}, alertmanagerParallelPosts)
 	var wg sync.WaitGroup
 	for i, base := range dest.Config.URLs {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			errs[i] = s.postOne(ctx, dest, base, header, body)
+			results[i].summary, results[i].err = s.postOne(ctx, dest, base, header, body)
 		})
 	}
 	wg.Wait()
-	var failures []error
-	for i, err := range errs {
-		if err == nil {
+	var failures []alertmanagerPeerFailure
+	for i, f := range results {
+		if f.err == nil {
 			continue
 		}
-		host := dest.Config.URLs[i]
-		if parsed, parseErr := url.Parse(host); parseErr == nil {
-			host = parsed.Host
+		f.host = dest.Config.URLs[i]
+		if parsed, err := url.Parse(f.host); err == nil {
+			f.host = parsed.Host
 		}
-		s.logger.Warn("alertmanager delivery failed", "destination", dest.Name, "alertmanager", host, "error", err)
-		failures = append(failures, wrapClassified(host, err))
+		s.logger.Warn("alertmanager delivery failed", "destination", dest.Name, "alertmanager", f.host, "error", f.err)
+		failures = append(failures, f)
 	}
 	return failures
 }
 
-// postOne posts body to one Alertmanager. The error of an authenticated
+// postOne posts body to one Alertmanager. It returns the error's summary,
+// which leaves out the answer's body, and the error. The error of an authenticated
 // destination's refusal has the status only: a proxy in front may echo the
 // credential in its body, and a cut excerpt could keep a part that no mask
 // would recognize.
-func (s *AlertmanagerSender) postOne(ctx context.Context, dest *models.NotificationDestination, base string, header http.Header, body []byte) error {
+func (s *AlertmanagerSender) postOne(ctx context.Context, dest *models.NotificationDestination, base string, header http.Header, body []byte) (summary string, err error) {
 	answer, err := s.http.post(ctx, dest, base+alertmanagerAlertsPath, header, body)
 	if err != nil {
-		return err
+		return err.Error(), err
 	}
 	if answer.ok() {
-		return nil
+		return "", nil
 	}
+	summary = fmt.Sprintf("status %d", answer.status)
 	if dest.Secret != "" {
-		return answer.err("")
+		return summary, answer.err("")
 	}
-	return answer.err(answer.body)
+	return summary, answer.err(answer.body)
 }
 
-// joinFailures is one error for the failures at several URLs. A single
-// failure keeps its chain.
-func joinFailures(failures []error) error {
-	if len(failures) == 1 {
-		return failures[0]
+// alertmanagerPeerFailure is the failure of one URL of a send.
+type alertmanagerPeerFailure struct {
+	host    string
+	err     error
+	summary string
+}
+
+// alertmanagerFailure is a send that failed at some or all URLs. Its text
+// names every failed URL, each with its error cut to a share of the stored
+// error, so a long answer cannot push a later URL out. Summary leaves out
+// what each Alertmanager answered, which may echo a rule's labels. It does
+// not unwrap to the URLs' errors: Send classifies the send as a whole.
+type alertmanagerFailure struct {
+	prefix string
+	peers  []alertmanagerPeerFailure
+}
+
+func (f *alertmanagerFailure) Error() string {
+	if len(f.peers) == 1 {
+		return f.prefix + ": " + f.peers[0].host + ": " + f.peers[0].err.Error()
 	}
-	texts := make([]string, len(failures))
-	for i, err := range failures {
-		texts[i] = err.Error()
+	share := (maxDeliveryErrorBytes-len(f.prefix)-2)/len(f.peers) - 2
+	parts := make([]string, len(f.peers))
+	for i, p := range f.peers {
+		parts[i] = p.host + ": " + cutBytes(p.err.Error(), max(share-len(p.host)-2, 24))
 	}
-	return errors.New(strings.Join(texts, "; "))
+	return f.prefix + ": " + strings.Join(parts, "; ")
+}
+
+func (f *alertmanagerFailure) Summary() string {
+	parts := make([]string, len(f.peers))
+	for i, p := range f.peers {
+		parts[i] = p.host + ": " + p.summary
+	}
+	return f.prefix + ": " + strings.Join(parts, "; ")
+}
+
+// cutBytes keeps s within limit bytes of valid UTF-8, ending a cut with an
+// ellipsis.
+func cutBytes(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	const ellipsis = "…"
+	n := max(limit-len(ellipsis), 0)
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + ellipsis
 }
 
 // alertmanagerAuthHeader is the Authorization header of dest's credential.
