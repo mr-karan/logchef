@@ -394,7 +394,7 @@ character replaced by `_`: `service.name` becomes `service_name`.
 **Annotations** are `summary` (rule, group, value and threshold),
 `description`, `value`, `threshold` and `source`, then the rule's own
 annotations, which win. `generatorURL` links to the rule in Logchef when
-`alerts.frontend_url` is set.
+`alerts.frontend_url` is set to an absolute `http` or `https` URL.
 
 **Lifecycle.** The first firing or no-data notification goes through the
 queue like any other. While the group stays firing, each evaluation sends the
@@ -403,11 +403,14 @@ and an `endsAt` four times the rule's frequency (at least four minutes) ahead,
 so Alertmanager resolves the alert on its own if Logchef stops sending. On
 resolve, Logchef sends it once more with `endsAt` set to the resolve time.
 The resolve goes to Alertmanager even when the rule does not notify on
-resolve. A silenced group is not resent.
+resolve. A Logchef silence over a firing alert stops the resends, so the
+alert expires in Alertmanager, which shows it resolved, and fires there again
+when the silence ends.
 
 A send succeeds when one Alertmanager accepts it, as Prometheus counts it;
-the other URLs' failures are logged. When none accepts, the usual retries
-apply, except to a resend: the next evaluation replaces it. A firing alert
+the other URLs' failures are logged. When none accepts, the delivery fails
+at once and is not retried: the next evaluation sends a firing alert again,
+and an alert whose resolve failed ends at its own `endsAt`. A firing alert
 whose `endsAt` passed while it waited is not sent. Resends are not listed in
 the history and are deleted an hour after they finish. **Send test** posts a
 `Test Alert` that ends after four minutes and fails if any URL fails.
@@ -443,7 +446,8 @@ the commit loses nothing, and a crash before it changes nothing.
   `alerts.request_timeout` setting (default 5 seconds) for the request.
 - Rows for the same destination, recipient and group go out in order, so a
   resolved never overtakes its firing.
-- A network error, a timeout, `408`, `429` or `5xx` retries after 30 seconds,
+- A network error, a timeout, `408`, `429` or `5xx` retries, except to
+  Alertmanager, after 30 seconds,
   2 minutes, 10 minutes and 30 minutes. A `Retry-After` header replaces the
   delay, up to 10 minutes. After five attempts the delivery is `failed`.
 - Any other `4xx`, an inactive destination or a recipient who no longer

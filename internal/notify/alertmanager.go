@@ -57,10 +57,12 @@ type alertmanagerAlert struct {
 	GeneratorURL string            `json:"generatorURL,omitempty"`
 }
 
-// Send posts msg to each URL of dest. Alertmanager answers 200; a 400 is
-// permanent, a 429 or 5xx is retried, except for a resend, which the next
-// evaluation replaces. A firing alert whose validity ended before the send is
-// not sent, because Alertmanager would take it as resolved.
+// Send posts msg to each URL of dest. Alertmanager answers 200. A failure is
+// final, never retried: a retrying row would hold back the later rows of its
+// group, while the next evaluation's resend delivers a firing alert again,
+// and an alert whose resolve failed ends at its own endsAt. A firing alert
+// whose validity ended before the send is not sent, because Alertmanager
+// would take it as resolved.
 func (s *AlertmanagerSender) Send(ctx context.Context, dest *models.NotificationDestination, _ string, _ int64, msg Message) error {
 	now := time.Now()
 	alert, err := alertmanagerAlertOf(dest.Config.Labels, msg, now)
@@ -88,7 +90,7 @@ func (s *AlertmanagerSender) Send(ctx context.Context, dest *models.Notification
 		}
 		if err != nil {
 			s.logger.Warn("alertmanager delivery failed", "destination", dest.Name, "alertmanager", host, "error", err)
-			failures = append(failures, wrapClassified(host, err))
+			failures = append(failures, fmt.Errorf("%s: %w", host, err))
 			continue
 		}
 		accepted++
@@ -96,30 +98,20 @@ func (s *AlertmanagerSender) Send(ctx context.Context, dest *models.Notification
 	if len(failures) == 0 || (accepted > 0 && msg.Event != EventTest) {
 		return nil
 	}
-	err = joinFailures(failures)
-	if msg.Resend {
-		return Permanent(fmt.Errorf("alertmanager resend failed; the next evaluation sends it again: %w", err))
-	}
-	return wrapClassified("alertmanager delivery failed", err)
+	return Permanent(fmt.Errorf("alertmanager delivery failed: %w", joinFailures(failures)))
 }
 
-// joinFailures is one error for the failures at several URLs: permanent when
-// each one is, transient otherwise. A single failure keeps its class.
+// joinFailures is one error for the failures at several URLs. A single
+// failure keeps its chain.
 func joinFailures(failures []error) error {
 	if len(failures) == 1 {
 		return failures[0]
 	}
 	texts := make([]string, len(failures))
-	permanent := true
 	for i, err := range failures {
 		texts[i] = err.Error()
-		permanent = permanent && IsPermanent(err)
 	}
-	err := errors.New(strings.Join(texts, "; "))
-	if permanent {
-		return Permanent(err)
-	}
-	return err
+	return errors.New(strings.Join(texts, "; "))
 }
 
 // alertmanagerAuthHeader is the Authorization header of dest's credential.
@@ -135,14 +127,18 @@ func alertmanagerAuthHeader(dest *models.NotificationDestination) http.Header {
 }
 
 // alertmanagerErrorMessage is the excerpt of an error body, with the
-// credential masked in case a proxy in front echoes it.
+// credential, and the encoded user:password of basic auth, masked in case a
+// proxy in front echoes it.
 func alertmanagerErrorMessage(body string, dest *models.NotificationDestination) string {
 	if dest.Secret == "" {
 		return body
 	}
 	body = strings.ReplaceAll(body, dest.Secret, "[credential]")
-	if _, password, ok := strings.Cut(dest.Secret, ":"); ok && dest.Config.Auth == models.AlertmanagerAuthBasic && password != "" {
-		body = strings.ReplaceAll(body, password, "[credential]")
+	if dest.Config.Auth == models.AlertmanagerAuthBasic {
+		body = strings.ReplaceAll(body, base64.StdEncoding.EncodeToString([]byte(dest.Secret)), "[credential]")
+		if _, password, ok := strings.Cut(dest.Secret, ":"); ok && password != "" {
+			body = strings.ReplaceAll(body, password, "[credential]")
+		}
 	}
 	return body
 }
@@ -159,15 +155,23 @@ func alertmanagerAlertOf(extraLabels map[string]string, msg Message, now time.Ti
 	alert := alertmanagerAlert{
 		Labels:      alertmanagerLabels(extraLabels, c),
 		Annotations: alertmanagerAnnotations(msg.Event, c),
-		StartsAt:    instance.TriggeredAt.UTC(), GeneratorURL: c.URL,
+		StartsAt:    instance.TriggeredAt.UTC(),
 	}
 	if alert.StartsAt.IsZero() {
 		alert.StartsAt = now.UTC()
+	}
+	// Alertmanager rejects a generatorURL that is not an absolute URL.
+	if u, err := url.Parse(c.URL); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		alert.GeneratorURL = c.URL
 	}
 	if msg.Event == EventResolved {
 		alert.EndsAt = now.UTC()
 		if instance.ResolvedAt != nil {
 			alert.EndsAt = instance.ResolvedAt.UTC()
+		}
+		// Alertmanager rejects an alert that ends before it starts.
+		if alert.EndsAt.Before(alert.StartsAt) {
+			alert.EndsAt = alert.StartsAt
 		}
 		return alert, nil
 	}

@@ -42,10 +42,6 @@ type Message struct {
 	// EvaluatedAt is the evaluation that produced the message. An
 	// Alertmanager alert stays valid for four evaluation intervals after it.
 	EvaluatedAt time.Time `json:"evaluated_at,omitzero"`
-	// Resend marks a firing or no-data message that repeats an announced
-	// episode, so that Alertmanager keeps the alert. A failed resend is not
-	// retried: the next evaluation sends another.
-	Resend bool `json:"resend,omitempty"`
 }
 
 // Sender delivers one message to one destination, or to one recipient of an

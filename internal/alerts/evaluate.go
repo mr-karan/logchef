@@ -457,11 +457,11 @@ func (m *Manager) planOpen(alert *models.Alert, rule Rule, current *models.Alert
 	} else if prev != nil && current.Notified {
 		m.log.Debug("suppressing duplicate alert notification", "alert_id", alert.ID, "group_key", change.GroupKey)
 		if len(silencedBy) == 0 {
-			mc := messages()
-			labels, annotations := mc.metadata(status, change.Value, change.Group)
+			// The outbox sends a resend's version 2 content only, which has
+			// no version 1 labels or annotations.
 			entry := *prev
 			step.resend = true
-			step.notification = mc.notification(&entry, labels, annotations, status, change.Value)
+			step.notification = messages().notification(&entry, nil, nil, status, change.Value)
 		}
 		return step
 	}

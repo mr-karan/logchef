@@ -225,7 +225,7 @@ func (o *outbox) enqueue(ctx context.Context, tx store.StoreOps, n AlertNotifica
 	producer := DeliveryProducer
 	if resend {
 		// Alertmanager reads only the version 2 content.
-		msg.Resend, msg.Title, msg.Text, msg.Alert = true, "", "", nil
+		msg.Title, msg.Text, msg.Alert = "", "", nil
 		producer = ResendProducer
 	}
 	ref := DeliveryRef(o.alert.ID, episode.ID)
