@@ -233,8 +233,12 @@ func (s *Server) handleUpdateUser(c fiber.Ctx) error {
 	}
 
 	principal := principalFromLocals(c)
-	before, after, err := core.UpdateUser(c.Context(), s.store, s.log, principal, userID, updateData)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, _, err := core.UpdateUser(c.Context(), s.store, s.log, principal, userID, updateData, func(tx store.StoreOps, before, after *models.User) error {
+		auditSet(c, audit.UserTarget(after), audit.UserFields(before), audit.UserFields(after))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		// Handle specific error types from core
 		if errors.Is(err, core.ErrAdminGrantForbidden) {
 			metrics.RecordAuthorizationFailure(c.Route().Path, principal.User, "admin_grant_scope")
@@ -258,7 +262,6 @@ func (s *Server) handleUpdateUser(c fiber.Ctx) error {
 		return SendError(c, fiber.StatusInternalServerError, "Error updating user")
 	}
 
-	auditSet(c, audit.UserTarget(after), audit.UserFields(before), audit.UserFields(after))
 	updatedUser, err := core.GetUser(c.Context(), s.store, userID)
 	if err != nil {
 		s.log.Error("failed to get updated user", "error", err, "user_id", userID)
@@ -277,8 +280,12 @@ func (s *Server) handleDeleteUser(c fiber.Ctx) error {
 	}
 	userID := existing.ID
 
-	deleted, err := core.DeleteUser(c.Context(), s.store, s.log, userID)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, err := core.DeleteUser(c.Context(), s.store, s.log, userID, func(tx store.StoreOps, deleted *models.User) error {
+		auditSet(c, audit.UserTarget(deleted), audit.UserFields(deleted), nil)
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if errors.Is(err, core.ErrUserNotFound) {
 			return SendError(c, fiber.StatusNotFound, "User not found")
 		}
@@ -289,8 +296,6 @@ func (s *Server) handleDeleteUser(c fiber.Ctx) error {
 		s.log.Error("failed to delete user", "error", err, "user_id", userID)
 		return SendError(c, fiber.StatusInternalServerError, "Error deleting user")
 	}
-
-	auditSet(c, audit.UserTarget(deleted), audit.UserFields(deleted), nil)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "User deleted successfully"})
 }
 
@@ -473,7 +478,14 @@ func (s *Server) handleDeleteAPIToken(c fiber.Ctx) error {
 		return SendError(c, fiber.StatusBadRequest, "Invalid token ID format")
 	}
 
-	deleted, err := core.DeleteAPIToken(c.Context(), s.store, s.log, user.ID, tokenID)
+	err = s.auditedTx(c, fiber.StatusOK, func(tx store.StoreOps) error {
+		deleted, err := core.DeleteAPIToken(c.Context(), tx, s.log, user.ID, tokenID)
+		if err != nil {
+			return err
+		}
+		auditSet(c, audit.APITokenTarget(deleted), audit.APITokenFields(deleted), nil)
+		return nil
+	})
 	if err != nil {
 		if errors.Is(err, core.ErrAPITokenNotFound) {
 			return SendError(c, fiber.StatusNotFound, "API token not found")
@@ -482,8 +494,6 @@ func (s *Server) handleDeleteAPIToken(c fiber.Ctx) error {
 		s.log.Error("failed to delete API token", "error", err, "token_id", tokenID, "user_id", user.ID)
 		return SendError(c, fiber.StatusInternalServerError, "Error deleting API token")
 	}
-
-	auditSet(c, audit.APITokenTarget(deleted), audit.APITokenFields(deleted), nil)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "API token deleted successfully"})
 }
 
@@ -508,7 +518,15 @@ func (s *Server) handleCreateServiceAccount(c fiber.Ctx) error {
 		return SendError(c, fiber.StatusBadRequest, "Invalid request body")
 	}
 
-	account, err := core.CreateServiceAccount(c.Context(), s.store, s.log, req.Name)
+	var account *models.User
+	err := s.auditedTx(c, fiber.StatusCreated, func(tx store.StoreOps) error {
+		var err error
+		if account, err = core.CreateServiceAccount(c.Context(), tx, s.log, req.Name); err != nil {
+			return err
+		}
+		auditSet(c, audit.UserTarget(account), nil, audit.UserFields(account))
+		return nil
+	})
 	if err != nil {
 		if valErr, ok := errors.AsType[*core.ValidationError](err); ok {
 			return SendError(c, fiber.StatusBadRequest, valErr.Error())
@@ -516,7 +534,6 @@ func (s *Server) handleCreateServiceAccount(c fiber.Ctx) error {
 		s.log.Error("failed to create service account", "error", err)
 		return SendError(c, fiber.StatusInternalServerError, "Error creating service account")
 	}
-	auditSet(c, audit.UserTarget(account), nil, audit.UserFields(account))
 	return SendSuccess(c, fiber.StatusCreated, account)
 }
 
@@ -525,15 +542,18 @@ func (s *Server) handleDeleteServiceAccount(c fiber.Ctx) error {
 	if err != nil {
 		return SendError(c, fiber.StatusBadRequest, "Invalid service account ID format")
 	}
-	deleted, err := core.DeleteServiceAccount(c.Context(), s.store, s.log, userID)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, err = core.DeleteServiceAccount(c.Context(), s.store, s.log, userID, func(tx store.StoreOps, deleted *models.User) error {
+		auditSet(c, audit.UserTarget(deleted), audit.UserFields(deleted), nil)
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		if errors.Is(err, core.ErrUserNotFound) {
 			return SendError(c, fiber.StatusNotFound, "Service account not found")
 		}
 		s.log.Error("failed to delete service account", "error", err, "user_id", userID)
 		return SendError(c, fiber.StatusInternalServerError, "Error deleting service account")
 	}
-	auditSet(c, audit.UserTarget(deleted), audit.UserFields(deleted), nil)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Service account deleted successfully"})
 }
 
@@ -628,8 +648,9 @@ func (s *Server) handleAddServiceAccountToTeam(c fiber.Ctx) error {
 	if req.Role == "" {
 		req.Role = models.TeamRoleMember
 	}
-	before, after, err := core.AddTeamMember(c.Context(), s.store, s.log, req.TeamID, account.ID, req.Role)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusCreated)
+	_, _, err := core.AddTeamMember(c.Context(), s.store, s.log, req.TeamID, account.ID, req.Role, auditTeamMemberAdd(c, w))
+	if err := w.done(err); err != nil {
 		if valErr, ok := errors.AsType[*core.ValidationError](err); ok {
 			return SendError(c, fiber.StatusBadRequest, valErr.Error())
 		}
@@ -639,7 +660,6 @@ func (s *Server) handleAddServiceAccountToTeam(c fiber.Ctx) error {
 		s.log.Error("failed to add service account to team", "error", err, "user_id", account.ID, "team_id", req.TeamID)
 		return SendError(c, fiber.StatusInternalServerError, "Error adding service account to team")
 	}
-	auditTeamMemberAdd(c, before, after)
 	return SendSuccess(c, fiber.StatusCreated, fiber.Map{"message": "Service account added to team"})
 }
 
@@ -652,11 +672,11 @@ func (s *Server) handleRemoveServiceAccountFromTeam(c fiber.Ctx) error {
 	if err != nil {
 		return SendError(c, fiber.StatusBadRequest, "Invalid team ID format")
 	}
-	removed, err := core.RemoveTeamMember(c.Context(), s.store, s.log, teamID, account.ID)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, err = core.RemoveTeamMember(c.Context(), s.store, s.log, teamID, account.ID, auditTeamMemberRemove(c, w, teamID, account.ID))
+	if err := w.done(err); err != nil {
 		return SendError(c, fiber.StatusInternalServerError, "Error removing service account from team")
 	}
-	auditTeamMemberRemove(c, teamID, account.ID, removed)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Service account removed from team"})
 }
 
@@ -669,7 +689,14 @@ func (s *Server) handleDeleteServiceAccountToken(c fiber.Ctx) error {
 	if err != nil {
 		return SendError(c, fiber.StatusBadRequest, "Invalid token ID format")
 	}
-	deleted, err := core.DeleteAPIToken(c.Context(), s.store, s.log, account.ID, tokenID)
+	err = s.auditedTx(c, fiber.StatusOK, func(tx store.StoreOps) error {
+		deleted, err := core.DeleteAPIToken(c.Context(), tx, s.log, account.ID, tokenID)
+		if err != nil {
+			return err
+		}
+		auditSet(c, audit.APITokenTarget(deleted), audit.APITokenFields(deleted), nil)
+		return nil
+	})
 	if err != nil {
 		if errors.Is(err, core.ErrAPITokenNotFound) {
 			return SendError(c, fiber.StatusNotFound, "API token not found")
@@ -677,7 +704,6 @@ func (s *Server) handleDeleteServiceAccountToken(c fiber.Ctx) error {
 		s.log.Error("failed to delete service account token", "error", err, "token_id", tokenID, "user_id", account.ID)
 		return SendError(c, fiber.StatusInternalServerError, "Error deleting service account token")
 	}
-	auditSet(c, audit.APITokenTarget(deleted), audit.APITokenFields(deleted), nil)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "API token deleted successfully"})
 }
 

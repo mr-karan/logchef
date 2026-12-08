@@ -39,7 +39,7 @@ func TestDashboardDeleteCountsAReportInsertedConcurrently(t *testing.T) {
 			return err
 		}
 		go func() {
-			_, n, err := core.DeleteDashboard(ctx, s, discardLogger(), dash.ID)
+			_, n, err := core.DeleteDashboard(ctx, s, discardLogger(), dash.ID, nil)
 			result <- deleted{n, err}
 			close(done)
 		}()

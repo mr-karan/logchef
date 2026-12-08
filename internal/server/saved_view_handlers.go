@@ -7,6 +7,7 @@ import (
 
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/core"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -87,11 +88,14 @@ func (s *Server) handleCreateSavedView(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
-	view, err := core.CreateSavedView(c.Context(), s.store, s.datasources, caller, &req)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusCreated)
+	view, err := core.CreateSavedView(c.Context(), s.store, s.datasources, caller, &req, func(tx store.StoreOps, view *models.SavedView) error {
+		auditSet(c, audit.SavedViewTarget(view), nil, audit.SavedViewFields(view))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendSavedViewError(c, err, "Failed to create view")
 	}
-	auditSet(c, audit.SavedViewTarget(view), nil, audit.SavedViewFields(view))
 	return SendSuccess(c, fiber.StatusCreated, view)
 }
 
@@ -108,11 +112,14 @@ func (s *Server) handleUpdateSavedView(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
-	before, after, err := core.UpdateSavedView(c.Context(), s.store, s.datasources, caller, id, &req)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, after, err := core.UpdateSavedView(c.Context(), s.store, s.datasources, caller, id, &req, func(tx store.StoreOps, before, after *models.SavedView) error {
+		auditSet(c, audit.SavedViewTarget(after), audit.SavedViewFields(before), audit.SavedViewFields(after))
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendSavedViewError(c, err, "Failed to update view")
 	}
-	auditSet(c, audit.SavedViewTarget(after), audit.SavedViewFields(before), audit.SavedViewFields(after))
 	return SendSuccess(c, fiber.StatusOK, after)
 }
 
@@ -125,11 +132,14 @@ func (s *Server) handleDeleteSavedView(c fiber.Ctx) error {
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
-	view, err := core.DeleteSavedView(c.Context(), s.store, caller, id)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, err = core.DeleteSavedView(c.Context(), s.store, caller, id, func(tx store.StoreOps, view *models.SavedView) error {
+		auditSet(c, audit.SavedViewTarget(view), audit.SavedViewFields(view), nil)
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendSavedViewError(c, err, "Failed to delete view")
 	}
-	auditSet(c, audit.SavedViewTarget(view), audit.SavedViewFields(view), nil)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "View deleted"})
 }
 
@@ -142,13 +152,16 @@ func (s *Server) handleSetSavedViewDefault(c fiber.Ctx) error {
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
-	before, after, clearedID, err := core.SetSavedViewDefault(c.Context(), s.store, caller, id)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, after, _, err := core.SetSavedViewDefault(c.Context(), s.store, caller, id, func(tx store.StoreOps, before, after *models.SavedView, clearedID *models.SavedViewID) error {
+		auditSet(c, audit.SavedViewTarget(after), audit.SavedViewFields(before), audit.SavedViewFields(after))
+		auditDetail(c, "scope", after.Scope)
+		auditDetail(c, "cleared_view_id", clearedID)
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendSavedViewError(c, err, "Failed to set the default view")
 	}
-	auditSet(c, audit.SavedViewTarget(after), audit.SavedViewFields(before), audit.SavedViewFields(after))
-	auditDetail(c, "scope", after.Scope)
-	auditDetail(c, "cleared_view_id", clearedID)
 	return SendSuccess(c, fiber.StatusOK, after)
 }
 
@@ -161,11 +174,14 @@ func (s *Server) handleClearSavedViewDefault(c fiber.Ctx) error {
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
-	before, after, err := core.ClearSavedViewDefault(c.Context(), s.store, caller, id)
-	if err != nil {
+	w := s.beginAuditedWrite(c, fiber.StatusOK)
+	_, after, err := core.ClearSavedViewDefault(c.Context(), s.store, caller, id, func(tx store.StoreOps, before, after *models.SavedView) error {
+		auditSet(c, audit.SavedViewTarget(after), audit.SavedViewFields(before), audit.SavedViewFields(after))
+		auditDetail(c, "scope", after.Scope)
+		return w.record(tx)
+	})
+	if err := w.done(err); err != nil {
 		return s.sendSavedViewError(c, err, "Failed to clear the default view")
 	}
-	auditSet(c, audit.SavedViewTarget(after), audit.SavedViewFields(before), audit.SavedViewFields(after))
-	auditDetail(c, "scope", after.Scope)
 	return SendSuccess(c, fiber.StatusOK, after)
 }

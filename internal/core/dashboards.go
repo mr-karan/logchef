@@ -503,7 +503,10 @@ func dashboardWriteContract(existing *models.Dashboard, client models.DashboardC
 // compare-and-swap so a stale write cannot slip in between a newer save and
 // its commit. It returns the dashboard before and after the save; the
 // compare-and-swap proves that before is the row the save replaced.
-func UpdateDashboard(ctx context.Context, db store.Store, log *slog.Logger, id int, user *models.User, client models.DashboardClient, req *models.UpdateDashboardRequest) (before, updated *models.Dashboard, err error) {
+// record, when set, runs last in the transaction with the result.
+func UpdateDashboard(ctx context.Context, db store.Store, log *slog.Logger, id int, user *models.User, client models.DashboardClient, req *models.UpdateDashboardRequest,
+	record func(tx store.StoreOps, before, updated *models.Dashboard) error,
+) (before, updated *models.Dashboard, err error) {
 	if req == nil || user == nil {
 		return nil, nil, ErrInvalidDashboard
 	}
@@ -519,7 +522,7 @@ func UpdateDashboard(ctx context.Context, db store.Store, log *slog.Logger, id i
 		return nil, nil, err
 	}
 
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		existing, err := tx.GetDashboard(ctx, id)
 		if err != nil {
 			if models.IsNotFound(err) {
@@ -567,7 +570,12 @@ func UpdateDashboard(ctx context.Context, db store.Store, log *slog.Logger, id i
 			return fmt.Errorf("failed to reload dashboard: %w", err)
 		}
 		return nil
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, before, updated)
+	}))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -620,10 +628,13 @@ func authorizeDashboardSave(ctx context.Context, tx store.StoreOps, user *models
 // DeleteDashboard removes a dashboard by id. It returns the row it deleted,
 // read under the row lock of the delete, and the number of reports the
 // delete removed with it.
-func DeleteDashboard(ctx context.Context, db store.Store, log *slog.Logger, id int) (*models.Dashboard, int, error) {
+// record, when set, runs last in the transaction with the result.
+func DeleteDashboard(ctx context.Context, db store.Store, log *slog.Logger, id int,
+	record func(tx store.StoreOps, deleted *models.Dashboard, reports int) error,
+) (*models.Dashboard, int, error) {
 	var deleted *models.Dashboard
 	var reports int
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		var err error
 		if deleted, err = tx.GetDashboardForUpdate(ctx, id); err != nil {
 			return err
@@ -632,7 +643,12 @@ func DeleteDashboard(ctx context.Context, db store.Store, log *slog.Logger, id i
 			return err
 		}
 		return tx.DeleteDashboard(ctx, id)
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, deleted, reports)
+	}))
 	if err != nil {
 		if models.IsNotFound(err) {
 			return nil, 0, ErrDashboardNotFound

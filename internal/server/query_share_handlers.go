@@ -12,6 +12,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/mr-karan/logchef/internal/audit"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -70,12 +71,17 @@ func (s *Server) handleCreateQueryShare(c fiber.Ctx) error {
 		ExpiresAt: now.Add(ttl),
 		CreatedAt: now,
 	}
-	if err := s.store.CreateQueryShare(c.Context(), share); err != nil {
+	err = s.auditedTx(c, fiber.StatusCreated, func(tx store.StoreOps) error {
+		if err := tx.CreateQueryShare(c.Context(), share); err != nil {
+			return err
+		}
+		auditSet(c, audit.QueryShareTarget(share), nil, audit.QueryShareFields(share))
+		return nil
+	})
+	if err != nil {
 		s.log.Error("failed to create query share", "error", err, "team_id", teamID, "source_id", sourceID)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to create share link", models.GeneralErrorType)
 	}
-
-	auditSet(c, audit.QueryShareTarget(share), nil, audit.QueryShareFields(share))
 	return SendSuccess(c, fiber.StatusCreated, queryShareResponse(share, buildQueryShareURL(c, s.config.Server.FrontendURL, token)))
 }
 
@@ -157,15 +163,21 @@ func (s *Server) handleDeleteQueryShare(c fiber.Ctx) error {
 	if !hasGlobalAdminBypass(c) && share.CreatedBy != user.ID {
 		return SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or an admin can delete this share link", models.AuthorizationErrorType)
 	}
-	if err := s.store.DeleteQueryShare(c.Context(), token); err != nil {
+	err = s.auditedTx(c, fiber.StatusNoContent, func(tx store.StoreOps) error {
+		if err := tx.DeleteQueryShare(c.Context(), token); err != nil {
+			return err
+		}
+		// A share has no update, so the row read before the delete is the
+		// row that the delete removed.
+		auditSet(c, audit.QueryShareTarget(share), audit.QueryShareFields(share), nil)
+		return nil
+	})
+	if err != nil {
 		if models.IsNotFound(err) {
 			return SendErrorWithType(c, fiber.StatusNotFound, "Share link not found", models.NotFoundErrorType)
 		}
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to delete share link", models.GeneralErrorType)
 	}
-	// A share has no update, so the row read before the delete is the row
-	// that the delete removed.
-	auditSet(c, audit.QueryShareTarget(share), audit.QueryShareFields(share), nil)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 

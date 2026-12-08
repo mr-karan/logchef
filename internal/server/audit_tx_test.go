@@ -161,8 +161,9 @@ func runTxAuditCases(t *testing.T, cases []txAuditCase) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			forEachBackend(t, func(t *testing.T, _ string, db store.Store, _ *sql.DB) {
+			forEachBackend(t, func(t *testing.T, backend string, db store.Store, raw *sql.DB) {
 				e, faults := newFaultyAuditEnv(t, db, tc.options...)
+				e.raw, e.backend = raw, backend
 				req := tc.setup(t, e)
 				before := tc.state(t, e)
 				e.reset()
@@ -679,46 +680,9 @@ var auditBestEffortRoutes = []auditExemption{
 	{http.MethodPost, teamSourcePrefix + "/logs/export", "stores log.export before the stream starts (RecordOrFail)"},
 	{http.MethodPost, teamSourcePrefix + "/exports", "stores log.export with the job in one transaction"},
 	{http.MethodGet, teamSourcePrefix + "/exports/:exportID/download", "reads an export"},
-	{http.MethodDelete, "/api/v1/query-shares/:token", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/me/tokens/:tokenID", pendingTxAudit},
-	{http.MethodPut, "/api/v1/admin/users/:userID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/admin/users/:userID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/admin/service-accounts", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/admin/service-accounts/:userID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/admin/service-accounts/:userID/tokens/:tokenID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/admin/service-accounts/:userID/teams", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/admin/service-accounts/:userID/teams/:teamID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/admin/teams", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/admin/teams/:teamID", pendingTxAudit},
 	{http.MethodPost, "/api/v1/admin/sources", pendingTxAudit},
 	{http.MethodPut, "/api/v1/admin/sources/:sourceID", pendingTxAudit},
 	{http.MethodDelete, "/api/v1/admin/sources/:sourceID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/teams/:teamID/members/", pendingTxAudit},
-	{http.MethodPut, "/api/v1/teams/:teamID/members/:userID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/teams/:teamID/members/:userID", pendingTxAudit},
-	{http.MethodPut, "/api/v1/teams/:teamID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/collections/", pendingTxAudit},
-	{http.MethodPut, "/api/v1/collections/:collectionID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/collections/:collectionID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/collections/:collectionID/members", pendingTxAudit},
-	{http.MethodPut, "/api/v1/collections/:collectionID/members/:userID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/collections/:collectionID/members/:userID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/collections/:collectionID/teams", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/collections/:collectionID/teams/:teamID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/collections/:collectionID/items", pendingTxAudit},
-	{http.MethodPut, "/api/v1/collections/:collectionID/items/:queryID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/collections/:collectionID/items/:queryID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/saved-queries/", pendingTxAudit},
-	{http.MethodPut, "/api/v1/saved-queries/:queryID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/saved-queries/:queryID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/teams/:teamID/sources/", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/teams/:teamID/sources/:sourceID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/teams/:teamID/sources/:sourceID/query-shares", pendingTxAudit},
-	{http.MethodPost, "/api/v1/teams/:teamID/sources/:sourceID/views", pendingTxAudit},
-	{http.MethodPut, "/api/v1/teams/:teamID/sources/:sourceID/views/:viewID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/teams/:teamID/sources/:sourceID/views/:viewID", pendingTxAudit},
-	{http.MethodPut, "/api/v1/teams/:teamID/sources/:sourceID/views/:viewID/default", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/teams/:teamID/sources/:sourceID/views/:viewID/default", pendingTxAudit},
 	{http.MethodPost, "/api/v1/alerts/", pendingTxAudit},
 	{http.MethodPut, "/api/v1/alerts/:alertID", pendingTxAudit},
 	{http.MethodDelete, "/api/v1/alerts/:alertID", pendingTxAudit},
@@ -729,9 +693,6 @@ var auditBestEffortRoutes = []auditExemption{
 	{http.MethodPost, "/api/v1/notification-destinations/", pendingTxAudit},
 	{http.MethodPut, "/api/v1/notification-destinations/:destinationID", pendingTxAudit},
 	{http.MethodDelete, "/api/v1/notification-destinations/:destinationID", pendingTxAudit},
-	{http.MethodPost, "/api/v1/dashboards/", pendingTxAudit},
-	{http.MethodPut, "/api/v1/dashboards/:dashboardID", pendingTxAudit},
-	{http.MethodDelete, "/api/v1/dashboards/:dashboardID", pendingTxAudit},
 	{http.MethodPost, "/api/v1/reports/", pendingTxAudit},
 	{http.MethodPut, "/api/v1/reports/:reportID", pendingTxAudit},
 	{http.MethodDelete, "/api/v1/reports/:reportID", pendingTxAudit},
@@ -744,7 +705,7 @@ var auditBestEffortRoutes = []auditExemption{
 }
 
 // txAuditCaseTables lists every table of txAuditCase.
-var txAuditCaseTables = [][]txAuditCase{credentialAndPilotCases}
+var txAuditCaseTables = [][]txAuditCase{credentialAndPilotCases, configCases}
 
 // auditPolicyProblems names each route with an audit action that is neither
 // mandatory nor best-effort, or both; each mandatory route without an

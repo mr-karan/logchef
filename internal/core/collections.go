@@ -122,13 +122,16 @@ func ListCollectionsForUser(ctx context.Context, db store.Store, log *slog.Logge
 }
 
 // CreateCollection creates a shared collection owned by the caller.
-func CreateCollection(ctx context.Context, db store.Store, log *slog.Logger, name, description string, createdBy models.UserID) (*models.Collection, error) {
+// record, when set, runs last in the transaction with the result.
+func CreateCollection(ctx context.Context, db store.Store, log *slog.Logger, name, description string, createdBy models.UserID,
+	record func(tx store.StoreOps, created *models.Collection) error,
+) (*models.Collection, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, fmt.Errorf("name is required")
 	}
 	var collection *models.Collection
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		var err error
 		collection, err = tx.CreateCollection(ctx, name, description, false, createdBy)
 		if err != nil {
@@ -138,7 +141,12 @@ func CreateCollection(ctx context.Context, db store.Store, log *slog.Logger, nam
 			return fmt.Errorf("failed to add owner: %w", err)
 		}
 		return nil
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, collection)
+	}))
 	if err != nil {
 		return nil, err
 	}
@@ -216,12 +224,15 @@ func lockCollection(ctx context.Context, tx store.StoreOps, collectionID int) er
 // UpdateCollection renames/redescribes a collection. Owner-only. It returns
 // the collection before and after the write, both read under the collection
 // lock.
-func UpdateCollection(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, userID models.UserID, name, description string) (before, after *models.Collection, err error) {
+// record, when set, runs last in the transaction with the result.
+func UpdateCollection(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, userID models.UserID, name, description string,
+	record func(tx store.StoreOps, before, after *models.Collection) error,
+) (before, after *models.Collection, err error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, nil, fmt.Errorf("name is required")
 	}
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		if err := lockCollection(ctx, tx, collectionID); err != nil {
 			return err
 		}
@@ -243,7 +254,12 @@ func UpdateCollection(ctx context.Context, db store.Store, log *slog.Logger, col
 		}
 		before, after.CallerRole = collection, role
 		return nil
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, before, after)
+	}))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -252,9 +268,12 @@ func UpdateCollection(ctx context.Context, db store.Store, log *slog.Logger, col
 
 // DeleteCollection removes a collection and returns the row it deleted, read
 // under the collection lock. Owner-only; personal collections are protected.
-func DeleteCollection(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, userID models.UserID) (*models.Collection, error) {
+// record, when set, runs last in the transaction with the result.
+func DeleteCollection(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, userID models.UserID,
+	record func(tx store.StoreOps, deleted *models.Collection) error,
+) (*models.Collection, error) {
 	var deleted *models.Collection
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		if err := tx.LockMembershipWrites(ctx); err != nil {
 			return err
 		}
@@ -273,7 +292,12 @@ func DeleteCollection(ctx context.Context, db store.Store, log *slog.Logger, col
 			return ErrPersonalCollectionImmutable
 		}
 		return tx.DeleteCollection(ctx, collectionID)
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, deleted)
+	}))
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +310,10 @@ func DeleteCollection(ctx context.Context, db store.Store, log *slog.Logger, col
 // run under the collection lock, because membership is the authority that a
 // managed link hands out. It returns the membership it added, and nil when
 // the user was already a member, whose role the add leaves as it is.
-func AddCollectionMember(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, callerID, targetUserID models.UserID, role models.CollectionRole) (*models.CollectionMember, error) {
+// record, when set, runs last in the transaction with the result.
+func AddCollectionMember(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, callerID, targetUserID models.UserID, role models.CollectionRole,
+	record func(tx store.StoreOps, added *models.CollectionMember) error,
+) (*models.CollectionMember, error) {
 	switch role {
 	case models.CollectionRoleOwner, models.CollectionRoleEditor, models.CollectionRoleMember:
 		// valid
@@ -294,7 +321,7 @@ func AddCollectionMember(ctx context.Context, db store.Store, log *slog.Logger, 
 		return nil, ErrInvalidCollectionRole
 	}
 	var added *models.CollectionMember
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		if err := lockCollection(ctx, tx, collectionID); err != nil {
 			return err
 		}
@@ -321,7 +348,12 @@ func AddCollectionMember(ctx context.Context, db store.Store, log *slog.Logger, 
 		}
 		added, err = tx.GetCollectionMember(ctx, collectionID, targetUserID)
 		return err
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, added)
+	}))
 	if err != nil {
 		return nil, err
 	}
@@ -332,13 +364,16 @@ func AddCollectionMember(ctx context.Context, db store.Store, log *slog.Logger, 
 // change roles, and the last owner cannot be demoted. It returns the
 // membership before and after the change; they are equal when the role was
 // already set.
-func UpdateCollectionMemberRole(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, callerID, targetUserID models.UserID, role models.CollectionRole) (before, after *models.CollectionMember, err error) {
+// record, when set, runs last in the transaction with the result.
+func UpdateCollectionMemberRole(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, callerID, targetUserID models.UserID, role models.CollectionRole,
+	record func(tx store.StoreOps, before, after *models.CollectionMember) error,
+) (before, after *models.CollectionMember, err error) {
 	switch role {
 	case models.CollectionRoleOwner, models.CollectionRoleEditor, models.CollectionRoleMember:
 	default:
 		return nil, nil, ErrInvalidCollectionRole
 	}
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		if err := lockCollection(ctx, tx, collectionID); err != nil {
 			return err
 		}
@@ -383,7 +418,12 @@ func UpdateCollectionMemberRole(ctx context.Context, db store.Store, log *slog.L
 		}
 		after, err = tx.GetCollectionMember(ctx, collectionID, targetUserID)
 		return err
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, before, after)
+	}))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -395,9 +435,12 @@ func UpdateCollectionMemberRole(ctx context.Context, db store.Store, log *slog.L
 // team share is not affected: it ends only when the share or the team
 // membership is removed. It returns the membership it removed, and nil when
 // the user had none.
-func RemoveCollectionMember(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, callerID, targetUserID models.UserID) (*models.CollectionMember, error) {
+// record, when set, runs last in the transaction with the result.
+func RemoveCollectionMember(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, callerID, targetUserID models.UserID,
+	record func(tx store.StoreOps, removed *models.CollectionMember) error,
+) (*models.CollectionMember, error) {
 	var removed *models.CollectionMember
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		if err := lockCollection(ctx, tx, collectionID); err != nil {
 			return err
 		}
@@ -444,7 +487,12 @@ func RemoveCollectionMember(ctx context.Context, db store.Store, log *slog.Logge
 			return err
 		}
 		return tx.RemoveCollectionMember(ctx, collectionID, targetUserID)
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, removed)
+	}))
 	if err != nil {
 		return nil, err
 	}
@@ -490,12 +538,15 @@ func ListCollectionTeams(ctx context.Context, db store.StoreOps, log *slog.Logge
 // not global admins (or who call through OAuth) may only share with teams they
 // belong to, so the endpoint cannot be used to probe or reach arbitrary teams.
 // Sharing is idempotent; added reports whether this call created the share.
-func AddCollectionTeam(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, p access.Principal, teamID models.TeamID) (added bool, err error) {
+// record, when set, runs last in the transaction with the result.
+func AddCollectionTeam(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, p access.Principal, teamID models.TeamID,
+	record func(tx store.StoreOps, added bool) error,
+) (added bool, err error) {
 	if p.User == nil {
 		return false, ErrCollectionForbidden
 	}
 	callerID := p.User.ID
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		if err := lockCollection(ctx, tx, collectionID); err != nil {
 			return err
 		}
@@ -537,7 +588,12 @@ func AddCollectionTeam(ctx context.Context, db store.Store, log *slog.Logger, co
 		}
 		added = true
 		return nil
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, added)
+	}))
 	if err != nil {
 		return false, err
 	}
@@ -559,8 +615,11 @@ func collectionSharedWithTeam(ctx context.Context, tx store.StoreOps, collection
 // not need to belong to the team, so a share stays revocable after the owner
 // leaves it. Direct memberships and other team shares are untouched. removed
 // reports whether a share existed.
-func RemoveCollectionTeam(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, callerID models.UserID, teamID models.TeamID) (removed bool, err error) {
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+// record, when set, runs last in the transaction with the result.
+func RemoveCollectionTeam(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, callerID models.UserID, teamID models.TeamID,
+	record func(tx store.StoreOps, removed bool) error,
+) (removed bool, err error) {
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		if err := lockCollection(ctx, tx, collectionID); err != nil {
 			return err
 		}
@@ -578,7 +637,12 @@ func RemoveCollectionTeam(ctx context.Context, db store.Store, log *slog.Logger,
 			return err
 		}
 		return tx.RemoveCollectionTeam(ctx, collectionID, teamID)
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, removed)
+	}))
 	if err != nil {
 		return false, err
 	}
@@ -647,8 +711,11 @@ func validateLinkKind(collection *models.Collection, kind models.CollectionLinkK
 // inserted; a repeated POST of the same kind returns the stored link
 // unchanged, and a POST over a link of the other kind fails with
 // ErrCollectionLinkKindConflict. A POST never converts a link.
-func AddCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller *models.User, savedQueryID, sortOrder int, kind models.CollectionLinkKind) (link *models.CollectionItemLink, created bool, err error) {
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+// record, when set, runs last in the transaction with the result.
+func AddCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller *models.User, savedQueryID, sortOrder int, kind models.CollectionLinkKind,
+	record func(tx store.StoreOps, link *models.CollectionItemLink, created bool) error,
+) (link *models.CollectionItemLink, created bool, err error) {
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		w, err := beginLinkWrite(ctx, tx, log, collectionID, caller, savedQueryID)
 		if err != nil {
 			return err
@@ -687,7 +754,12 @@ func AddCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, co
 			return fmt.Errorf("%w: a %s link exists; use PUT to change its kind", ErrCollectionLinkKindConflict, link.Kind)
 		}
 		return nil
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, link, created)
+	}))
 	if err != nil {
 		return nil, false, err
 	}
@@ -700,8 +772,11 @@ func AddCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, co
 // names the old kind in its condition, so one changed row means the link had
 // the other kind. A link already of that kind is returned unchanged. before
 // is the link as it was when it changed, and nil when it did not.
-func UpdateCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller *models.User, savedQueryID int, kind models.CollectionLinkKind) (before, link *models.CollectionItemLink, err error) {
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+// record, when set, runs last in the transaction with the result.
+func UpdateCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller *models.User, savedQueryID int, kind models.CollectionLinkKind,
+	record func(tx store.StoreOps, before, link *models.CollectionItemLink) error,
+) (before, link *models.CollectionItemLink, err error) {
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		w, err := beginLinkWrite(ctx, tx, log, collectionID, caller, savedQueryID)
 		if err != nil {
 			return err
@@ -740,7 +815,12 @@ func UpdateCollectionItem(ctx context.Context, db store.Store, log *slog.Logger,
 				"user_id", caller.ID, "user_role", w.caller.Role)
 		}
 		return nil
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, before, link)
+	}))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -752,9 +832,12 @@ func UpdateCollectionItem(ctx context.Context, db store.Store, log *slog.Logger,
 // delegated. The query's creator or a global admin may also end a managed link
 // from any role in the collection. The kind is read under the collection
 // lock, so it cannot change before the delete. It returns the link it removed.
-func RemoveCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller *models.User, savedQueryID int) (*models.CollectionItemLink, error) {
+// record, when set, runs last in the transaction with the result.
+func RemoveCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller *models.User, savedQueryID int,
+	record func(tx store.StoreOps, link *models.CollectionItemLink) error,
+) (*models.CollectionItemLink, error) {
 	var link *models.CollectionItemLink
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		w, err := beginLinkWrite(ctx, tx, log, collectionID, caller, savedQueryID)
 		if err != nil {
 			return err
@@ -784,7 +867,12 @@ func RemoveCollectionItem(ctx context.Context, db store.Store, log *slog.Logger,
 			return ErrCollectionLinkNotFound
 		}
 		return nil
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, link)
+	}))
 	if err != nil {
 		return nil, err
 	}

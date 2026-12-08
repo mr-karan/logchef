@@ -249,7 +249,10 @@ func editableSavedView(ctx context.Context, db store.StoreOps, c SavedViewCaller
 // CreateSavedView creates a view owned by the caller's user (personal) or the
 // authorized team (team). It counts the scope and inserts in one
 // transaction; with IsDefault it also takes the scope's default there.
-func CreateSavedView(ctx context.Context, db store.Store, ds *datasource.Service, c SavedViewCaller, req *models.CreateSavedViewRequest) (*models.SavedView, error) {
+// record, when set, runs last in the transaction with the result.
+func CreateSavedView(ctx context.Context, db store.Store, ds *datasource.Service, c SavedViewCaller, req *models.CreateSavedViewRequest,
+	record func(tx store.StoreOps, created *models.SavedView) error,
+) (*models.SavedView, error) {
 	name, description, err := SavedViewText(req.Name, req.Description)
 	if err != nil {
 		return nil, err
@@ -281,7 +284,7 @@ func CreateSavedView(ctx context.Context, db store.Store, ds *datasource.Service
 		return nil, err
 	}
 
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		n, err := tx.CountSavedViewsInScope(ctx, view.ScopeKey())
 		if err != nil {
 			return fmt.Errorf("counting saved views: %w", err)
@@ -303,7 +306,12 @@ func CreateSavedView(ctx context.Context, db store.Store, ds *datasource.Service
 		}
 		view.IsDefault = true
 		return nil
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, view)
+	}))
 	if err != nil {
 		return nil, err
 	}
@@ -335,8 +343,11 @@ func takeSavedViewDefault(ctx context.Context, tx store.StoreOps, id models.Save
 
 // UpdateSavedView writes name, description and definition when the view is
 // still at the revision the caller loaded. It returns the view before and
-// after the save.
-func UpdateSavedView(ctx context.Context, db store.StoreOps, ds *datasource.Service, c SavedViewCaller, id models.SavedViewID, req *models.UpdateSavedViewRequest) (before, after *models.SavedView, err error) {
+// after the save. record, when set, runs last in the transaction of the
+// write with the same views.
+func UpdateSavedView(ctx context.Context, db store.Store, ds *datasource.Service, c SavedViewCaller, id models.SavedViewID, req *models.UpdateSavedViewRequest,
+	record func(tx store.StoreOps, before, after *models.SavedView) error,
+) (before, after *models.SavedView, err error) {
 	if req.Revision == nil {
 		return nil, nil, fmt.Errorf("%w: revision is required", ErrInvalidSavedView)
 	}
@@ -358,15 +369,26 @@ func UpdateSavedView(ctx context.Context, db store.StoreOps, ds *datasource.Serv
 
 	next := *before
 	next.Name, next.Description, next.Definition, next.Revision = name, description, def, *req.Revision
-	if err := db.UpdateSavedView(ctx, &next); err != nil {
-		switch {
-		case models.IsNotFound(err):
-			return nil, nil, ErrSavedViewNotFound
-		case models.IsConflict(err):
-			return nil, nil, updateConflict(ctx, db, id, *req.Revision)
-		default:
-			return nil, nil, fmt.Errorf("updating saved view %d: %w", id, err)
+	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+		if err := tx.UpdateSavedView(ctx, &next); err != nil {
+			return err
 		}
+		if record != nil {
+			return record(tx, before, withAccess(&next, c))
+		}
+		return nil
+	})
+	switch {
+	case err == nil:
+	case models.IsNotFound(err):
+		return nil, nil, ErrSavedViewNotFound
+	case models.IsConflict(err):
+		// After the rollback: a unique violation aborts a Postgres
+		// transaction, so the read that tells the two conflicts apart
+		// cannot run inside it.
+		return nil, nil, updateConflict(ctx, db, id, *req.Revision)
+	default:
+		return nil, nil, fmt.Errorf("updating saved view %d: %w", id, err)
 	}
 	return before, withAccess(&next, c), nil
 }
@@ -387,13 +409,23 @@ func updateConflict(ctx context.Context, db store.StoreOps, id models.SavedViewI
 	return ErrSavedViewNameTaken
 }
 
-// DeleteSavedView deletes a view the caller may edit and returns it.
-func DeleteSavedView(ctx context.Context, db store.StoreOps, c SavedViewCaller, id models.SavedViewID) (*models.SavedView, error) {
+// DeleteSavedView deletes a view the caller may edit and returns it. record,
+// when set, runs last in the transaction of the delete.
+func DeleteSavedView(ctx context.Context, db store.Store, c SavedViewCaller, id models.SavedViewID, record func(tx store.StoreOps, deleted *models.SavedView) error) (*models.SavedView, error) {
 	v, err := editableSavedView(ctx, db, c, id, false)
 	if err != nil {
 		return nil, err
 	}
-	if err := db.DeleteSavedView(ctx, id); err != nil {
+	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+		if err := tx.DeleteSavedView(ctx, id); err != nil {
+			return err
+		}
+		if record != nil {
+			return record(tx, v)
+		}
+		return nil
+	})
+	if err != nil {
 		if models.IsNotFound(err) {
 			return nil, ErrSavedViewNotFound
 		}
@@ -404,37 +436,57 @@ func DeleteSavedView(ctx context.Context, db store.StoreOps, c SavedViewCaller, 
 
 // SetSavedViewDefault makes the view the default of its scope. It returns the
 // view before and after, and the id of the view that lost the flag.
-func SetSavedViewDefault(ctx context.Context, db store.Store, c SavedViewCaller, id models.SavedViewID) (before, after *models.SavedView, clearedID *models.SavedViewID, err error) {
+// record, when set, runs last in the transaction with the result.
+func SetSavedViewDefault(ctx context.Context, db store.Store, c SavedViewCaller, id models.SavedViewID,
+	record func(tx store.StoreOps, before, after *models.SavedView, clearedID *models.SavedViewID) error,
+) (before, after *models.SavedView, clearedID *models.SavedViewID, err error) {
 	before, err = editableSavedView(ctx, db, c, id, true)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
-		clearedID, err = takeSavedViewDefault(ctx, tx, id)
-		return err
-	})
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	next := *before
 	next.IsDefault = true
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
+		clearedID, err = takeSavedViewDefault(ctx, tx, id)
+		return err
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, before, &next, clearedID)
+	}))
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	return before, &next, clearedID, nil
 }
 
 // ClearSavedViewDefault clears the view's default flag. It returns the view
-// before and after.
-func ClearSavedViewDefault(ctx context.Context, db store.StoreOps, c SavedViewCaller, id models.SavedViewID) (before, after *models.SavedView, err error) {
+// before and after. record, when set, runs last in the transaction of the
+// write with the same views.
+func ClearSavedViewDefault(ctx context.Context, db store.Store, c SavedViewCaller, id models.SavedViewID,
+	record func(tx store.StoreOps, before, after *models.SavedView) error,
+) (before, after *models.SavedView, err error) {
 	before, err = editableSavedView(ctx, db, c, id, true)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := db.ClearSavedViewDefault(ctx, id); err != nil {
+	next := *before
+	next.IsDefault = false
+	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+		if err := tx.ClearSavedViewDefault(ctx, id); err != nil {
+			return err
+		}
+		if record != nil {
+			return record(tx, before, &next)
+		}
+		return nil
+	})
+	if err != nil {
 		if models.IsNotFound(err) {
 			return nil, nil, ErrSavedViewNotFound
 		}
 		return nil, nil, fmt.Errorf("clearing saved view %d default: %w", id, err)
 	}
-	next := *before
-	next.IsDefault = false
 	return before, &next, nil
 }

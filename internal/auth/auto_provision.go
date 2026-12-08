@@ -81,7 +81,7 @@ func autoProvisionUser(ctx context.Context, db store.Store, rec *audit.Recorder,
 			log.Warn("auto_provision default_team_ids: team not found, skipping", "team_id", id, "email", email, "error", err)
 			continue
 		}
-		before, after, err := core.AddTeamMember(ctx, db, log, teamID, user.ID, models.TeamRoleMember)
+		before, after, err := core.AddTeamMember(ctx, db, log, teamID, user.ID, models.TeamRoleMember, nil)
 		if err != nil {
 			log.Warn("auto_provision default_team_ids: failed to add team membership, skipping", "team_id", id, "email", email, "error", err)
 			continue

@@ -71,7 +71,7 @@ func TestSilenceLimitHoldsUnderConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := AddTeamMember(ctx, pg, log, team.ID, user.ID, models.TeamRoleMember); err != nil {
+	if _, _, err := AddTeamMember(ctx, pg, log, team.ID, user.ID, models.TeamRoleMember, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := pg.AddTeamSource(ctx, team.ID, source.ID); err != nil {

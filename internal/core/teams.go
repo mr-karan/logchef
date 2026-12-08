@@ -135,8 +135,11 @@ func CreateTeam(ctx context.Context, db store.StoreOps, log *slog.Logger, name, 
 
 // UpdateTeam updates an existing team's mutable fields (name, description)
 // and returns the team before and after the update, both read under the row
-// lock of the write.
-func UpdateTeam(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, updateData models.Team) (before, after *models.Team, err error) {
+// lock of the write. record, when set, runs last in the transaction with the
+// same teams.
+func UpdateTeam(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, updateData models.Team,
+	record func(tx store.StoreOps, before, after *models.Team) error,
+) (before, after *models.Team, err error) {
 	if err := validateTeamUpdate(updateData); err != nil {
 		return nil, nil, err
 	}
@@ -168,11 +171,13 @@ func UpdateTeam(ctx context.Context, db store.Store, log *slog.Logger, teamID mo
 			existing.Description = updateData.Description
 			updated = true
 		}
-		if !updated {
-			return nil
+		if updated {
+			if err := tx.UpdateTeam(ctx, existing); err != nil {
+				return fmt.Errorf("error updating team: %w", err)
+			}
 		}
-		if err := tx.UpdateTeam(ctx, existing); err != nil {
-			return fmt.Errorf("error updating team: %w", err)
+		if record != nil {
+			return record(tx, before, after)
 		}
 		return nil
 	})
@@ -188,8 +193,9 @@ func UpdateTeam(ctx context.Context, db store.Store, log *slog.Logger, teamID mo
 }
 
 // DeleteTeam deletes a team and its associations (members, sources, queries),
-// and returns the team as read under the row lock of the delete.
-func DeleteTeam(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID) (*models.Team, error) {
+// and returns the team as read under the row lock of the delete. record, when
+// set, runs last in the transaction with the deleted team.
+func DeleteTeam(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, record func(tx store.StoreOps, deleted *models.Team) error) (*models.Team, error) {
 	var deleted *models.Team
 	err := db.WithTx(ctx, func(tx store.StoreOps) error {
 		if err := tx.LockMembershipWrites(ctx); err != nil {
@@ -211,6 +217,9 @@ func DeleteTeam(ctx context.Context, db store.Store, log *slog.Logger, teamID mo
 			return fmt.Errorf("error deleting team: %w", err)
 		}
 		deleted = existing
+		if record != nil {
+			return record(tx, deleted)
+		}
 		return nil
 	})
 	if err != nil {
@@ -240,8 +249,11 @@ func ListTeamMembers(ctx context.Context, db store.StoreOps, teamID models.TeamI
 // already a member, it updates their role. It returns the membership before
 // (nil for a new member) and after the write, both read under the row lock of
 // the write. It takes no LockMembershipWrites: provisioning copes with
-// concurrent membership writes and must not wait for them.
-func AddTeamMember(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, userID models.UserID, role models.TeamRole) (before, after *models.TeamMember, err error) {
+// concurrent membership writes and must not wait for them. record, when set,
+// runs last in the transaction with the same memberships.
+func AddTeamMember(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, userID models.UserID, role models.TeamRole,
+	record func(tx store.StoreOps, before, after *models.TeamMember) error,
+) (before, after *models.TeamMember, err error) {
 	if err := validateTeamMember(teamID, userID, role); err != nil {
 		return nil, nil, err
 	}
@@ -286,8 +298,13 @@ func AddTeamMember(ctx context.Context, db store.Store, log *slog.Logger, teamID
 			log.Debug("user already team member with correct role", "team_id", teamID, "user_id", userID, "role", role)
 		}
 		before = existing
-		after, err = tx.GetTeamMember(ctx, teamID, userID)
-		return err
+		if after, err = tx.GetTeamMember(ctx, teamID, userID); err != nil {
+			return err
+		}
+		if record != nil {
+			return record(tx, before, after)
+		}
+		return nil
 	})
 	if err != nil {
 		if !errors.Is(err, ErrTeamNotFound) && !errors.Is(err, ErrUserNotFound) {
@@ -301,8 +318,11 @@ func AddTeamMember(ctx context.Context, db store.Store, log *slog.Logger, teamID
 // UpdateTeamMemberRole changes the role of an existing team member. Unlike
 // AddTeamMember it never adds a membership, so a role change cannot re-add a
 // member someone else just removed. It returns the membership before and after
-// the change; they are equal when the role was already set.
-func UpdateTeamMemberRole(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, userID models.UserID, role models.TeamRole) (before, after *models.TeamMember, err error) {
+// the change; they are equal when the role was already set. record, when set,
+// runs last in the transaction with the same memberships.
+func UpdateTeamMemberRole(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, userID models.UserID, role models.TeamRole,
+	record func(tx store.StoreOps, before, after *models.TeamMember) error,
+) (before, after *models.TeamMember, err error) {
 	if err := validateTeamMember(teamID, userID, role); err != nil {
 		return nil, nil, err
 	}
@@ -317,16 +337,20 @@ func UpdateTeamMemberRole(ctx context.Context, db store.Store, log *slog.Logger,
 		if before == nil {
 			return ErrTeamMemberNotFound
 		}
-		if before.Role == role {
-			after = before
-			return nil
+		after = before
+		if before.Role != role {
+			log.Info("updating team member role", "team_id", teamID, "user_id", userID, "old_role", before.Role, "new_role", role)
+			if err := tx.UpdateTeamMemberRole(ctx, teamID, userID, role); err != nil {
+				return fmt.Errorf("error updating team member role: %w", err)
+			}
+			if after, err = tx.GetTeamMember(ctx, teamID, userID); err != nil {
+				return err
+			}
 		}
-		log.Info("updating team member role", "team_id", teamID, "user_id", userID, "old_role", before.Role, "new_role", role)
-		if err := tx.UpdateTeamMemberRole(ctx, teamID, userID, role); err != nil {
-			return fmt.Errorf("error updating team member role: %w", err)
+		if record != nil {
+			return record(tx, before, after)
 		}
-		after, err = tx.GetTeamMember(ctx, teamID, userID)
-		return err
+		return nil
 	})
 	if err != nil {
 		return nil, nil, err
@@ -336,8 +360,9 @@ func UpdateTeamMemberRole(ctx context.Context, db store.Store, log *slog.Logger,
 
 // RemoveTeamMember removes a user from a team and returns the membership it
 // removed, read under the row lock of the delete. Removing a non-member is a
-// no-op that returns a nil membership.
-func RemoveTeamMember(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, userID models.UserID) (*models.TeamMember, error) {
+// no-op that returns a nil membership. record, when set, runs last in the
+// transaction with the same membership.
+func RemoveTeamMember(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, userID models.UserID, record func(tx store.StoreOps, removed *models.TeamMember) error) (*models.TeamMember, error) {
 	var removed *models.TeamMember
 	err := db.WithTx(ctx, func(tx store.StoreOps) error {
 		existing, err := tx.GetTeamMemberForUpdate(ctx, teamID, userID)
@@ -346,13 +371,16 @@ func RemoveTeamMember(ctx context.Context, db store.Store, log *slog.Logger, tea
 		}
 		if existing == nil {
 			log.Debug("user not a member of team, nothing to remove", "team_id", teamID, "user_id", userID)
-			return nil
+		} else {
+			log.Info("removing team member", "team_id", teamID, "user_id", userID)
+			if err := tx.RemoveTeamMember(ctx, teamID, userID); err != nil {
+				return fmt.Errorf("error removing team member: %w", err)
+			}
+			removed = existing
 		}
-		log.Info("removing team member", "team_id", teamID, "user_id", userID)
-		if err := tx.RemoveTeamMember(ctx, teamID, userID); err != nil {
-			return fmt.Errorf("error removing team member: %w", err)
+		if record != nil {
+			return record(tx, removed)
 		}
-		removed = existing
 		return nil
 	})
 	if err != nil {
@@ -411,7 +439,8 @@ func ListTeamSources(ctx context.Context, db store.StoreOps, ds *datasource.Serv
 // may only link a source they can already query through one of their teams:
 // otherwise a team admin could link any source and read its logs. A source the
 // caller cannot see is reported as not found, so source IDs cannot be probed.
-func AddTeamSource(ctx context.Context, db store.Store, log *slog.Logger, p access.Principal, teamID models.TeamID, sourceID models.SourceID) (existed bool, err error) {
+// record, when set, runs last in the transaction.
+func AddTeamSource(ctx context.Context, db store.Store, log *slog.Logger, p access.Principal, teamID models.TeamID, sourceID models.SourceID, record func(tx store.StoreOps, existed bool) error) (existed bool, err error) {
 	err = db.WithTx(ctx, func(tx store.StoreOps) error {
 		if err := tx.LockMembershipWrites(ctx); err != nil {
 			return err
@@ -442,6 +471,9 @@ func AddTeamSource(ctx context.Context, db store.Store, log *slog.Logger, p acce
 			log.Error("failed to add team source in db", "error", err, "team_id", teamID, "source_id", sourceID)
 			return fmt.Errorf("error adding team source: %w", err)
 		}
+		if record != nil {
+			return record(tx, existed)
+		}
 		return nil
 	})
 	return existed, err
@@ -449,8 +481,9 @@ func AddTeamSource(ctx context.Context, db store.Store, log *slog.Logger, p acce
 
 // RemoveTeamSource removes the association between a source and a team, and
 // reports whether a link existed, read under LockMembershipWrites. Unlinking
-// a source that is not linked is a no-op.
-func RemoveTeamSource(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, sourceID models.SourceID) (removed bool, err error) {
+// a source that is not linked is a no-op. record, when set, runs last in the
+// transaction.
+func RemoveTeamSource(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, sourceID models.SourceID, record func(tx store.StoreOps, removed bool) error) (removed bool, err error) {
 	err = db.WithTx(ctx, func(tx store.StoreOps) error {
 		if err := tx.LockMembershipWrites(ctx); err != nil {
 			return err
@@ -458,13 +491,15 @@ func RemoveTeamSource(ctx context.Context, db store.Store, log *slog.Logger, tea
 		if removed, err = tx.TeamHasSource(ctx, teamID, sourceID); err != nil {
 			return fmt.Errorf("error checking team source: %w", err)
 		}
-		if !removed {
-			return nil
+		if removed {
+			log.Info("removing source from team", "team_id", teamID, "source_id", sourceID)
+			if err := tx.RemoveTeamSource(ctx, teamID, sourceID); err != nil {
+				log.Error("failed to remove team source from db", "error", err, "team_id", teamID, "source_id", sourceID)
+				return fmt.Errorf("error removing team source: %w", err)
+			}
 		}
-		log.Info("removing source from team", "team_id", teamID, "source_id", sourceID)
-		if err := tx.RemoveTeamSource(ctx, teamID, sourceID); err != nil {
-			log.Error("failed to remove team source from db", "error", err, "team_id", teamID, "source_id", sourceID)
-			return fmt.Errorf("error removing team source: %w", err)
+		if record != nil {
+			return record(tx, removed)
 		}
 		return nil
 	})

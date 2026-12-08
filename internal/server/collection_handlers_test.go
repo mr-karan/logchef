@@ -122,7 +122,7 @@ func TestCollectionTeamRoutesTokenScopes(t *testing.T) {
 	e := newCollectionRouteEnv(t)
 	owner := mkTestUser(t, e.s.store, "scope-owner@test.dev", models.UserRoleMember)
 	team, _ := mkTestTeam(t, e.s.store, "scope-team", owner)
-	coll, err := core.CreateCollection(context.Background(), e.s.store, e.s.log, "Scoped", "", owner.ID)
+	coll, err := core.CreateCollection(context.Background(), e.s.store, e.s.log, "Scoped", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
@@ -165,11 +165,11 @@ func TestCollectionTeamRoutesSharingFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSavedQuery: %v", err)
 	}
-	coll, err := core.CreateCollection(ctx, db, e.s.log, "Flow", "", owner.ID)
+	coll, err := core.CreateCollection(ctx, db, e.s.log, "Flow", "", owner.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
-	if _, _, err := core.AddCollectionItem(ctx, db, e.s.log, coll.ID, owner, sq.ID, 0, models.CollectionLinkManaged); err != nil {
+	if _, _, err := core.AddCollectionItem(ctx, db, e.s.log, coll.ID, owner, sq.ID, 0, models.CollectionLinkManaged, nil); err != nil {
 		t.Fatalf("AddCollectionItem: %v", err)
 	}
 
@@ -288,7 +288,7 @@ func TestCollectionTeamRoutesSharingFlow(t *testing.T) {
 
 	// A global admin who owns a collection may pick any team, and gets 404 for
 	// a missing one.
-	adminColl, err := core.CreateCollection(ctx, db, e.s.log, "Admin owned", "", admin.ID)
+	adminColl, err := core.CreateCollection(ctx, db, e.s.log, "Admin owned", "", admin.ID, nil)
 	if err != nil {
 		t.Fatalf("CreateCollection(admin): %v", err)
 	}

@@ -308,7 +308,10 @@ func requestMayRemoveAdmin(u models.User) bool {
 // UpdateUser authorizes the transition while preserving an active admin and
 // revoking deactivated sessions. It returns the user before and after the
 // update, both read under the row lock of the write.
-func UpdateUser(ctx context.Context, db store.Store, log *slog.Logger, principal access.Principal, userID models.UserID, updateData models.User) (before, after *models.User, err error) {
+// record, when set, runs last in the transaction with the result.
+func UpdateUser(ctx context.Context, db store.Store, log *slog.Logger, principal access.Principal, userID models.UserID, updateData models.User,
+	record func(tx store.StoreOps, before, after *models.User) error,
+) (before, after *models.User, err error) {
 	if err := validateUserUpdate(updateData); err != nil {
 		return nil, nil, err
 	}
@@ -317,50 +320,16 @@ func UpdateUser(ctx context.Context, db store.Store, log *slog.Logger, principal
 	// before the row lock and never after a stale read.
 	mayRemoveAdmin := requestMayRemoveAdmin(updateData)
 	var deactivated bool
-	if err := db.WithTx(ctx, func(tx store.StoreOps) error {
-		if mayRemoveAdmin {
-			if err := tx.LockMembershipWrites(ctx); err != nil {
-				return err
-			}
-		}
-		existing, err := tx.GetUserForUpdate(ctx, userID)
-		if err != nil {
-			if models.IsNotFound(err) {
-				return ErrUserNotFound
-			}
-			return fmt.Errorf("error getting user for update: %w", err)
-		}
-
-		prior := *existing
-		before, after = &prior, existing
-		updated, deactivating, err := applyUserUpdates(existing, updateData)
-		if err != nil {
-			return err
-		}
-		if !updated {
+	if err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
+		var err error
+		before, after, deactivated, err = writeUserUpdate(ctx, tx, log, principal, userID, updateData, mayRemoveAdmin)
+		return err
+	}, func(tx store.StoreOps) error {
+		if record == nil {
 			return nil
 		}
-		if err := AuthorizeAdminTransition(principal, prior, *existing); err != nil {
-			return err
-		}
-		if isActiveAdmin(&prior) && !isActiveAdmin(existing) {
-			if err := ensureAnotherActiveAdmin(ctx, tx); err != nil {
-				return err
-			}
-		}
-
-		existing.UpdatedAt = time.Now().UTC()
-		if err := tx.UpdateUser(ctx, existing); err != nil {
-			return fmt.Errorf("error updating user: %w", err)
-		}
-		if deactivating {
-			if err := RevokeUserSessions(ctx, tx, log, userID); err != nil {
-				return fmt.Errorf("error revoking sessions for deactivated user: %w", err)
-			}
-			deactivated = true
-		}
-		return nil
-	}); err != nil {
+		return record(tx, before, after)
+	})); err != nil {
 		if !errors.Is(err, ErrCannotDeleteLastAdmin) && !errors.Is(err, ErrUserNotFound) && !errors.Is(err, ErrAdminGrantForbidden) {
 			log.Error("failed to update user", "error", err, "user_id", userID)
 		}
@@ -373,6 +342,52 @@ func UpdateUser(ctx context.Context, db store.Store, log *slog.Logger, principal
 		log.Debug("user updated", "user_id", userID)
 	}
 	return before, after, nil
+}
+
+// writeUserUpdate applies updateData to the locked user inside tx and
+// returns the user before and after, and whether the update deactivated
+// it. before and after are equal when nothing changed.
+func writeUserUpdate(ctx context.Context, tx store.StoreOps, log *slog.Logger, principal access.Principal, userID models.UserID, updateData models.User, mayRemoveAdmin bool) (before, after *models.User, deactivated bool, err error) {
+	if mayRemoveAdmin {
+		if err := tx.LockMembershipWrites(ctx); err != nil {
+			return nil, nil, false, err
+		}
+	}
+	existing, err := tx.GetUserForUpdate(ctx, userID)
+	if err != nil {
+		if models.IsNotFound(err) {
+			return nil, nil, false, ErrUserNotFound
+		}
+		return nil, nil, false, fmt.Errorf("error getting user for update: %w", err)
+	}
+
+	prior := *existing
+	updated, deactivating, err := applyUserUpdates(existing, updateData)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if !updated {
+		return &prior, existing, false, nil
+	}
+	if err := AuthorizeAdminTransition(principal, prior, *existing); err != nil {
+		return nil, nil, false, err
+	}
+	if isActiveAdmin(&prior) && !isActiveAdmin(existing) {
+		if err := ensureAnotherActiveAdmin(ctx, tx); err != nil {
+			return nil, nil, false, err
+		}
+	}
+
+	existing.UpdatedAt = time.Now().UTC()
+	if err := tx.UpdateUser(ctx, existing); err != nil {
+		return nil, nil, false, fmt.Errorf("error updating user: %w", err)
+	}
+	if deactivating {
+		if err := RevokeUserSessions(ctx, tx, log, userID); err != nil {
+			return nil, nil, false, fmt.Errorf("error revoking sessions for deactivated user: %w", err)
+		}
+	}
+	return &prior, existing, deactivating, nil
 }
 
 // applyUserUpdates mutates existing in place from the provided updateData and
@@ -450,9 +465,12 @@ func applyStatusUpdate(existing *models.User, updateData models.User) (changed, 
 // user holds. The user row and session rows are removed in the same
 // transaction so a deleted user can never be left with a live session. It
 // returns the user as read under the row lock of the delete.
-func DeleteUser(ctx context.Context, db store.Store, log *slog.Logger, id models.UserID) (*models.User, error) {
+// record, when set, runs last in the transaction with the result.
+func DeleteUser(ctx context.Context, db store.Store, log *slog.Logger, id models.UserID,
+	record func(tx store.StoreOps, deleted *models.User) error,
+) (*models.User, error) {
 	var deleted *models.User
-	if err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	if err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		if err := tx.LockMembershipWrites(ctx); err != nil {
 			return err
 		}
@@ -476,7 +494,12 @@ func DeleteUser(ctx context.Context, db store.Store, log *slog.Logger, id models
 		}
 		deleted = existing
 		return nil
-	}); err != nil {
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, deleted)
+	})); err != nil {
 		// The last-admin guard is an expected validation rejection, not a
 		// failure — don't log it at Error level.
 		if !errors.Is(err, ErrCannotDeleteLastAdmin) {
@@ -491,9 +514,12 @@ func DeleteUser(ctx context.Context, db store.Store, log *slog.Logger, id models
 
 // DeleteServiceAccount deletes a service principal and its
 // tokens/memberships, and returns it as read under the row lock of the delete.
-func DeleteServiceAccount(ctx context.Context, db store.Store, log *slog.Logger, id models.UserID) (*models.User, error) {
+// record, when set, runs last in the transaction with the result.
+func DeleteServiceAccount(ctx context.Context, db store.Store, log *slog.Logger, id models.UserID,
+	record func(tx store.StoreOps, deleted *models.User) error,
+) (*models.User, error) {
 	var deleted *models.User
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		if err := tx.LockMembershipWrites(ctx); err != nil {
 			return err
 		}
@@ -513,7 +539,12 @@ func DeleteServiceAccount(ctx context.Context, db store.Store, log *slog.Logger,
 		}
 		deleted = existing
 		return nil
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, deleted)
+	}))
 	if err != nil {
 		return nil, err
 	}

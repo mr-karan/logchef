@@ -20,7 +20,7 @@ func seedTeamWithMember(t *testing.T, db *sqlite.DB, teamName, ownerEmail string
 	if err != nil {
 		t.Fatalf("CreateTeam(%q): %v", teamName, err)
 	}
-	if _, _, err := AddTeamMember(context.Background(), db, log, team.ID, user.ID, role); err != nil {
+	if _, _, err := AddTeamMember(context.Background(), db, log, team.ID, user.ID, role, nil); err != nil {
 		t.Fatalf("AddTeamMember(team=%d, user=%d, role=%s): %v", team.ID, user.ID, role, err)
 	}
 	return team.ID, user.ID
@@ -87,12 +87,12 @@ func TestAddTeamMemberIsUpsertNotDuplicate(t *testing.T) {
 	}
 	user := newTestUser(t, db, "upsert-member@example.com", "Member")
 
-	if _, _, err := AddTeamMember(ctx, db, log, team.ID, user.ID, models.TeamRoleMember); err != nil {
+	if _, _, err := AddTeamMember(ctx, db, log, team.ID, user.ID, models.TeamRoleMember, nil); err != nil {
 		t.Fatalf("AddTeamMember(initial): %v", err)
 	}
 	// Re-adding with a different role must update in place, not error or
 	// create a second membership row.
-	if _, _, err := AddTeamMember(ctx, db, log, team.ID, user.ID, models.TeamRoleAdmin); err != nil {
+	if _, _, err := AddTeamMember(ctx, db, log, team.ID, user.ID, models.TeamRoleAdmin, nil); err != nil {
 		t.Fatalf("AddTeamMember(role change): %v", err)
 	}
 
@@ -114,7 +114,7 @@ func TestAddTeamMemberIsUpsertNotDuplicate(t *testing.T) {
 	}
 
 	// Re-adding with the SAME role again is also a no-op, not an error.
-	if _, _, err := AddTeamMember(ctx, db, log, team.ID, user.ID, models.TeamRoleAdmin); err != nil {
+	if _, _, err := AddTeamMember(ctx, db, log, team.ID, user.ID, models.TeamRoleAdmin, nil); err != nil {
 		t.Errorf("AddTeamMember(same role again): %v", err)
 	}
 }
@@ -133,13 +133,13 @@ func TestAddTeamMemberValidation(t *testing.T) {
 	}
 	user := newTestUser(t, db, "validation-member@example.com", "Member")
 
-	if _, _, err := AddTeamMember(ctx, db, log, models.TeamID(999999), user.ID, models.TeamRoleMember); !errors.Is(err, ErrTeamNotFound) {
+	if _, _, err := AddTeamMember(ctx, db, log, models.TeamID(999999), user.ID, models.TeamRoleMember, nil); !errors.Is(err, ErrTeamNotFound) {
 		t.Errorf("AddTeamMember(missing team) err = %v, want ErrTeamNotFound", err)
 	}
-	if _, _, err := AddTeamMember(ctx, db, log, team.ID, models.UserID(999999), models.TeamRoleMember); !errors.Is(err, ErrUserNotFound) {
+	if _, _, err := AddTeamMember(ctx, db, log, team.ID, models.UserID(999999), models.TeamRoleMember, nil); !errors.Is(err, ErrUserNotFound) {
 		t.Errorf("AddTeamMember(missing user) err = %v, want ErrUserNotFound", err)
 	}
-	if _, _, err := AddTeamMember(ctx, db, log, team.ID, user.ID, models.TeamRole("owner")); err == nil {
+	if _, _, err := AddTeamMember(ctx, db, log, team.ID, user.ID, models.TeamRole("owner"), nil); err == nil {
 		t.Error("AddTeamMember(invalid role) should have failed")
 	}
 }
@@ -159,7 +159,7 @@ func TestRemoveTeamMemberNotAMemberIsNoOp(t *testing.T) {
 	}
 	stranger := newTestUser(t, db, "remove-noop-stranger@example.com", "Stranger")
 
-	if _, err := RemoveTeamMember(ctx, db, log, team.ID, stranger.ID); err != nil {
+	if _, err := RemoveTeamMember(ctx, db, log, team.ID, stranger.ID, nil); err != nil {
 		t.Errorf("RemoveTeamMember(never a member) err = %v, want nil", err)
 	}
 }
@@ -177,7 +177,7 @@ func TestRemoveTeamMemberRemovesMembership(t *testing.T) {
 	if isMember, err := IsTeamMember(ctx, db, team, userID); err != nil || !isMember {
 		t.Fatalf("precondition IsTeamMember = %v / %v, want true", isMember, err)
 	}
-	if _, err := RemoveTeamMember(ctx, db, log, team, userID); err != nil {
+	if _, err := RemoveTeamMember(ctx, db, log, team, userID, nil); err != nil {
 		t.Fatalf("RemoveTeamMember: %v", err)
 	}
 	if isMember, err := IsTeamMember(ctx, db, team, userID); err != nil || isMember {
@@ -250,11 +250,11 @@ func TestUpdateTeamNameConflict(t *testing.T) {
 		t.Fatalf("CreateTeam(beta): %v", err)
 	}
 
-	if _, _, err := UpdateTeam(ctx, db, log, teamA.ID, models.Team{Name: "team-beta"}); !errors.Is(err, ErrTeamAlreadyExists) {
+	if _, _, err := UpdateTeam(ctx, db, log, teamA.ID, models.Team{Name: "team-beta"}, nil); !errors.Is(err, ErrTeamAlreadyExists) {
 		t.Errorf("UpdateTeam(rename to existing) err = %v, want ErrTeamAlreadyExists", err)
 	}
 
-	if _, _, err := UpdateTeam(ctx, db, log, teamA.ID, models.Team{Name: "team-alpha-renamed"}); err != nil {
+	if _, _, err := UpdateTeam(ctx, db, log, teamA.ID, models.Team{Name: "team-alpha-renamed"}, nil); err != nil {
 		t.Errorf("UpdateTeam(rename to free name): %v", err)
 	}
 	updated, err := GetTeam(ctx, db, teamA.ID)
@@ -262,7 +262,7 @@ func TestUpdateTeamNameConflict(t *testing.T) {
 		t.Errorf("GetTeam after rename = %+v / %v", updated, err)
 	}
 
-	if _, _, err := UpdateTeam(ctx, db, log, models.TeamID(999999), models.Team{Name: "whatever"}); !errors.Is(err, ErrTeamNotFound) {
+	if _, _, err := UpdateTeam(ctx, db, log, models.TeamID(999999), models.Team{Name: "whatever"}, nil); !errors.Is(err, ErrTeamNotFound) {
 		t.Errorf("UpdateTeam(missing team) err = %v, want ErrTeamNotFound", err)
 	}
 }
@@ -283,7 +283,7 @@ func TestTeamHasSourceAccessFollowsTheLink(t *testing.T) {
 	if has, err := TeamHasSourceAccess(ctx, db, team, src.ID); err != nil || has {
 		t.Fatalf("before the link: TeamHasSourceAccess = %v, %v; want false", has, err)
 	}
-	if _, err := AddTeamSource(ctx, db, log, access.SystemPrincipal(), team, src.ID); err != nil {
+	if _, err := AddTeamSource(ctx, db, log, access.SystemPrincipal(), team, src.ID, nil); err != nil {
 		t.Fatalf("AddTeamSource: %v", err)
 	}
 	if has, err := TeamHasSourceAccess(ctx, db, team, src.ID); err != nil || !has {
@@ -306,7 +306,7 @@ func TestListTeamsWithAccessToSourceIntersection(t *testing.T) {
 	src := newTestSource(t, db, "intersection-src")
 
 	linkedAndMember, userID := seedTeamWithMember(t, db, "linked-and-member", "intersection-user@example.com", models.TeamRoleMember)
-	if _, err := AddTeamSource(ctx, db, log, access.SystemPrincipal(), linkedAndMember, src.ID); err != nil {
+	if _, err := AddTeamSource(ctx, db, log, access.SystemPrincipal(), linkedAndMember, src.ID, nil); err != nil {
 		t.Fatalf("AddTeamSource(linkedAndMember): %v", err)
 	}
 
@@ -315,7 +315,7 @@ func TestListTeamsWithAccessToSourceIntersection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTeam(linkedNotMember): %v", err)
 	}
-	if _, err := AddTeamSource(ctx, db, log, access.SystemPrincipal(), linkedNotMember.ID, src.ID); err != nil {
+	if _, err := AddTeamSource(ctx, db, log, access.SystemPrincipal(), linkedNotMember.ID, src.ID, nil); err != nil {
 		t.Fatalf("AddTeamSource(linkedNotMember): %v", err)
 	}
 
@@ -324,7 +324,7 @@ func TestListTeamsWithAccessToSourceIntersection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTeam(memberNotLinked): %v", err)
 	}
-	if _, _, err := AddTeamMember(ctx, db, log, memberNotLinked.ID, userID, models.TeamRoleMember); err != nil {
+	if _, _, err := AddTeamMember(ctx, db, log, memberNotLinked.ID, userID, models.TeamRoleMember, nil); err != nil {
 		t.Fatalf("AddTeamMember(memberNotLinked): %v", err)
 	}
 
@@ -359,14 +359,14 @@ func TestAddTeamSourceRequiresSourceAccess(t *testing.T) {
 	}
 
 	teamAdmin := newTestUser(t, db, "link-team-admin@example.com", "Team Admin")
-	if _, _, err := AddTeamMember(ctx, db, log, teamA.ID, teamAdmin.ID, models.TeamRoleAdmin); err != nil {
+	if _, _, err := AddTeamMember(ctx, db, log, teamA.ID, teamAdmin.ID, models.TeamRoleAdmin, nil); err != nil {
 		t.Fatalf("AddTeamMember: %v", err)
 	}
 	inBothTeams := newTestUser(t, db, "link-both-teams@example.com", "In Both Teams")
-	if _, _, err := AddTeamMember(ctx, db, log, teamA.ID, inBothTeams.ID, models.TeamRoleAdmin); err != nil {
+	if _, _, err := AddTeamMember(ctx, db, log, teamA.ID, inBothTeams.ID, models.TeamRoleAdmin, nil); err != nil {
 		t.Fatalf("AddTeamMember: %v", err)
 	}
-	if _, _, err := AddTeamMember(ctx, db, log, teamB.ID, inBothTeams.ID, models.TeamRoleMember); err != nil {
+	if _, _, err := AddTeamMember(ctx, db, log, teamB.ID, inBothTeams.ID, models.TeamRoleMember, nil); err != nil {
 		t.Fatalf("AddTeamMember: %v", err)
 	}
 	globalAdmin := &models.User{Email: "link-global-admin@example.com", FullName: "Global Admin", Role: models.UserRoleAdmin, Status: models.UserStatusActive}
@@ -389,7 +389,7 @@ func TestAddTeamSourceRequiresSourceAccess(t *testing.T) {
 			if err := db.RemoveTeamSource(ctx, teamA.ID, srcB.ID); err != nil {
 				t.Fatalf("RemoveTeamSource: %v", err)
 			}
-			_, err := AddTeamSource(ctx, db, log, tc.p, teamA.ID, srcB.ID)
+			_, err := AddTeamSource(ctx, db, log, tc.p, teamA.ID, srcB.ID, nil)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("AddTeamSource error = %v, want %v", err, tc.wantErr)
 			}

@@ -246,7 +246,10 @@ func GetSavedQuery(ctx context.Context, db savedQueryGetter, log *slog.Logger, q
 // UpdateSavedQuery applies new field values to an existing saved query and
 // returns the query before and after the write, both read under the row lock
 // of the write.
-func UpdateSavedQuery(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, queryID int, name, description, queryContentJSON string, queryLanguage models.QueryLanguage, editorMode models.SavedQueryEditorMode) (before, after *models.SavedQuery, err error) {
+// record, when set, runs last in the transaction with the result.
+func UpdateSavedQuery(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, queryID int, name, description, queryContentJSON string, queryLanguage models.QueryLanguage, editorMode models.SavedQueryEditorMode,
+	record func(tx store.StoreOps, before, after *models.SavedQuery) error,
+) (before, after *models.SavedQuery, err error) {
 	existing, err := db.GetSavedQuery(ctx, queryID)
 	if err != nil {
 		if models.IsNotFound(err) {
@@ -269,7 +272,7 @@ func UpdateSavedQuery(ctx context.Context, db store.Store, ds *datasource.Servic
 		return nil, nil, err
 	}
 
-	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		var err error
 		if before, err = tx.GetSavedQueryForUpdate(ctx, queryID); err != nil {
 			return err
@@ -279,7 +282,12 @@ func UpdateSavedQuery(ctx context.Context, db store.Store, ds *datasource.Servic
 		}
 		after, err = tx.GetSavedQuery(ctx, queryID)
 		return err
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, before, after)
+	}))
 	if err != nil {
 		if models.IsNotFound(err) {
 			return nil, nil, ErrQueryNotFound
@@ -293,10 +301,13 @@ func UpdateSavedQuery(ctx context.Context, db store.Store, ds *datasource.Servic
 // DeleteSavedQuery removes a saved query. It returns the row it deleted, read
 // under the row lock of the delete, and the number of reports the delete
 // removed with it.
-func DeleteSavedQuery(ctx context.Context, db store.Store, log *slog.Logger, queryID int) (*models.SavedQuery, int, error) {
+// record, when set, runs last in the transaction with the result.
+func DeleteSavedQuery(ctx context.Context, db store.Store, log *slog.Logger, queryID int,
+	record func(tx store.StoreOps, deleted *models.SavedQuery, reports int) error,
+) (*models.SavedQuery, int, error) {
 	var deleted *models.SavedQuery
 	var reports int
-	err := db.WithTx(ctx, func(tx store.StoreOps) error {
+	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		var err error
 		if deleted, err = tx.GetSavedQueryForUpdate(ctx, queryID); err != nil {
 			return err
@@ -305,7 +316,12 @@ func DeleteSavedQuery(ctx context.Context, db store.Store, log *slog.Logger, que
 			return err
 		}
 		return tx.DeleteSavedQuery(ctx, queryID)
-	})
+	}, func(tx store.StoreOps) error {
+		if record == nil {
+			return nil
+		}
+		return record(tx, deleted, reports)
+	}))
 	if err != nil {
 		if models.IsNotFound(err) {
 			return nil, 0, ErrQueryNotFound
