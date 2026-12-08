@@ -1,0 +1,674 @@
+[
+  {
+    "name": "empty",
+    "query": "",
+    "fields_used": [],
+    "clickhouse": {
+      "valid": true
+    },
+    "logsql": {
+      "valid": true,
+      "query": "*",
+      "filter": "*"
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__"
+    }
+  },
+  {
+    "name": "simple_equals",
+    "query": "level=\"error\"",
+    "fields_used": [
+      "level"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`level` = 'error'"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "level:=\"error\"",
+      "filter": "level:=\"error\""
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | level=\"error\""
+    }
+  },
+  {
+    "name": "simple_not_equals",
+    "query": "level!=\"debug\"",
+    "fields_used": [
+      "level"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`level` != 'debug'"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "NOT level:=\"debug\"",
+      "filter": "NOT level:=\"debug\""
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | level!=\"debug\""
+    }
+  },
+  {
+    "name": "string_escaping_quotes_and_backslash",
+    "query": "msg=\"it's a 'quote' and \\\"double\\\" \\\\ path\"",
+    "fields_used": [
+      "msg"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`msg` = 'it''s a ''quote'' and \"double\" \\\\ path'"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "msg:=\"it's a 'quote' and \\\"double\\\" \\\\ path\"",
+      "filter": "msg:=\"it's a 'quote' and \\\"double\\\" \\\\ path\""
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | msg=\"it's a 'quote' and \\\"double\\\" \\\\ path\""
+    }
+  },
+  {
+    "name": "single_quoted_string_escaping",
+    "query": "msg='can\\'t \"parse\" | pipe'",
+    "fields_used": [
+      "msg"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`msg` = 'can''t \"parse\" | pipe'"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "msg:=\"can't \\\"parse\\\" | pipe\"",
+      "filter": "msg:=\"can't \\\"parse\\\" | pipe\""
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | msg=\"can't \\\"parse\\\" | pipe\""
+    }
+  },
+  {
+    "name": "regex_match",
+    "query": "msg~\"err.*(timeout|refused)\"",
+    "fields_used": [
+      "msg"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "positionCaseInsensitive(`msg`, 'err.*(timeout|refused)') > 0"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "msg:~\"(?i)err\\\\.\\\\*\\\\(timeout\\\\|refused\\\\)\"",
+      "filter": "msg:~\"(?i)err\\\\.\\\\*\\\\(timeout\\\\|refused\\\\)\""
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | msg=~\"(?i).*err\\\\.\\\\*\\\\(timeout\\\\|refused\\\\).*\""
+    }
+  },
+  {
+    "name": "regex_not_match",
+    "query": "msg!~\"^health\\\\s+ok$\"",
+    "fields_used": [
+      "msg"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "positionCaseInsensitive(`msg`, '^health\\\\s+ok$') = 0"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "NOT msg:~\"(?i)\\\\^health\\\\\\\\s\\\\+ok\\\\$\"",
+      "filter": "NOT msg:~\"(?i)\\\\^health\\\\\\\\s\\\\+ok\\\\$\""
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | msg!~\"(?i).*\\\\^health\\\\\\\\s\\\\+ok\\\\$.*\""
+    }
+  },
+  {
+    "name": "numeric_range",
+    "query": "status>=500 and status<600",
+    "fields_used": [
+      "status"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "(`status` >= 500) AND (`status` < 600)"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "(status:>=500) AND (status:<600)",
+      "filter": "(status:>=500) AND (status:<600)"
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | status>=500 and status<600 | __error__=\"\""
+    }
+  },
+  {
+    "name": "float_and_int_compare",
+    "query": "latency<=12.5 and retries>0",
+    "fields_used": [
+      "latency",
+      "retries"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "(`latency` <= 12.5) AND (`retries` > 0)"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "(latency:<=12.5) AND (retries:>0)",
+      "filter": "(latency:<=12.5) AND (retries:>0)"
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | latency<=12.5 and retries>0 | __error__=\"\""
+    }
+  },
+  {
+    "name": "boolean_and_null_not_equals",
+    "query": "active=true and user!=null",
+    "fields_used": [
+      "active",
+      "user"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "(`active` = 1) AND (isNotNull(`user`))"
+    },
+    "logsql": {
+      "valid": false,
+      "error_code": "UNSUPPORTED_FEATURE"
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "UNSUPPORTED_FEATURE"
+    }
+  },
+  {
+    "name": "null_equals",
+    "query": "user=null",
+    "fields_used": [
+      "user"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "isNull(`user`)"
+    },
+    "logsql": {
+      "valid": false,
+      "error_code": "UNSUPPORTED_FEATURE"
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "UNSUPPORTED_FEATURE"
+    }
+  },
+  {
+    "name": "precedence_and_over_or",
+    "query": "service=\"api\" or service=\"worker\" and level=\"error\"",
+    "fields_used": [
+      "service",
+      "level"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "(`service` = 'api') OR ((`service` = 'worker') AND (`level` = 'error'))"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "(service:=\"api\") OR ((service:=\"worker\") AND (level:=\"error\"))",
+      "filter": "(service:=\"api\") OR ((service:=\"worker\") AND (level:=\"error\"))"
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | service=\"api\" or service=\"worker\" and level=\"error\""
+    }
+  },
+  {
+    "name": "grouped_or_with_and",
+    "query": "(service=\"api\" or service=\"worker\") and level=\"error\"",
+    "fields_used": [
+      "service",
+      "level"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "((`service` = 'api') OR (`service` = 'worker')) AND (`level` = 'error')"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "(((service:=\"api\") OR (service:=\"worker\"))) AND (level:=\"error\")",
+      "filter": "(((service:=\"api\") OR (service:=\"worker\"))) AND (level:=\"error\")"
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | (service=\"api\" or service=\"worker\") and level=\"error\""
+    }
+  },
+  {
+    "name": "nested_groups",
+    "query": "((env=\"prod\" and status>=500) or level=\"fatal\") and service!=\"canary\"",
+    "fields_used": [
+      "env",
+      "status",
+      "level",
+      "service"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "(((`env` = 'prod') AND (`status` >= 500)) OR (`level` = 'fatal')) AND (`service` != 'canary')"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "(((((env:=\"prod\") AND (status:>=500))) OR (level:=\"fatal\"))) AND (NOT service:=\"canary\")",
+      "filter": "(((((env:=\"prod\") AND (status:>=500))) OR (level:=\"fatal\"))) AND (NOT service:=\"canary\")"
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\", service!=\"canary\"} | json | drop __error__, __error_details__ | (level=\"fatal\" or (env=\"prod\" and status>=500)) | __error__=\"\""
+    }
+  },
+  {
+    "name": "stream_label_hoisting_and_msg_line_filter",
+    "query": "service=\"api\" and _msg~\"panic\" and level=\"error\"",
+    "fields_used": [
+      "service",
+      "_msg",
+      "level"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "(`service` = 'api') AND (positionCaseInsensitive(`_msg`, 'panic') > 0) AND (`level` = 'error')"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "(service:=\"api\") AND (_msg:~\"(?i)panic\") AND (level:=\"error\")",
+      "filter": "(service:=\"api\") AND (_msg:~\"(?i)panic\") AND (level:=\"error\")"
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\", service=\"api\"} |~ \"(?i)panic\" | json | drop __error__, __error_details__ | level=\"error\""
+    }
+  },
+  {
+    "name": "msg_exact_and_stream_negation",
+    "query": "_msg=\"GET /healthz\" and env!=\"staging\"",
+    "fields_used": [
+      "_msg",
+      "env"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "(`_msg` = 'GET /healthz') AND (`env` != 'staging')"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "(_msg:=\"GET /healthz\") AND (NOT env:=\"staging\")",
+      "filter": "(_msg:=\"GET /healthz\") AND (NOT env:=\"staging\")"
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\", env!=\"staging\"} |~ \"^GET /healthz$\" | json | drop __error__, __error_details__"
+    }
+  },
+  {
+    "name": "map_nested_and_quoted_segment",
+    "query": "attributes.http_method=\"POST\" and attributes.\"http.status_code\">=500",
+    "fields_used": [
+      "attributes"
+    ],
+    "clickhouse": {
+      "valid": false,
+      "error_code": "UNSUPPORTED_FEATURE"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "(attributes.http_method:=\"POST\") AND (attributes.http.status_code:>=500)",
+      "filter": "(attributes.http_method:=\"POST\") AND (attributes.http.status_code:>=500)"
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "UNSUPPORTED_FEATURE"
+    }
+  },
+  {
+    "name": "json_nested_path",
+    "query": "body.user.id=\"u-42\"",
+    "fields_used": [
+      "body"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`body`.`user`.`id` = 'u-42'"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "body.user.id:=\"u-42\"",
+      "filter": "body.user.id:=\"u-42\""
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | body_user_id=\"u-42\""
+    }
+  },
+  {
+    "name": "quoted_dotted_path",
+    "query": "resource.\"service.name\"=\"checkout\"",
+    "fields_used": [
+      "resource"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`resource`['service.name'] = 'checkout'"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "resource.service.name:=\"checkout\"",
+      "filter": "resource.service.name:=\"checkout\""
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "UNSUPPORTED_FEATURE"
+    }
+  },
+  {
+    "name": "at_prefixed_field",
+    "query": "@timestamp>\"2025-01-01T00:00:00Z\"",
+    "fields_used": [
+      "@timestamp"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`@timestamp` > '2025-01-01T00:00:00Z'"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "\"@timestamp\":>\"2025-01-01T00:00:00Z\"",
+      "filter": "\"@timestamp\":>\"2025-01-01T00:00:00Z\""
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "UNSUPPORTED_FEATURE"
+    }
+  },
+  {
+    "name": "reserved_keyword_field",
+    "query": "filter=\"custom\"",
+    "fields_used": [
+      "filter"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`filter` = 'custom'"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "\"filter\":=\"custom\"",
+      "filter": "\"filter\":=\"custom\""
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | filter=\"custom\""
+    }
+  },
+  {
+    "name": "logql_keyword_field",
+    "query": "or_safe=\"ok\" and by=\"ops\"",
+    "fields_used": [
+      "or_safe",
+      "by"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "(`or_safe` = 'ok') AND (`by` = 'ops')"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "(or_safe:=\"ok\") AND (\"by\":=\"ops\")",
+      "filter": "(or_safe:=\"ok\") AND (\"by\":=\"ops\")"
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "UNSUPPORTED_FEATURE"
+    }
+  },
+  {
+    "name": "select_pipe_with_filter",
+    "query": "level=\"error\" | timestamp level service message",
+    "fields_used": [
+      "level"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`level` = 'error'",
+      "select_clause": "`timestamp`, `level`, `service`, `message`"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "level:=\"error\" | fields timestamp, level, service, message",
+      "filter": "level:=\"error\" | fields timestamp, level, service, message"
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | level=\"error\" | keep timestamp, level, service, message, app, env"
+    }
+  },
+  {
+    "name": "select_pipe_only",
+    "query": "| service status",
+    "fields_used": [],
+    "clickhouse": {
+      "valid": true,
+      "select_clause": "`service`, `status`"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "* | fields service, status",
+      "filter": "* | fields service, status"
+    },
+    "logql": {
+      "valid": true,
+      "query": "{app=\"api\"} | json | drop __error__, __error_details__ | keep service, status, app, env"
+    }
+  },
+  {
+    "name": "agg_count_only",
+    "query": "level=\"error\" | count()",
+    "allow_aggregation": true,
+    "fields_used": [
+      "level"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`level` = 'error'",
+      "aggregation_query": "SELECT count() AS `count`\nFROM default.logs\nWHERE `timestamp` BETWEEN toDateTime('2026-11-15 00:00:00', 'UTC') AND toDateTime('2026-11-16 00:00:00', 'UTC')\n  AND (`level` = 'error')"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "level:=\"error\" | stats count() as __lc_v0",
+      "filter": "level:=\"error\""
+    },
+    "logql": {
+      "valid": true,
+      "query": "sum(count_over_time({app=\"api\"} | json | drop __error__, __error_details__ | level=\"error\" [300s]))"
+    }
+  },
+  {
+    "name": "agg_avg_metric",
+    "query": "service=\"api\" | avg(latency)",
+    "allow_aggregation": true,
+    "fields_used": [
+      "service"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`service` = 'api'",
+      "aggregation_query": "SELECT avgOrNull(`latency`) AS `avg_latency`\nFROM default.logs\nWHERE `timestamp` BETWEEN toDateTime('2026-11-15 00:00:00', 'UTC') AND toDateTime('2026-11-16 00:00:00', 'UTC')\n  AND (`service` = 'api')"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "service:=\"api\" | stats avg(latency) if (NOT latency:\"\") as __lc_v0",
+      "filter": "service:=\"api\""
+    },
+    "logql": {
+      "valid": true,
+      "query": "avg_over_time({app=\"api\", service=\"api\"} | json | drop __error__, __error_details__ | unwrap latency | __error__=\"\" [300s]) by ()"
+    }
+  },
+  {
+    "name": "agg_grouped_time_sort_limit",
+    "query": "level=\"error\" | count() as errors, sum(bytes) as total_bytes by service, time(5m) | sort errors desc | limit 20",
+    "allow_aggregation": true,
+    "fields_used": [],
+    "clickhouse": {
+      "valid": false,
+      "error_code": "INVALID_AGGREGATION"
+    },
+    "logsql": {
+      "valid": false,
+      "error_code": "INVALID_AGGREGATION"
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "INVALID_AGGREGATION"
+    }
+  },
+  {
+    "name": "agg_request_interval_time",
+    "query": "status>=500 | count() by time",
+    "allow_aggregation": true,
+    "fields_used": [
+      "status"
+    ],
+    "clickhouse": {
+      "valid": true,
+      "sql": "`status` >= 500",
+      "aggregation_query": "SELECT toStartOfInterval(`timestamp`, INTERVAL 5 MINUTE, 'UTC') AS `time`, count() AS `count`\nFROM default.logs\nWHERE `timestamp` BETWEEN toDateTime('2026-11-15 00:00:00', 'UTC') AND toDateTime('2026-11-16 00:00:00', 'UTC')\n  AND (`status` >= 500)\nGROUP BY `time`\nORDER BY `time` ASC"
+    },
+    "logsql": {
+      "valid": true,
+      "query": "status:>=500 | stats by (_time:5m) count() as __lc_v0 | sort by (_time)",
+      "filter": "status:>=500"
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "AGGREGATION_NOT_SUPPORTED"
+    }
+  },
+  {
+    "name": "agg_rejected_when_disallowed",
+    "query": "level=\"error\" | count()",
+    "fields_used": [],
+    "clickhouse": {
+      "valid": false,
+      "error_code": "AGGREGATION_NOT_ALLOWED"
+    },
+    "logsql": {
+      "valid": false,
+      "error_code": "AGGREGATION_NOT_ALLOWED"
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "AGGREGATION_NOT_SUPPORTED"
+    }
+  },
+  {
+    "name": "err_unterminated_string",
+    "query": "level=\"error",
+    "fields_used": [],
+    "clickhouse": {
+      "valid": false,
+      "error_code": "UNTERMINATED_STRING"
+    },
+    "logsql": {
+      "valid": false,
+      "error_code": "UNTERMINATED_STRING"
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "UNTERMINATED_STRING"
+    }
+  },
+  {
+    "name": "err_missing_boolean_operator",
+    "query": "level=\"error\" status=500",
+    "fields_used": [],
+    "clickhouse": {
+      "valid": false,
+      "error_code": "UNEXPECTED_TOKEN"
+    },
+    "logsql": {
+      "valid": false,
+      "error_code": "UNEXPECTED_TOKEN"
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "UNEXPECTED_TOKEN"
+    }
+  },
+  {
+    "name": "err_unexpected_end",
+    "query": "level=",
+    "fields_used": [],
+    "clickhouse": {
+      "valid": false,
+      "error_code": "UNEXPECTED_END"
+    },
+    "logsql": {
+      "valid": false,
+      "error_code": "UNEXPECTED_END"
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "UNEXPECTED_END"
+    }
+  },
+  {
+    "name": "err_invalid_aggregation_window",
+    "query": "level=\"error\" | count() by time(0s)",
+    "allow_aggregation": true,
+    "fields_used": [],
+    "clickhouse": {
+      "valid": false,
+      "error_code": "INVALID_AGGREGATION"
+    },
+    "logsql": {
+      "valid": false,
+      "error_code": "INVALID_AGGREGATION"
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "INVALID_AGGREGATION"
+    }
+  },
+  {
+    "name": "err_excessive_paren_nesting",
+    "query": "(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a=1)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+    "fields_used": [],
+    "clickhouse": {
+      "valid": false,
+      "error_code": "QUERY_TOO_DEEPLY_NESTED"
+    },
+    "logsql": {
+      "valid": false,
+      "error_code": "QUERY_TOO_DEEPLY_NESTED"
+    },
+    "logql": {
+      "valid": false,
+      "error_code": "QUERY_TOO_DEEPLY_NESTED"
+    }
+  }
+]
