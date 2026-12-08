@@ -22,7 +22,7 @@ func TestSourcePublisherAppliesWritesInCommitOrder(t *testing.T) {
 		t.Helper()
 		for i, c := range calls {
 			got := "skip"
-			p.publish(id, c.seq, c.action, func() { got = "apply" }, func() { got = "evict" })
+			p.publish(id, c.seq, c.action, func() { got = "apply" }, func() { got = "evict" }, nil)
 			if got != c.want {
 				t.Errorf("call %d (seq %d): %s, want %s", i, c.seq, got, c.want)
 			}
@@ -43,6 +43,30 @@ func TestSourcePublisherAppliesWritesInCommitOrder(t *testing.T) {
 		p := newSourcePublisher()
 		reinit, plain := p.take(id, true), p.take(id, false)
 		run(t, p, []call{{plain, keepEntry, "apply"}, {reinit, reinitEntry, "skip"}})
+	})
+	t.Run("a rolled-back reinitialization does not hide a committed one", func(t *testing.T) {
+		p := newSourcePublisher()
+		reinit, plain := p.take(id, true), p.take(id, false)
+		rolledBack := p.take(id, true)
+		p.cancel(id, rolledBack)
+		run(t, p, []call{{plain, keepEntry, "apply"}, {reinit, reinitEntry, "skip"}})
+	})
+	t.Run("a rolled-back reinitialization adds no rebuild", func(t *testing.T) {
+		p := newSourcePublisher()
+		rolledBack := p.take(id, true)
+		p.cancel(id, rolledBack)
+		plain := p.take(id, false)
+		run(t, p, []call{{plain, keepEntry, "skip"}})
+	})
+	t.Run("work after a write is skipped once a newer write was applied", func(t *testing.T) {
+		p := newSourcePublisher()
+		update, del := p.take(id, false), p.take(id, false)
+		p.publish(id, del, evictEntry, func() {}, func() {}, nil)
+		ran := false
+		p.publish(id, update, keepEntry, func() {}, func() {}, func() { ran = true })
+		if ran {
+			t.Error("work after an update ran after a newer delete")
+		}
 	})
 	t.Run("a plain update with nothing pending", func(t *testing.T) {
 		p := newSourcePublisher()

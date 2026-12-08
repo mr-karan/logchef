@@ -34,31 +34,42 @@ type sourcePublisher struct {
 	seq     uint64
 	locks   map[models.SourceID]*sync.Mutex
 	applied map[models.SourceID]uint64
-	// reinit is the newest committed-or-pending write that changed the
-	// connection. A later write that does not reinitialize still has to,
-	// when it would skip that one.
-	reinit map[models.SourceID]uint64
+	// pending holds the sequence numbers of writes that change the
+	// connection and are neither applied nor rolled back. A later write
+	// that does not reinitialize still has to, when it supersedes one.
+	pending map[models.SourceID]map[uint64]struct{}
 }
 
 func newSourcePublisher() *sourcePublisher {
 	return &sourcePublisher{
 		locks:   map[models.SourceID]*sync.Mutex{},
 		applied: map[models.SourceID]uint64{},
-		reinit:  map[models.SourceID]uint64{},
+		pending: map[models.SourceID]map[uint64]struct{}{},
 	}
 }
 
 // take returns the next sequence number for a write of id. Call it inside
-// the write's transaction, after the row lock. reinitialize says the write
-// changes the provider entry.
+// the write's transaction, after the row lock, and call cancel when the
+// transaction does not commit. reinitialize says the write changes the
+// provider entry.
 func (p *sourcePublisher) take(id models.SourceID, reinitialize bool) uint64 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.seq++
-	if reinitialize && p.seq > p.reinit[id] {
-		p.reinit[id] = p.seq
+	if reinitialize {
+		if p.pending[id] == nil {
+			p.pending[id] = map[uint64]struct{}{}
+		}
+		p.pending[id][p.seq] = struct{}{}
 	}
 	return p.seq
+}
+
+// cancel forgets the write seq of id, whose transaction rolled back.
+func (p *sourcePublisher) cancel(id models.SourceID, seq uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.pending[id], seq)
 }
 
 func (p *sourcePublisher) lockFor(id models.SourceID) *sync.Mutex {
@@ -84,13 +95,33 @@ const (
 )
 
 // publish applies the committed write seq of id. apply rebuilds the entry
-// from the committed row, evict removes it.
-func (p *sourcePublisher) publish(id models.SourceID, seq uint64, action publishAction, apply, evict func()) {
+// from the committed row, evict removes it. after, when set, runs next
+// under the same lock, unless a newer write has been applied by then; it is
+// for work that reads through the provider entry, such as reading the
+// source's details, which must not bring back an entry that a newer delete
+// removed.
+func (p *sourcePublisher) publish(id models.SourceID, seq uint64, action publishAction, apply, evict, after func()) {
 	l := p.lockFor(id)
 	l.Lock()
 	defer l.Unlock()
 	p.mu.Lock()
-	applied, pendingReinit := p.applied[id], p.reinit[id]
+	applied := p.applied[id]
+	superseded := false
+	for s := range p.pending[id] {
+		if s > applied && s < seq {
+			superseded = true
+		}
+	}
+	if seq > applied {
+		for s := range p.pending[id] {
+			if s <= seq {
+				delete(p.pending[id], s)
+			}
+		}
+		p.applied[id] = seq
+	} else {
+		delete(p.pending[id], seq)
+	}
 	p.mu.Unlock()
 	if seq <= applied {
 		return
@@ -98,12 +129,12 @@ func (p *sourcePublisher) publish(id models.SourceID, seq uint64, action publish
 	switch {
 	case action == evictEntry:
 		evict()
-	case action == reinitEntry, pendingReinit > applied && pendingReinit < seq:
+	case action == reinitEntry, superseded:
 		apply()
 	}
-	p.mu.Lock()
-	p.applied[id] = seq
-	p.mu.Unlock()
+	if after != nil {
+		after()
+	}
 }
 
 // publicationContext is the context of provider changes after a commit: a

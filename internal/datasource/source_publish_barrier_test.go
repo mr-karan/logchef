@@ -1,0 +1,223 @@
+package datasource_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/mr-karan/logchef/internal/config"
+	"github.com/mr-karan/logchef/internal/datasource"
+	"github.com/mr-karan/logchef/internal/store"
+	"github.com/mr-karan/logchef/internal/store/postgres"
+	"github.com/mr-karan/logchef/internal/store/postgres/postgrestest"
+	"github.com/mr-karan/logchef/internal/store/sqlite"
+	"github.com/mr-karan/logchef/internal/store/sqlite/sqlitetest"
+	"github.com/mr-karan/logchef/internal/victorialogs"
+	"github.com/mr-karan/logchef/pkg/models"
+)
+
+// readCounter wraps a provider and counts the calls that read a source's
+// details, which the VictoriaLogs provider may answer by caching a
+// connection for the source it is given.
+type readCounter struct {
+	datasource.Provider
+	reads atomic.Int64
+}
+
+func (r *readCounter) CheckCandidate(ctx context.Context, s *models.Source) error {
+	if checker, ok := r.Provider.(datasource.CandidateChecker); ok {
+		return checker.CheckCandidate(ctx, s)
+	}
+	return nil
+}
+
+func (r *readCounter) CheckSourceConnectionStatus(ctx context.Context, s *models.Source) bool {
+	r.reads.Add(1)
+	return r.Provider.CheckSourceConnectionStatus(ctx, s)
+}
+
+func (r *readCounter) PopulateSourceDetails(ctx context.Context, s *models.Source) error {
+	r.reads.Add(1)
+	return r.Provider.PopulateSourceDetails(ctx, s)
+}
+
+// backend is a VictoriaLogs stand-in that counts the requests other than
+// health checks.
+type backend struct {
+	url  string
+	hits atomic.Int64
+}
+
+func newBackend(t *testing.T) *backend {
+	t.Helper()
+	b := &backend{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" {
+			b.hits.Add(1)
+		}
+		_, _ = io.WriteString(w, `{"values":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+	b.url = srv.URL
+	return b
+}
+
+// publishFixture is a datasource service on one store with a VictoriaLogs
+// source, whose publications a test can pause after the commit.
+type publishFixture struct {
+	svc    *datasource.Service
+	reader *readCounter
+	source *models.Source
+	mu     sync.Mutex
+	paused []pausePoint
+}
+
+// pausePoint is one paused commit: it signals reached, then waits for
+// release.
+type pausePoint struct{ reached, release chan struct{} }
+
+func forEachStore(t *testing.T, fn func(t *testing.T, db store.Store)) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			var (
+				db  store.Store
+				err error
+			)
+			if backend == "postgres" {
+				db, err = postgres.New(context.Background(), postgres.Options{Logger: log, Config: config.PostgresConfig{DSN: postgrestest.DSN(t)}})
+			} else {
+				db, err = sqlite.New(context.Background(), sqlite.Options{Logger: log, Config: config.SQLiteConfig{Path: sqlitetest.Path(t)}})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			fn(t, db)
+		})
+	}
+}
+
+func newPublishFixture(t *testing.T, db store.Store, url string) *publishFixture {
+	t.Helper()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	f := &publishFixture{svc: datasource.NewService(db, log), reader: &readCounter{Provider: victorialogs.NewProvider(log)}}
+	f.svc.Register(f.reader)
+	var req models.CreateSourceRequest
+	if err := json.Unmarshal([]byte(fmt.Sprintf(`{"name":"vl","source_type":"victorialogs","meta_ts_field":"_time","connection":{"base_url":%q}}`, url)), &req); err != nil {
+		t.Fatal(err)
+	}
+	src, err := f.svc.CreateSource(context.Background(), &req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.source = src
+	datasource.SetCommittedHook(f.svc, func(models.SourceID) {
+		f.mu.Lock()
+		if len(f.paused) == 0 {
+			f.mu.Unlock()
+			return
+		}
+		p := f.paused[0]
+		f.paused = f.paused[1:]
+		f.mu.Unlock()
+		close(p.reached)
+		<-p.release
+	})
+	return f
+}
+
+// pause makes the next commit wait before its provider change until the
+// returned release is closed. It returns once that commit is paused.
+func (f *publishFixture) pause(t *testing.T, write func() error) (release chan struct{}, done chan error) {
+	t.Helper()
+	p := pausePoint{reached: make(chan struct{}), release: make(chan struct{})}
+	done = make(chan error, 1)
+	f.mu.Lock()
+	f.paused = append(f.paused, p)
+	f.mu.Unlock()
+	go func() { done <- write() }()
+	<-p.reached
+	return p.release, done
+}
+
+func (f *publishFixture) update(t *testing.T, body string, record func(store.StoreOps, *models.Source, *models.Source) error) error {
+	t.Helper()
+	var req models.UpdateSourceRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := f.svc.UpdateSource(context.Background(), f.source.ID, &req, record)
+	return err
+}
+
+// A committed connection change reaches the provider even when its own
+// publication arrives late and a reinitializing update that rolled back
+// took a newer number in between.
+func TestCommittedConnectionReachesTheProvider(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, db store.Store) {
+		a, b, c := newBackend(t), newBackend(t), newBackend(t)
+		f := newPublishFixture(t, db, a.url)
+
+		releaseA, doneA := f.pause(t, func() error {
+			return f.update(t, fmt.Sprintf(`{"connection":{"base_url":%q}}`, b.url), nil)
+		})
+		releasePlain, donePlain := f.pause(t, func() error { return f.update(t, `{"description":"plain"}`, nil) })
+		errRolledBack := errors.New("audit insert failed")
+		if err := f.update(t, fmt.Sprintf(`{"connection":{"base_url":%q}}`, c.url), func(store.StoreOps, *models.Source, *models.Source) error { return errRolledBack }); !errors.Is(err, errRolledBack) {
+			t.Fatalf("rolled-back update = %v", err)
+		}
+		close(releasePlain)
+		if err := <-donePlain; err != nil {
+			t.Fatal(err)
+		}
+		close(releaseA)
+		if err := <-doneA; err != nil {
+			t.Fatal(err)
+		}
+
+		// Preparing each update may contact its new backend; only the read
+		// after them all shows which backend the provider entry holds.
+		ha, hb, hc := a.hits.Load(), b.hits.Load(), c.hits.Load()
+		if _, err := f.svc.GetSourceSchema(context.Background(), f.source.ID); err != nil {
+			t.Fatal(err)
+		}
+		if da, db, dc := a.hits.Load()-ha, b.hits.Load()-hb, c.hits.Load()-hc; db == 0 || da != 0 || dc != 0 {
+			t.Errorf("schema read hit a=%d b=%d c=%d, want only the committed backend b", da, db, dc)
+		}
+	})
+}
+
+// An update whose publication arrives after a newer delete neither brings
+// back the provider entry nor reads the source's details through it.
+func TestOlderUpdateDoesNotResurrectADeletedSource(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, db store.Store) {
+		f := newPublishFixture(t, db, newBackend(t).url)
+		release, done := f.pause(t, func() error { return f.update(t, `{"description":"late"}`, nil) })
+		if _, err := f.svc.DeleteSource(context.Background(), f.source.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		reads := f.reader.reads.Load()
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if n := f.reader.reads.Load() - reads; n != 0 {
+			t.Errorf("the late update read the deleted source's details %d times through the provider", n)
+		}
+		if f.reader.CachedSourceConnectionStatus(f.source.ID) {
+			t.Error("the deleted source has a provider entry again")
+		}
+	})
+}
