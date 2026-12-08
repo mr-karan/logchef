@@ -474,6 +474,18 @@ func DestinationForTest(ctx context.Context, db store.StoreOps, user *models.Use
 			}
 			d.Config.PayloadVersion = version
 		}
+		// The form tests an edited Alertmanager destination with its stored
+		// credential, which the edit's URLs must be allowed to keep.
+		if len(req.Config.URLs) > 0 {
+			if d.Type != models.DestinationTypeAlertmanager {
+				return nil, invalidDestination("config.urls is for an Alertmanager destination")
+			}
+			edited := *d
+			if err := applyAlertmanagerConfig(&edited, &req.DestinationRequest, d); err != nil {
+				return nil, err
+			}
+			return &edited, nil
+		}
 		return d, nil
 	}
 	d, err := buildDestination(ctx, db, user, &req.DestinationRequest, nil)

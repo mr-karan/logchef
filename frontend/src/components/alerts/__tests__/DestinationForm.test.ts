@@ -201,7 +201,7 @@ describe("DestinationForm", () => {
     expect(credential.placeholder).toBe("Leave blank to keep the stored credential");
     button("Send test").click();
     await vi.waitFor(() => expect(network.requests).toHaveLength(1));
-    expect(body()).toEqual({ id: 11 });
+    expect(body()).toEqual({ id: 11, config: { urls: ["http://am-0:9093"], labels: { team: "payments" }, auth: "bearer" } });
     host.querySelector("form")!.dispatchEvent(new Event("submit"));
     await vi.waitFor(() => expect(network.requests).toHaveLength(2));
     expect(body(1)).toMatchObject({ type: "alertmanager", config: { auth: "bearer" }, secret: "" });
@@ -241,6 +241,21 @@ describe("DestinationForm", () => {
     type("#destination-alertmanager-urls", "http://am-1.example.com");
     await nextTick();
     expect(button("Save destination").disabled).toBe(true);
+  });
+
+  it("tests an edited Alertmanager destination's URLs and labels with the stored credential", async () => {
+    const am: NotificationDestination = {
+      ...webhook, id: 15, name: "AM", type: "alertmanager", secret_hint: undefined,
+      config: { urls: ["https://am-0.example.com"], labels: { team: "payments" }, auth: "bearer" },
+    };
+    mount({ destination: am });
+    await nextTick();
+    type("#destination-alertmanager-urls", "https://am-0.example.com/alertmanager");
+    type("#destination-labels", "team=checkout");
+    await nextTick();
+    button("Send test").click();
+    await vi.waitFor(() => expect(network.requests).toHaveLength(1));
+    expect(body()).toEqual({ id: 15, config: { urls: ["https://am-0.example.com/alertmanager"], labels: { team: "checkout" }, auth: "bearer" } });
   });
 
   it("warns that a credential goes over http:// in the clear, and only then", async () => {

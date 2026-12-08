@@ -787,6 +787,23 @@ func TestAlertmanagerDestination(t *testing.T) {
 		t.Fatalf("stored = %+v, %v; want the token kept with the new path", stored, err)
 	}
 	e.expect(token, http.MethodPut, at, am("", fmt.Sprintf(`{"urls":[%q],"auth":"bearer"}`, strings.Replace(up.URL, "http://", "https://", 1))), http.StatusBadRequest)
+	// A test of the saved destination sends its edited URLs and labels with
+	// the stored token: the stored /other path answers 404, the edit 200.
+	mu.Lock()
+	authorizations = nil
+	mu.Unlock()
+	status, data = e.do(token, http.MethodPost, destinationsPath+"/test", fmt.Sprintf(`{"id":%d,"config":{"urls":[%q],"labels":{"probe":"edited"},"auth":"bearer"}}`, d.ID, up.URL))
+	out = destinationTestResponse{}
+	if err := json.Unmarshal(data, &out); err != nil || status != http.StatusOK || !out.OK {
+		t.Fatalf("test of the edit = %d %s, want ok", status, data)
+	}
+	mu.Lock()
+	if len(authorizations) != 1 || authorizations[0] != "Bearer SECRET-TOKEN" {
+		t.Errorf("Authorization headers = %q, want the stored token", authorizations)
+	}
+	mu.Unlock()
+	// An edit to another host needs the credential, in a test as in a save.
+	e.expect(token, http.MethodPost, destinationsPath+"/test", fmt.Sprintf(`{"id":%d,"config":{"urls":[%q],"auth":"bearer"}}`, d.ID, down.URL), http.StatusBadRequest)
 	e.expect(token, http.MethodPut, at, am("", `{"urls":`+urls+`,"auth":"basic"}`), http.StatusBadRequest)
 	e.expect(token, http.MethodPut, at, am("", `{"urls":`+urls+`}`), http.StatusOK)
 	if stored, err := e.s.store.GetNotificationDestination(context.Background(), d.ID); err != nil || stored.Secret != "" || stored.Config.Auth != "" {

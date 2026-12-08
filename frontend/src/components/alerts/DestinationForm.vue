@@ -168,13 +168,18 @@ function toggleUser(userId: number, checked: boolean) {
   form.userIds = checked ? [...form.userIds, userId] : form.userIds.filter(id => id !== userId);
 }
 
-// A saved destination with no new URL or key is tested by id, so the stored one is used,
-// at the payload version the form shows.
+// A saved destination with no new URL, key or credential is tested by id, so the stored one
+// is used, with the payload version or Alertmanager settings the form shows.
 function testPayload(): DestinationTestRequest {
   const saved = editing.value;
   if (!saved || form.type === "email" || typedSecret.value) return request();
   // Without auth nothing is stored that the form lacks, so the form's URLs and labels are tested.
   if (form.type === "alertmanager" && form.auth === "none") return request();
+  // With the stored credential, the edited URLs, labels and auth are tested.
+  if (form.type === "alertmanager") {
+    const { urls, labels, auth } = request().config;
+    return { id: saved.id, config: { urls, labels, auth } };
+  }
   const version = Number(form.payloadVersion);
   if (form.type === "webhook" && version !== saved.config.payload_version) return { id: saved.id, config: { payload_version: version } };
   return { id: saved.id };
