@@ -56,4 +56,6 @@ jobs:
       - name: Frontend locale catalog preference parity
         run: go test -count=1 ./internal/core -run '^TestEveryFrontendCatalogIsAValidLocalePreference$'
       - name: Shared cross-language fixture parity
-        run: go test -count=1 ./internal/logchefql ./pkg/models
+        run: |
+          go test -count=1 ./internal/logchefql ./pkg/models
+          go test -count=1 ./internal/reports -run '^TestFormatNumberSharedCases$'
