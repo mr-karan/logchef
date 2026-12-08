@@ -16,6 +16,7 @@ import (
 
 	"github.com/mr-karan/logchef/internal/auth"
 	"github.com/mr-karan/logchef/internal/config"
+	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/oauth"
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/internal/store/sqlite"
@@ -623,6 +624,71 @@ func TestLocalLoginRaceWithReset(t *testing.T) {
 		t.Errorf("sessions after the refused sign-in: %d, %v", n, err)
 	}
 	wantStatus(t, e.login(user.Email, "new-password-34"), http.StatusOK)
+}
+
+// TestChangeOwnPasswordRechecksInsideTheTransaction: the handler checks the
+// current password, the session and the bootstrap admin before it hashes the
+// new password, and the transaction checks them again on the locked row. A
+// change that commits in between is refused with the status that names it,
+// and the new password is not stored.
+func TestChangeOwnPasswordRechecksInsideTheTransaction(t *testing.T) {
+	t.Parallel()
+	const current, next = "current-password-1", "next-password-22"
+	for _, tc := range []struct {
+		name    string
+		race    func(t *testing.T, e *auditRouteEnv, user, bootstrap *models.User, session *http.Cookie)
+		status  int
+		message string
+	}{
+		{"another change committed first", func(t *testing.T, e *auditRouteEnv, user, _ *models.User, _ *http.Cookie) {
+			hash, err := auth.HashLocalPassword("other-password-33")
+			if err != nil {
+				t.Error(err)
+			}
+			if err := e.db.SetUserPasswordHash(context.Background(), user.ID, hash); err != nil {
+				t.Error(err)
+			}
+		}, http.StatusConflict, core.ErrPasswordChangedConcurrently.Error()},
+		{"the session ended", func(t *testing.T, e *auditRouteEnv, _, _ *models.User, session *http.Cookie) {
+			if err := e.db.DeleteSession(context.Background(), models.SessionID(session.Value)); err != nil {
+				t.Error(err)
+			}
+		}, http.StatusUnauthorized, "Your session ended"},
+		{"the account became the bootstrap admin", func(t *testing.T, e *auditRouteEnv, user, bootstrap *models.User, _ *http.Cookie) {
+			bootstrap.Email = "former-bootstrap@example.com"
+			user.Email = bootstrapAdminEmail
+			for _, u := range []*models.User{bootstrap, user} {
+				if err := e.db.UpdateUser(context.Background(), u); err != nil {
+					t.Error(err)
+				}
+			}
+		}, http.StatusBadRequest, "auth.local.admin_password"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var racing *resetBeforeTxStore
+			e, bootstrap := newPasswordEnv(t, withAuditStore(func(db *sqlite.DB) store.Store {
+				racing = &resetBeforeTxStore{Store: db}
+				return racing
+			}))
+			user := mkLocalUser(t, e, "user@example.com", models.UserRoleMember, current)
+			session := sessionCookie(t, e.db, user)
+			racing.arm(func() { tc.race(t, e, user, bootstrap, session) })
+
+			resp := e.changePassword(current, next, session)
+			wantStatus(t, resp, tc.status)
+			if !strings.Contains(string(resp.body), tc.message) {
+				t.Errorf("body %s, want %q", resp.body, tc.message)
+			}
+			stored, err := e.db.GetUser(context.Background(), user.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if auth.VerifyLocalPassword(stored.PasswordHash, next) {
+				t.Error("the refused change stored the new password")
+			}
+		})
+	}
 }
 
 // The status an admin picks is honoured when a password is set at creation:

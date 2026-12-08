@@ -589,6 +589,17 @@ func TestComplexQueries(t *testing.T) {
 }
 
 func TestSQLGenerator(t *testing.T) {
+	t.Run("keeps a grouped or together under and", func(t *testing.T) {
+		result := Translate(`(severity_text = "error" or severity_text = "warn") and service_name = "api"`, testSchema)
+		if !result.Valid {
+			t.Fatalf("expected valid result, got error: %v", result.Error)
+		}
+		expected := "((`severity_text` = 'error') OR (`severity_text` = 'warn')) AND (`service_name` = 'api')"
+		if result.SQL != expected {
+			t.Fatalf("expected %q, got %q", expected, result.SQL)
+		}
+	})
+
 	t.Run("simple equals expression", func(t *testing.T) {
 		result := Translate(`severity_text = "error"`, testSchema)
 
