@@ -1,0 +1,22 @@
+name: Hygiene Check
+
+# Intentionally has no `paths:` filter so a secret, internal URL, or committed
+# SQLite state file in any file (e.g., README.md, dev/config.toml) is caught on
+# every PR and push.
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Public-repo hygiene checks
+        run: go test -count=1 ./internal/repocheck -run '^(TestNoCommittedLocalStateFiles|TestNoCommittedSecrets|TestNoInternalHostnames)$'
