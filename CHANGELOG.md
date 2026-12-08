@@ -88,6 +88,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reasoning model, such as `gpt-6-sol`, set `ai.reasoning_effort` yourself: its
   default effort is not `none`, so it may reject `temperature`.
 
+- Every configuration and access change stores its audit event in the same
+  database transaction. If the event cannot be stored, the change rolls back
+  and the request answers 503 with no `Retry-After`; before, the change stood
+  and only the event was lost. This covers users, service accounts, API
+  tokens, teams, sources, settings, collections, saved queries and views,
+  query shares, dashboards, alerts, silences, notification destinations,
+  reports, and OAuth consent and Connected Apps revocation. Sign-in, test
+  sends, reads and query runs still record their events after the fact. A
+  database busy at the start of a change keeps its existing answer.
+- Startup stops when provisioning or the `auth.admin_emails` and
+  `[auth.local]` admin setup cannot store an audit event, and rolls that
+  change back. A provisioning run is rolled back whole; the next start
+  reconciles again. A changed `auth.local.admin_password` now records
+  `user_password.set`.
+- A source update answers 409 when the source changed while the update was
+  being prepared. Deleting a source drops its connection only after the
+  delete commits.
+- `logchef_audit_invariant_violations_total` counts a configuration change
+  that succeeded without storing its event. See
+  [When an audit write fails](https://logchef.app/operations/audit-log/#when-an-audit-write-fails).
+
 ### Security
 
 - Sign-in redirects refuse a `redirect=` path that contains a tab, carriage
