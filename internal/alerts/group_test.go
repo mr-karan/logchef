@@ -3,19 +3,24 @@ package alerts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/datasource"
 	"github.com/mr-karan/logchef/internal/notify"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/internal/store/sqlite"
 	"github.com/mr-karan/logchef/pkg/models"
 )
@@ -553,5 +558,70 @@ func TestResolvedAtIsEvaluationTime(t *testing.T) {
 	}
 	if stored := history[0].ResolvedAt; stored == nil || !stored.Equal(resolveAt) {
 		t.Errorf("history resolved_at = %v, want %s", stored, resolveAt)
+	}
+}
+
+// kickCounter counts the delivery drain kicks that reach the store.
+type kickCounter struct {
+	store.Store
+	kicks atomic.Int64
+}
+
+func (k *kickCounter) KickJob(ctx context.Context, kind, key string) error {
+	k.kicks.Add(1)
+	return k.Store.KickJob(ctx, kind, key)
+}
+
+// A manual resolve whose record hook fails, as when the audit insert fails,
+// rolls back: the groups stay open, no resolved notification is enqueued
+// and the delivery drain is not kicked. The same resolve with a working
+// hook commits all of it.
+func TestManualResolveRollsBackWithItsRecordHook(t *testing.T) {
+	f := newGroupedFixture(t)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	kicks := &kickCounter{Store: f.db}
+	sources := datasource.NewService(f.db, logger)
+	sources.Register(f.provider)
+	f.manager = NewManager(Options{DB: kicks, Datasources: sources, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 100}})
+	f.tick(t, groupedResult(row("checkout", 12), row("search", 30)))
+	f.queue.take()
+	open := func() int {
+		t.Helper()
+		entries, err := f.db.ListOpenAlertHistory(t.Context(), f.alert.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	before := open()
+	kicks.kicks.Store(0)
+
+	errAudit := errors.New("audit insert failed")
+	var recorded int
+	err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "fixed", func(tx store.StoreOps) error {
+		recorded++
+		return errAudit
+	})
+	if !errors.Is(err, errAudit) || recorded != 1 {
+		t.Fatalf("resolve with a failing hook = %v (hook ran %d times), want the hook's error once", err, recorded)
+	}
+	if got := open(); got != before {
+		t.Errorf("open groups after the rolled-back resolve = %d, want %d", got, before)
+	}
+	if sent := f.queue.take(); len(sent) != 0 {
+		t.Errorf("the rolled-back resolve enqueued %+v", sent)
+	}
+	if n := kicks.kicks.Load(); n != 0 {
+		t.Errorf("the rolled-back resolve kicked the drain %d times", n)
+	}
+
+	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "fixed", func(store.StoreOps) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := open(); got != 0 {
+		t.Errorf("open groups after the resolve = %d, want 0", got)
+	}
+	if sent := f.queue.take(); len(sent) != 2 || kicks.kicks.Load() == 0 {
+		t.Errorf("the resolve enqueued %d notifications and kicked %d times, want 2 and a kick", len(sent), kicks.kicks.Load())
 	}
 }

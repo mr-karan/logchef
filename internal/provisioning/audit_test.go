@@ -13,6 +13,8 @@ import (
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/store"
+	"github.com/mr-karan/logchef/internal/store/postgres"
+	"github.com/mr-karan/logchef/internal/store/postgres/postgrestest"
 	"github.com/mr-karan/logchef/internal/store/sqlite"
 	"github.com/mr-karan/logchef/pkg/models"
 )
@@ -39,7 +41,7 @@ func auditLines(buf *bytes.Buffer) []string {
 	return out
 }
 
-func storedEvents(t *testing.T, db *sqlite.DB) []models.AuditEvent {
+func storedEvents(t *testing.T, db store.Store) []models.AuditEvent {
 	t.Helper()
 	events, err := db.ListAuditEvents(context.Background(), models.AuditFilter{Ascending: true, Limit: 100})
 	if err != nil {
@@ -64,7 +66,7 @@ func changesOf(t *testing.T, e models.AuditEvent) map[string]change {
 
 func itoa[T ~int | ~int64](v T) string { return strconv.FormatInt(int64(v), 10) }
 
-func seedSource(t *testing.T, db *sqlite.DB) *models.Source {
+func seedSource(t *testing.T, db store.Store) *models.Source {
 	t.Helper()
 	src := &models.Source{
 		Name:        "src1",
@@ -278,7 +280,25 @@ func (auditFailingOps) InsertAuditEvent(context.Context, *models.AuditEvent) err
 // An event that cannot be stored rolls the whole run back and fails it; the
 // next run reconciles everything.
 func TestReconcileRollsBackWhenAuditInsertFails(t *testing.T) {
-	db := newReconcileTestDB(t)
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			var db store.Store
+			if backend == "postgres" {
+				pg, err := postgres.New(context.Background(), postgres.Options{Logger: quietLogger(), Config: config.PostgresConfig{DSN: postgrestest.DSN(t)}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = pg.Close() })
+				db = pg
+			} else {
+				db = newReconcileTestDB(t)
+			}
+			reconcileRollsBackWhenAuditInsertFails(t, db)
+		})
+	}
+}
+
+func reconcileRollsBackWhenAuditInsertFails(t *testing.T, db store.Store) {
 	ctx := context.Background()
 	seedSource(t, db)
 	rec, lines := lineRecorder(db)

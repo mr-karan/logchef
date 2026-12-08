@@ -1,14 +1,19 @@
 package server
 
 import (
+	"context"
+	"database/sql"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/oauth"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -19,12 +24,11 @@ var oauthTxAuditRoutes = []txAuditCase{
 	{name: "connected app revoke", route: "DELETE /api/v1/me/connected-apps/:grantID"},
 }
 
-// newFaultyOAuthEnv is newOAuthEnv on a store whose audit inserts fail when
+// newFaultyOAuthEnv is newOAuthEnv on db, with audit inserts that fail when
 // armed.
-func newFaultyOAuthEnv(t *testing.T) (*oauthEnv, *faultyAuditStore) {
+func newFaultyOAuthEnv(t *testing.T, db store.Store) (*oauthEnv, *faultyAuditStore) {
 	t.Helper()
 	cfg := testOAuthConfig()
-	db := newServerTestDB(t)
 	faults := &faultyAuditStore{Store: db}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	rec := testAuditRecorder(t, faults)
@@ -39,61 +43,69 @@ func newFaultyOAuthEnv(t *testing.T) (*oauthEnv, *faultyAuditStore) {
 }
 
 // A consent decision or a Connected Apps revoke whose audit insert fails
-// rolls back: the request stays pending with no grant and no code, and the
-// grant stays active.
+// rolls back: the request stays pending with no grant and no code, the
+// grant stays active, the answer is a 503 without Retry-After, and one
+// failure event is stored.
 func TestOAuthConsentAndRevokeRollBackWithTheirAuditEvent(t *testing.T) {
 	t.Parallel()
-	e, faults := newFaultyOAuthEnv(t)
-	decisionPath := func(id string) string { return "/api/v1/oauth/requests/" + id + "/decision" }
-	pending := func(id string) bool {
-		resp := e.consentRequest(http.MethodGet, "/api/v1/oauth/requests/"+id, e.session, "", nil)
-		return resp.StatusCode == http.StatusOK
-	}
-
-	for _, approve := range []bool{true, false} {
-		action, body := audit.OAuthConsentApprove, `{"approve":true}`
-		if !approve {
-			action, body = audit.OAuthConsentDeny, `{"approve":false}`
+	forEachBackend(t, func(t *testing.T, _ string, db store.Store, raw *sql.DB) {
+		e, faults := newFaultyOAuthEnv(t, db)
+		ctx := context.Background()
+		count := func(query string, args ...any) int {
+			t.Helper()
+			var n int
+			if err := raw.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+				t.Fatalf("%s: %v", query, err)
+			}
+			return n
 		}
-		t.Run(string(action), func(t *testing.T) {
+		decided := func(id string) int {
+			return count(`SELECT count(*) FROM oauth_auth_requests WHERE id = $1 AND (decided_at IS NOT NULL OR code_hash IS NOT NULL OR grant_id IS NOT NULL)`, id)
+		}
+		failures := func(action audit.Action) int {
+			return count(`SELECT count(*) FROM audit_events WHERE action = $1 AND outcome = 'failure' AND status = 503`, string(action))
+		}
+		want503 := func(resp *testResponse) {
+			t.Helper()
+			if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get(fiber.HeaderRetryAfter) != "" {
+				t.Fatalf("status %d Retry-After %q, want 503 without Retry-After", resp.StatusCode, resp.Header.Get(fiber.HeaderRetryAfter))
+			}
+		}
+
+		for _, approve := range []bool{true, false} {
+			action, body := audit.OAuthConsentApprove, `{"approve":true}`
+			if !approve {
+				action, body = audit.OAuthConsentDeny, `{"approve":false}`
+			}
 			p := newPKCE()
 			id := e.startRequest(cliAuthorizeParams(p))
-			grants := len(e.connectedApps(e.session))
+			grants := count(`SELECT count(*) FROM oauth_grants`)
 			faults.arm(auditFault{tx: true, action: string(action)})
-			resp := e.consentRequest(http.MethodPost, decisionPath(id), e.session, body, sameOriginJSON)
+			want503(e.consentRequest(http.MethodPost, "/api/v1/oauth/requests/"+id+"/decision", e.session, body, sameOriginJSON))
 			faults.disarm()
-			if resp.StatusCode != http.StatusServiceUnavailable {
-				t.Fatalf("decision with the audit insert failing: status %d, want 503", resp.StatusCode)
+			if decided(id) != 0 || count(`SELECT count(*) FROM oauth_grants`) != grants {
+				t.Fatalf("%s: the rolled-back decision left a decision, code or grant", action)
 			}
-			if !pending(id) {
-				t.Fatal("the rolled-back decision decided the request")
-			}
-			if apps := e.connectedApps(e.session); len(apps) != grants {
-				t.Fatalf("the rolled-back decision changed the grants to %+v", apps)
+			if failures(action) != 1 {
+				t.Fatalf("%s: %d failure events, want 1", action, failures(action))
 			}
 			redirect := e.decide(id, e.session, approve)
 			if approve != (redirect.Query().Get("code") != "") {
-				t.Fatalf("retried decision redirect %q", redirect)
+				t.Fatalf("%s: retried decision redirect %q", action, redirect)
 			}
-		})
-	}
+		}
 
-	t.Run("revoke", func(t *testing.T) {
 		p := newPKCE()
 		e.tokens(cliAuthorizeParams(p), p)
 		apps := e.connectedApps(e.session)
-		if len(apps) == 0 {
-			t.Fatal("no grant to revoke")
-		}
 		path := "/api/v1/me/connected-apps/" + strconv.Itoa(int(apps[0].ID))
+		active := `SELECT count(*) FROM oauth_grants WHERE revoked_at IS NULL`
+		before := count(active)
 		faults.arm(auditFault{tx: true, action: string(audit.OAuthGrantRevoke)})
-		resp := e.consentRequest(http.MethodDelete, path, e.session, "", sameOriginJSON)
+		want503(e.consentRequest(http.MethodDelete, path, e.session, "", sameOriginJSON))
 		faults.disarm()
-		if resp.StatusCode != http.StatusServiceUnavailable {
-			t.Fatalf("revoke with the audit insert failing: status %d, want 503", resp.StatusCode)
-		}
-		if after := e.connectedApps(e.session); len(after) != len(apps) {
-			t.Fatalf("the rolled-back revoke left %d grants, want %d", len(after), len(apps))
+		if count(active) != before || failures(audit.OAuthGrantRevoke) != 1 {
+			t.Fatalf("the rolled-back revoke left %d active grants (want %d) and %d failure events", count(active), before, failures(audit.OAuthGrantRevoke))
 		}
 		if resp := e.consentRequest(http.MethodDelete, path, e.session, "", sameOriginJSON); resp.StatusCode != http.StatusNoContent {
 			t.Fatalf("retried revoke status %d, want 204", resp.StatusCode)
