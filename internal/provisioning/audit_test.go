@@ -262,35 +262,57 @@ func TestReconcileAuditsNothingWithoutACommittedChange(t *testing.T) {
 	}
 }
 
-type failingAuditStore struct{ store.AuditStore }
+// auditFailingTxStore fails every audit insert inside a transaction.
+type auditFailingTxStore struct{ store.Store }
 
-func (failingAuditStore) InsertAuditEvent(context.Context, *models.AuditEvent) error {
+func (s auditFailingTxStore) WithTx(ctx context.Context, fn func(store.StoreOps) error) error {
+	return s.Store.WithTx(ctx, func(tx store.StoreOps) error { return fn(auditFailingOps{tx}) })
+}
+
+type auditFailingOps struct{ store.StoreOps }
+
+func (auditFailingOps) InsertAuditEvent(context.Context, *models.AuditEvent) error {
 	return errors.New("audit table unavailable")
 }
 
-func TestReconcileCommitsWhenAuditInsertFails(t *testing.T) {
+// An event that cannot be stored rolls the whole run back and fails it; the
+// next run reconciles everything.
+func TestReconcileRollsBackWhenAuditInsertFails(t *testing.T) {
 	db := newReconcileTestDB(t)
 	ctx := context.Background()
 	seedSource(t, db)
-	rec, lines := lineRecorder(failingAuditStore{db})
+	rec, lines := lineRecorder(db)
+
+	err := Reconcile(ctx, teamLinkConfig("src1"), auditFailingTxStore{db}, nil, rec, quietLogger(), nil)
+	if !audit.IsError(err) {
+		t.Fatalf("Reconcile with a failing audit insert = %v, want an audit error", err)
+	}
+	if _, err := db.GetTeamByName(ctx, "team1"); !errors.Is(err, models.ErrNotFound) {
+		t.Fatalf("team after the rolled-back run: %v, want not found", err)
+	}
+	if got := auditLines(lines); len(got) != 0 {
+		t.Fatalf("the rolled-back run wrote audit lines %v", got)
+	}
+	if events := storedEvents(t, db); len(events) != 0 {
+		t.Fatalf("the rolled-back run stored %d events", len(events))
+	}
 
 	if err := Reconcile(ctx, teamLinkConfig("src1"), db, nil, rec, quietLogger(), nil); err != nil {
-		t.Fatalf("Reconcile with a failing audit store: %v", err)
+		t.Fatalf("Reconcile after the audit table recovered: %v", err)
 	}
 	team, err := db.GetTeamByName(ctx, "team1")
 	if err != nil {
-		t.Fatalf("the reconcile did not commit: %v", err)
+		t.Fatal(err)
 	}
 	if sources, err := db.ListTeamSources(ctx, team.ID); err != nil || len(sources) != 1 {
-		t.Fatalf("team sources = %v, %v; want the committed link", sources, err)
+		t.Fatalf("team sources = %v, %v; want the link", sources, err)
 	}
-	got := auditLines(lines)
-	if len(got) != 2 {
-		t.Fatalf("wrote %d audit log lines, want 2", len(got))
+	if events := storedEvents(t, db); len(events) != 2 {
+		t.Fatalf("stored %d events, want 2", len(events))
 	}
-	for _, line := range got {
-		if !strings.Contains(line, `"stored":false`) {
-			t.Errorf("audit line %s does not say stored false", line)
+	for _, line := range auditLines(lines) {
+		if !strings.Contains(line, `"stored":true`) {
+			t.Errorf("audit line %s does not say stored true", line)
 		}
 	}
 }

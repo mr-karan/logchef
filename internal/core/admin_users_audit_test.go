@@ -1,11 +1,14 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"testing"
 
 	"github.com/mr-karan/logchef/internal/audit"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -65,5 +68,48 @@ func TestInitAdminUsersAuditsCreatesAndPromotions(t *testing.T) {
 	}
 	if again, _ := db.ListAuditEvents(ctx, models.AuditFilter{Limit: 10}); len(again) != 2 {
 		t.Errorf("a second start recorded %d new events, want none", len(again)-2)
+	}
+}
+
+// txAuditDownStore fails every audit insert inside a transaction.
+type txAuditDownStore struct{ store.Store }
+
+func (s txAuditDownStore) WithTx(ctx context.Context, fn func(store.StoreOps) error) error {
+	return s.Store.WithTx(ctx, func(tx store.StoreOps) error { return fn(txAuditDownOps{tx}) })
+}
+
+type txAuditDownOps struct{ store.StoreOps }
+
+func (txAuditDownOps) InsertAuditEvent(context.Context, *models.AuditEvent) error {
+	return errors.New("audit table unavailable")
+}
+
+// A create or promotion whose event cannot be stored rolls back and fails
+// initialization; the next start does it.
+func TestInitAdminUsersFailsWhenAuditInsertFails(t *testing.T) {
+	db := newTestDB(t)
+	ctx := t.Context()
+	rec := audit.New(audit.Options{Store: db, Logger: discardLogger()})
+	member := &models.User{Email: "member@example.com", FullName: "Member", Role: models.UserRoleMember, Status: models.UserStatusActive, AccountType: models.UserAccountTypeHuman}
+	if err := db.CreateUser(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	emails := []string{"new@example.com", "member@example.com"}
+
+	if err := InitAdminUsers(ctx, txAuditDownStore{db}, rec, discardLogger(), emails); err == nil {
+		t.Fatal("InitAdminUsers succeeded with a failing audit insert")
+	}
+	if _, err := db.GetUserByEmail(ctx, "new@example.com"); !errors.Is(err, models.ErrNotFound) {
+		t.Errorf("new admin after the failed start: %v, want not found", err)
+	}
+	if u, err := db.GetUser(ctx, member.ID); err != nil || u.Role != models.UserRoleMember {
+		t.Errorf("member after the failed start: %+v, %v; want still a member", u, err)
+	}
+
+	if err := InitAdminUsers(ctx, db, rec, discardLogger(), emails); err != nil {
+		t.Fatalf("InitAdminUsers after the audit table recovered: %v", err)
+	}
+	if events, _ := db.ListAuditEvents(ctx, models.AuditFilter{Limit: 10}); len(events) != 2 {
+		t.Errorf("stored %d events, want the create and the promotion", len(events))
 	}
 }
