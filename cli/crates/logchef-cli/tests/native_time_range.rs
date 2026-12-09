@@ -49,6 +49,7 @@ fn execute(
         "json",
     ])
     .args(extra);
+    // Wait for CLI exit. The mock records each request before replying.
     let out = run(cmd);
     let requests = if extra.contains(&"--show-sql") && dsl {
         server.state().translate_requests.clone()
@@ -60,7 +61,7 @@ fn execute(
 fn request_body(command: &str, time_range: Value, extra: &[&str]) -> Value {
     let (out, requests) = execute(command, time_range, extra, false, "Asia/Kolkata");
     assert_success(&out);
-    assert_eq!(requests.len(), 1);
+    assert_eq!(requests.len(), 1, "received query bodies: {requests:#?}");
     requests[0].clone()
 }
 

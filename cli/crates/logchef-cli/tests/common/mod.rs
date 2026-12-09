@@ -7,13 +7,14 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 pub const PAT: &str = "logchef_test_pat";
 pub const CODE: &str = "test-code";
@@ -27,14 +28,20 @@ pub struct TestHome {
 
 impl TestHome {
     pub fn new(name: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("{name}-{}-{nanos}", std::process::id()));
+        static NEXT_HOME_ID: AtomicU64 = AtomicU64::new(0);
+        let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let pid = std::process::id();
+        let root = loop {
+            let id = NEXT_HOME_ID.fetch_add(1, Ordering::Relaxed);
+            let root = base.join(format!("{name}-{pid}-{id}"));
+            match std::fs::create_dir(&root) {
+                Ok(()) => break root,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("could not create test HOME {}: {error}", root.display()),
+            }
+        };
         let bin = root.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir(&bin).unwrap();
         let home = Self { root };
         for launcher in [
             "xdg-open",
