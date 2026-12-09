@@ -38,7 +38,7 @@ type conditionRow struct {
 // holds one error, checkout 7. The two edge rows sit on the bounds of the
 // window, where a backend's own rule decides whether they count.
 var conditionRows = []conditionRow{
-	{0, "edge", "checkout", 1},
+	{0, "edge", "checkout", 2},
 	{10 * time.Second, "error", "checkout", 10},
 	{20 * time.Second, "error", "checkout", 20},
 	{30 * time.Second, "error", "search", 30},
@@ -183,8 +183,6 @@ func runLogchefQLConditionTests(t *testing.T, env *conditionEnv) {
 		after := env.samples(t, models.QueryLanguageLogchefQL, `level="edge" | count()`, env.at)
 		if !reflect.DeepEqual(before, after) {
 			t.Errorf("rows on the bounds: saved condition reads %+v, compiled reads %+v", before, after)
-		} else {
-			t.Logf("rows on the bounds of the window counted: %+v", after)
 		}
 	})
 
@@ -298,7 +296,15 @@ func TestLogchefQLConditionClickHouse(t *testing.T) {
 	connections := clickhouse.NewManager(logger)
 	t.Cleanup(func() { _ = connections.Close() })
 	source := &models.Source{Name: "ch conditions", MetaTSField: "timestamp", Connection: models.ConnectionInfo{Host: addr, Database: "default", TableName: table}}
-	runLogchefQLConditionTests(t, newConditionEnv(t, datasource.NewClickHouseProvider(connections, logger), source, at, true))
+	env := newConditionEnv(t, datasource.NewClickHouseProvider(connections, logger), source, at, true)
+	runLogchefQLConditionTests(t, env)
+	t.Run("the window includes only the lower bound", func(t *testing.T) {
+		// The lower-bound row has dur=1 and the upper-bound row has dur=2.
+		got := env.samples(t, models.QueryLanguageLogchefQL, `level="edge" | sum(dur)`, at)
+		if len(got) != 1 || got[0].Value != 1 {
+			t.Errorf("sum at the window bounds = %+v, want 1 from the lower bound", got)
+		}
+	})
 }
 
 // TestLogchefQLConditionVictoriaLogs compiles conditions on a real

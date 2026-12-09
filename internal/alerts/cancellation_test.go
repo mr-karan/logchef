@@ -94,16 +94,11 @@ func TestLiveEvaluationCancellationHistory(t *testing.T) {
 				ds := datasource.NewService(db, log)
 				ds.Register(datasource.NewClickHouseProvider(ch, log))
 				manager := NewManager(Options{Logger: log, DB: db, Datasources: ds, Config: config.AlertsConfig{Enabled: true, MaxConcurrentEvaluations: 1, HistoryLimit: 10}})
-				if err := db.WithTx(ctx, func(tx store.StoreOps) error { return jobs.Upsert(ctx, tx, EvaluationJob(alert)) }); err != nil {
+				spec := EvaluationJob(alert)
+				if err := db.WithTx(ctx, func(tx store.StoreOps) error { return jobs.Upsert(ctx, tx, spec) }); err != nil {
 					t.Fatal(err)
 				}
 				kind := manager.EvaluationKind()
-				evaluated := make(chan struct{})
-				handler := kind.Handler
-				kind.Handler = func(ctx context.Context, job jobs.Job) error {
-					defer close(evaluated)
-					return handler(ctx, job)
-				}
 				if outcome == "timeout" {
 					kind.Timeout = 200 * time.Millisecond
 				}
@@ -115,18 +110,32 @@ func TestLiveEvaluationCancellationHistory(t *testing.T) {
 					}
 				}
 				runner.Start(ctx)
+				defer stop()
 				select {
 				case <-hook.started:
 				case <-time.After(5 * time.Second):
-					stop()
 					t.Fatal("live evaluation did not start")
 				}
 				if outcome == "timeout" {
-					select {
-					case <-evaluated:
-					case <-time.After(5 * time.Second):
-						stop()
-						t.Fatal("evaluation deadline did not stop query")
+					// Stop cancels the runner's context. Let the runner record
+					// the timeout before it can observe shutdown.
+					waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+					defer cancel()
+					ticker := time.NewTicker(10 * time.Millisecond)
+					defer ticker.Stop()
+					for {
+						job, err := db.GetJob(waitCtx, string(spec.Kind), spec.Key)
+						if err != nil {
+							t.Fatalf("read evaluation job: %v", err)
+						}
+						if job.LastFinishedAt != nil {
+							break
+						}
+						select {
+						case <-ticker.C:
+						case <-waitCtx.Done():
+							t.Fatal("runner did not record the evaluation result")
+						}
 					}
 				} else {
 					time.Sleep(100 * time.Millisecond)
