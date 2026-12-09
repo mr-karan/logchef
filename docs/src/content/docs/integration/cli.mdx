@@ -2,11 +2,11 @@
 title: Logchef CLI
 head:
   - tag: title
-    content: "Log Search CLI for ClickHouse and VictoriaLogs | Logchef"
-description: Query ClickHouse and VictoriaLogs logs from the terminal with the Logchef CLI, built for scripting and quick investigations.
+    content: "Log Search CLI for ClickHouse, VictoriaLogs, and Loki | Logchef"
+description: Query ClickHouse, VictoriaLogs, and Grafana Loki logs from the terminal with the Logchef CLI, built for scripting and quick investigations.
 ---
 
-A Rust CLI for querying logs from the terminal. Supports LogchefQL across supported sources, raw native queries (SQL for ClickHouse, LogsQL for VictoriaLogs), syntax highlighting (via [tailspin](https://github.com/bensadeh/tailspin)), multi-context management (dev/staging/prod), and browser sign-in through Logchef OAuth.
+A Rust CLI for querying logs from the terminal. Supports LogchefQL across supported sources, raw native queries (SQL for ClickHouse, LogsQL for VictoriaLogs, LogQL for Grafana Loki), syntax highlighting (via [tailspin](https://github.com/bensadeh/tailspin)), multi-context management (dev/staging/prod), and browser sign-in through Logchef OAuth.
 
 ## Quick Start
 
@@ -57,11 +57,11 @@ Download the latest CLI release for your platform from [GitHub Releases](https:/
 | macOS Intel | `logchef-cli_<version>_macos-x86_64.tar.gz` |
 | Windows x86_64 | `logchef-cli_<version>_windows-x86_64.zip` |
 
-Grab the latest version tag from the [CLI releases page](https://github.com/mr-karan/logchef/releases?q=cli&expanded=true) (e.g. `0.2.1`), set it once, then download:
+Grab the latest version tag from the [CLI releases page](https://github.com/mr-karan/logchef/releases?q=cli&expanded=true) (e.g. `0.5.0`), set it once, then download:
 
 ```bash
 # Set to the latest version from the releases page above
-CLI_VERSION="0.2.1"
+CLI_VERSION="0.5.0"
 
 # Linux x86_64
 curl -LO "https://github.com/mr-karan/logchef/releases/download/cli-v${CLI_VERSION}/logchef-cli_${CLI_VERSION}_linux-x86_64-musl.tar.gz"
@@ -227,8 +227,8 @@ Create an API token in the web UI under the user menu > **Profile** > **API toke
 
 ## Command Reference
 
-:::note[Works on both engines]
-`query`, `sql`, `tail`, `find`, `explain`, `fields`, and `histogram` all run against ClickHouse **and** VictoriaLogs sources. LogchefQL (`query`, `tail`) compiles to whichever language the source speaks; `sql` sends ClickHouse SQL or LogsQL verbatim; `explain` shows exactly what a filter compiles to. For a VictoriaLogs walkthrough, see the [VictoriaLogs tutorial](/tutorials/victorialogs/).
+:::note[Works across all backends]
+`query`, `sql` (alias `native`), `tail`, `explain`, `fields`, and `histogram` run against ClickHouse, VictoriaLogs, and Grafana Loki sources; `find` searches ClickHouse and VictoriaLogs sources and skips Loki sources. LogchefQL (`query`, `tail`) compiles to whichever language the source speaks; `sql` runs ClickHouse SQL, LogsQL, or LogQL with server-side macro/variable substitution (and can add a ClickHouse time predicate when `--since`/`--from`/`--to` are passed); `explain` shows what a filter compiles to. See the [VictoriaLogs tutorial](/tutorials/victorialogs/) and [Grafana Loki tutorial](/tutorials/loki/) for backend-specific notes.
 :::
 
 ### Query Logs
@@ -239,6 +239,7 @@ LogchefQL compiles to the selected source's native query language:
 
 - ClickHouse sources compile to SQL
 - VictoriaLogs sources compile to LogsQL
+- Grafana Loki sources compile to LogQL
 
 ```bash
 logchef query 'level="error" and service="api"' --since 1h
@@ -355,11 +356,12 @@ logchef query 'status>=500 | count() by host' --output json | jq '.aggregation.c
 
 ### Raw Native Queries
 
-The `sql` command lets you execute the selected source's native query language directly. Use SQL for ClickHouse sources and LogsQL for VictoriaLogs sources. Unlike `query`, you have full control over the backend query.
+The `sql` command (also available under the alias `native`) executes the selected source's native query language directly: SQL for ClickHouse, LogsQL for VictoriaLogs, and LogQL for Grafana Loki. Unlike `query`, you have full control over the backend query.
 
 ```bash
 logchef sql "SELECT * FROM logs.app WHERE level='error' LIMIT 10"
 logchef sql 'level:="error" | fields _time, _msg, service'
+logchef sql '{service_name="payments-api"} |= "gateway"' --since 1h
 ```
 
 #### Options
@@ -482,7 +484,7 @@ A query that uses `{{__time_filter}}`, `{{__from}}`, `{{__to}}` or `{{__tz_offse
 
 The `explain` command translates a LogchefQL filter into the source's native query language and validates it **without running anything**. It's the go-to for "what will this actually run?" and "is this filter valid?" — the translation happens server-side, but no logs are read.
 
-For ClickHouse sources it prints the generated SQL; for VictoriaLogs sources it prints the generated LogsQL.
+For ClickHouse sources it prints the generated SQL; for VictoriaLogs sources it prints the generated LogsQL; for Grafana Loki sources it prints the generated LogQL.
 
 ```bash
 logchef explain 'level="error" and service="api"' -t production -S app-logs
@@ -562,7 +564,7 @@ logchef fields level --since 24h
 
 ### Histogram
 
-The `histogram` command buckets log counts over time. In text mode it renders a terminal bar chart; in `json`/`jsonl`/`table` mode it emits the raw buckets for plotting elsewhere. Works against both ClickHouse and VictoriaLogs sources. Pass an optional LogchefQL query to bucket only matching logs, and `--group-by` to break each bucket into the top series.
+The `histogram` command buckets log counts over time. In text mode it renders a terminal bar chart; in `json`/`jsonl`/`table` mode it emits the raw buckets for plotting elsewhere. Works against ClickHouse, VictoriaLogs, and Grafana Loki sources. Pass an optional LogchefQL query to bucket only matching logs, and `--group-by` to break each bucket into the top series.
 
 ```bash
 logchef histogram 'level="error"' --since 24h -t production -S app-logs
@@ -608,7 +610,7 @@ span 07-15 00:00:00 → 07-16 00:00:00 · bucket 30m
 
 ### Source Discovery
 
-The `find` command searches accessible sources (ClickHouse and VictoriaLogs) for a service, job, host, or message pattern and prints the sources with recent matches.
+The `find` command searches accessible ClickHouse and VictoriaLogs sources for a service, job, host, or message pattern and prints the sources with recent matches (Grafana Loki sources are skipped).
 
 ```bash
 logchef find payments-api
@@ -643,7 +645,7 @@ A source that fails (permissions, schema fetch or a query error) or takes longer
 
 ### Tail
 
-The `tail` command follows matching LogchefQL results live until Ctrl-C or `--max-lines` is reached. It streams **natively over Server-Sent Events (SSE)**: the server handles the live push for both backends (polling under the hood for ClickHouse, VictoriaLogs' native tail for VL), so the ClickHouse-vs-VictoriaLogs difference is invisible to you.
+The `tail` command follows matching LogchefQL results live until Ctrl-C or `--max-lines` is reached. It streams **natively over Server-Sent Events (SSE)**: the server handles the live push across all three backends (polling under the hood for ClickHouse and Loki, and VictoriaLogs' native tail stream for VL).
 
 ```bash
 logchef tail 'service="payments-api" and msg~"error"' -t production -S app-logs
@@ -690,6 +692,28 @@ The highlighting includes:
 - **Numbers** in cyan
 - **Log levels** color-coded (ERROR=red, WARN=yellow, INFO=green, DEBUG=blue)
 
+### Query History
+
+The `history` command lists your recent queries across all sources from the server (`GET /api/v1/me/query-history`), newest first, with source ID, language, duration, and row count.
+
+```bash
+# Show your last 50 queries
+logchef history
+
+# Last 10 entries in a table
+logchef history --limit 10 --output table
+
+# Extract the most recent query text
+logchef history --limit 1 --output jsonl | jq -r '.query_text'
+```
+
+#### History Options
+
+| Option | Shorthand | Description | Default |
+| :--- | :--- | :--- | :--- |
+| `--limit` | `-l` | Number of entries to fetch (max `200`) | `50` |
+| `--output` | | Output format (`text`, `json`, `jsonl`, `table`) | `text` |
+
 ### Open in Web Explorer
 
 The `open` command builds a web explorer URL for the current team/source (and optional query) and opens it in your browser — the reverse of the "copy CLI command" button in the UI. Handy when a terminal investigation is easier to keep digging into visually. Pass `--print` to print the URL instead of launching a browser.
@@ -708,7 +732,7 @@ logchef open 'level="error"' --since 15m --print
 | :--- | :--- | :--- | :--- |
 | `--team` | `-t` | Team name (or ID) | (from config) |
 | `--source` | `-S` | Source name, `database.table_name`, or ID | (from config) |
-| `--sql` | | Treat the query as a raw native query (ClickHouse SQL / VictoriaLogs LogsQL) | `false` |
+| `--sql` | | Treat the query as a raw native query (ClickHouse SQL / VictoriaLogs LogsQL / Loki LogQL) | `false` |
 | `--since` | `-s` | Relative time range to preselect (ignored if `--from`/`--to` given) | |
 | `--from` | | Absolute start (`YYYY-MM-DD HH:MM:SS`, effective timezone). Requires `--to` | |
 | `--to` | | Absolute end (`YYYY-MM-DD HH:MM:SS`, effective timezone). Requires `--from` | |
@@ -720,7 +744,7 @@ logchef open 'level="error"' --since 15m --print
 
 ```bash
 # Hand off a native query to the explorer
-logchef open 'SELECT * FROM logs.app WHERE level=' --sql -t production -S app-logs
+logchef open "SELECT * FROM logs.app WHERE level='error'" --sql -t production -S app-logs
 
 # Open an absolute-range investigation
 logchef open 'recipient~"user@example.com"' \
@@ -935,7 +959,7 @@ An explicit `--var env=` clears the variable and bypasses its default.
 Repeated overrides such as `--var env=prod --var env=stage` produce an array only when the saved variable has `inputType: "multiselect"`. Repeated overrides for single-select and plain inputs fail.
 A single override stays a scalar. Malformed overrides and unknown names fail and list the saved variable names. A query without variables reports that it has no variables.
 For saved queries, `--show-sql` prints the template plus each variable's name, type, value, and origin (`--var`, saved value, default, or unset). Unset variables print without a null value.
-For LogchefQL it also prints the translated query (SQL for ClickHouse, LogsQL for VictoriaLogs) returned by the server.
+For LogchefQL it also prints the translated query (SQL for ClickHouse, LogsQL for VictoriaLogs, LogQL for Loki) returned by the server.
 
 ### Collections
 
@@ -1094,7 +1118,7 @@ The CLI bundles two skills, embedded at build time so their content always match
 | Skill | What it covers |
 | :--- | :--- |
 | `core` | CLI usage, LogchefQL, SQL, LogsQL and LogQL syntax, and investigation workflows |
-| `setup` | Setting up Logchef for an app from its repository: find its production source, measure volume and noise, and propose saved queries, a collection, views, alert rules with thresholds from data, silences and scheduled reports. It previews everything and asks before it creates anything |
+| `setup` | Setting up Logchef for an app from its repository: find its production source, measure volume and noise, and propose saved queries, a collection, views, alert rules with thresholds from data, silences and scheduled reports. It previews everything and asks before it creates anything (requires a CLI built from `main` until the next CLI release; `0.5.0` bundles `core` only) |
 
 `skills get core` prints the usage guide. This is the best way to get usage instructions that match your version — point an agent (or yourself) at it instead of guessing at flags.
 
@@ -1102,7 +1126,7 @@ The CLI bundles two skills, embedded at build time so their content always match
 # List the bundled skills
 logchef skills list
 
-# Print the core usage guide (LogchefQL / SQL / LogsQL, workflows)
+# Print the core usage guide (LogchefQL / SQL / LogsQL / LogQL, workflows)
 logchef skills get core
 
 # Include every reference file (full syntax reference)

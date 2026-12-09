@@ -3,7 +3,7 @@ title: Query Interface
 head:
   - tag: title
     content: "Log Explorer and Query Interface | Logchef"
-description: "Search logs with the Logchef explorer. Use LogchefQL, native ClickHouse SQL, or VictoriaLogs LogsQL, adjust time ranges, and inspect results."
+description: "Search logs with the Logchef explorer. Use LogchefQL, native ClickHouse SQL, VictoriaLogs LogsQL, or Grafana Loki LogQL, adjust time ranges, and inspect results."
 ---
 
 Logchef has two query modes:
@@ -15,6 +15,7 @@ The native mode label depends on the datasource:
 
 - **SQL** for ClickHouse sources
 - **LogsQL** for VictoriaLogs sources
+- **LogQL** for Grafana Loki sources
 
 ## LogchefQL Mode
 
@@ -30,6 +31,7 @@ LogchefQL compiles to the backend's native query language before execution:
 
 - ClickHouse sources compile to SQL
 - VictoriaLogs sources compile to LogsQL
+- Grafana Loki sources compile to LogQL
 
 See [Search Syntax](/guide/search-syntax/) for the full reference.
 
@@ -79,9 +81,17 @@ Write raw LogsQL when you want VictoriaLogs-specific pipes and capabilities dire
 service:="api" level:="error" | fields _time, _msg, service, level
 ```
 
-Switch between modes using the **LogchefQL / SQL** tabs for ClickHouse or the **LogchefQL / LogsQL** tabs for VictoriaLogs.
+### Grafana Loki LogQL
 
-If you are running VictoriaLogs specifically, see [Using VictoriaLogs with Logchef](/tutorials/victorialogs/).
+Write raw LogQL when you want Loki stream selectors, parsers, or metric queries directly.
+
+```text
+{service_name="payments-api"} | json | status >= 500 | __error__=""
+```
+
+Switch between modes using the **LogchefQL / SQL** tabs for ClickHouse, **LogchefQL / LogsQL** for VictoriaLogs, or **LogchefQL / LogQL** for Grafana Loki.
+
+See [Using VictoriaLogs with Logchef](/tutorials/victorialogs/) and [Using Grafana Loki with Logchef](/tutorials/loki/) (or [LogQL Queries](/guide/logql-queries/)) for backend-specific details.
 
 ## Time Controls
 
@@ -96,8 +106,9 @@ While SQL or live tail controls the time range, the picker is locked and says wh
 
 In native mode:
 
-- ClickHouse SQL treats the time picker as informational: you manage time filters in your SQL.
+- ClickHouse SQL treats the time picker as informational: you manage time filters in your SQL (or use [time macros](/guide/time-macros/)).
 - VictoriaLogs LogsQL applies the selected time range outside the query text.
+- Grafana Loki LogQL applies the selected time range outside the query text, as Loki's `start` and `end`.
 
 ## Query Cancellation
 
@@ -106,19 +117,22 @@ Press **Esc** or click **Cancel** to stop a running query. This cancels the back
 ## Live Tail
 
 Click **Live** to stream matching rows as they arrive, instead of running one-shot
-queries. Live tail is available in LogchefQL mode on any source, and in native mode
-on VictoriaLogs sources (LogsQL); it is not available for raw ClickHouse SQL. While
-a tail is running, the time range and row limit are controlled by the stream, not
-the toolbar. See [Using VictoriaLogs with Logchef](/tutorials/victorialogs/) for how
-tailing differs between backends.
+queries. Live tail is available in LogchefQL mode on any source, in native LogsQL
+mode on VictoriaLogs sources, and for native LogQL log queries on Grafana Loki
+sources; it is not available for raw ClickHouse SQL. While a tail is running, the
+time range and row limit are controlled by the stream, not the toolbar. See
+[Using VictoriaLogs with Logchef](/tutorials/victorialogs/#live-tail) and
+[Using Grafana Loki with Logchef](/tutorials/loki/#live-tail) for how tailing
+differs between backends.
 
-**Limitations:** on ClickHouse sources, live tail polls rather than subscribes, with
-a short trailing re-scan window to catch rows that finish ingesting slightly behind
-the poll cursor. Two log rows that are byte-for-byte identical across every column,
-including the timestamp, cannot be told apart and are shown only once. ClickHouse
-rows have no unique row ID to distinguish genuine duplicates from a re-fetch of the
-same row. A stream also ends automatically after a fixed session lifetime; reopen
-**Live** to start a new one.
+**Limitations:** on ClickHouse and Grafana Loki sources, live tail polls rather
+than subscribes (ClickHouse uses a short trailing re-scan window to catch rows
+that finish ingesting slightly behind the poll cursor; Loki polls `query_range`
+every 2 seconds). On ClickHouse, two log rows that are byte-for-byte identical
+across every column, including the timestamp, cannot be told apart and are shown
+only once, because ClickHouse rows have no unique row ID to distinguish genuine
+duplicates from a re-fetch of the same row. A stream also ends automatically
+after a fixed session lifetime; reopen **Live** to start a new one.
 
 ## Results
 
@@ -223,7 +237,7 @@ sets) only appears for sources that support it: currently ClickHouse only.
 
 ## Query Variables
 
-Use `{{variable_name}}` in SQL, LogsQL, or LogchefQL to create input fields:
+Use `{{variable_name}}` in SQL, LogsQL, LogQL (outside quoted strings), or LogchefQL to create input fields:
 
 ```sql
 SELECT * FROM logs
@@ -263,13 +277,20 @@ value.
 
 Names that start with `__` are reserved for [time macros](/guide/time-macros/).
 SQL and LogsQL queries can use `{{__time_filter}}`, `{{__from}}`, `{{__to}}`,
-`{{__interval}}` and `{{__timezone}}` to follow the time picker. Logchef fills
-them from the selected range, so they never appear as input fields. A new
-variable cannot start with `__`.
+`{{__interval}}`, `{{__interval_s}}`, `{{__timezone}}`, and `{{__tz_offset}}`
+where supported by the backend, and LogQL queries can use `{{__interval}}` and
+`{{__interval_s}}`. Logchef fills them from the selected range, so they never
+appear as input fields. A new variable cannot start with `__`.
 
 ## Query History
 
-The editor dropdown shows your 10 most recent queries per source. Click any to reload it.
+Click **History** to open the query history panel. It lists up to your 100 most
+recent queries across all sources (persisted server-side), showing the query
+language, source, duration, and row count. Clicking an entry restores its query
+text, language, team, and source and runs it in the explorer; it does not
+restore the original time range, row limit, or variable values. You can also
+read your history from the terminal with
+[`logchef history`](/integration/cli/#query-history).
 
 ## Saved Queries
 

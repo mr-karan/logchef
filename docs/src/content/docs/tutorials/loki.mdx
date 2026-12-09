@@ -300,7 +300,7 @@ counted; Logchef does not rewrite it. The form still asks for a lookback,
 because backtests need it, and warns without blocking a save when the query
 has no range equal to it, written as `[300s]` or `[5m]`:
 
-```logql
+```text
 sum(count_over_time({service_name="payments-api", level="error"} [5m]))
 ```
 

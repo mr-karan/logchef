@@ -3,7 +3,7 @@ title: Time Macros
 head:
   - tag: title
     content: "Time Macros for Log Queries | Logchef"
-description: Built-in macros that put the request's time range, bucket size and timezone into ClickHouse SQL and LogsQL queries in Logchef.
+description: Built-in macros that put the request's time range, bucket size and timezone into ClickHouse SQL, LogsQL, and LogQL queries in Logchef.
 ---
 
 A time macro is a placeholder that Logchef fills from the request, not from a
@@ -36,18 +36,21 @@ ORDER BY t
 
 Every macro name starts with `__`.
 
-| Macro | ClickHouse SQL | LogsQL |
-| :--- | :--- | :--- |
-| `{{__from}}`, `{{__to}}` | `toDateTime64('2026-11-05 18:30:00.000', 3, 'UTC')` | `"2026-11-05T18:30:00Z"` |
-| `{{__time_filter}}` | `` `ts` >= <from> AND `ts` < <to> `` on the source's timestamp column | Not available. The request's range already applies |
-| `{{__interval}}` | `INTERVAL 1 DAY` | `1d` |
-| `{{__interval_s}}` | `86400` | `86400` |
-| `{{__timezone}}` | `'Asia/Kolkata'` | Not available. Use `{{__tz_offset}}` |
-| `{{__tz_offset}}` | Not available. Use `{{__timezone}}` | `19800s` |
+| Macro | ClickHouse SQL | LogsQL | LogQL |
+| :--- | :--- | :--- | :--- |
+| `{{__from}}`, `{{__to}}` | `toDateTime64('2026-11-05 18:30:00.000', 3, 'UTC')` | `"2026-11-05T18:30:00Z"` | Not available. Sent via Loki `start`/`end` (see note below) |
+| `{{__time_filter}}` | `` `ts` >= <from> AND `ts` < <to> `` on the source's timestamp column | Not available. The request's range already applies | Not available. Sent via Loki `start`/`end` (see note below) |
+| `{{__interval}}` | `INTERVAL 1 DAY` | `1d` | `1d` |
+| `{{__interval_s}}` | `86400` | `86400` | `86400` |
+| `{{__timezone}}` | `'Asia/Kolkata'` | Not available. Use `{{__tz_offset}}` | Not available |
+| `{{__tz_offset}}` | Not available. Use `{{__timezone}}` | `19800s` | Not available |
 
 LogchefQL accepts no macro. Its compiler always applies the time range.
 
-The range end is exclusive, so two ranges that meet never count a row twice.
+For ClickHouse SQL and LogsQL, the range end is exclusive, so two ranges that
+meet never count a row twice. For Loki LogQL metric queries, `start` and `end`
+bound the evaluation timestamps (an evaluation at `end` is kept), and a range
+selector such as `[5m]` can still read logs from before `start`.
 `{{__from}}` and `{{__to}}` are instants in UTC. To compare them with a `Date`
 column, convert them: `event_date >= toDate({{__from}}, {{__timezone}})`.
 

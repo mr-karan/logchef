@@ -199,11 +199,12 @@ breakdown, and table. A useful first dashboard for the sample data above is:
 - a **Breakdown** panel with `env="demo"`, grouped by `level`
 - a **Table** panel with `env="demo"`
 
-Dashboard time series, stat, and breakdown panels derive counts from histogram
-data. Use a filter in those panels; VictoriaLogs pipes are ignored by the hits
-API used to build them. A table panel executes the full native LogsQL query, so
-it can use pipes such as `fields` or `unpack_json`. See [Dashboards](/features/dashboards/)
-for the complete panel and caching behavior.
+In **count mode**, time series, stat, and breakdown panels derive counts from
+VictoriaLogs' hits API, so use a filter there (pipes are ignored in count mode).
+In **result mode**, time series, stat, breakdown, and table panels run native
+LogsQL pipes (such as `stats`, `fields`, or `unpack_json`) and
+[LogchefQL aggregations](/guide/aggregations/) as written. See
+[Dashboards](/features/dashboards/) for panel modes, formats, and caching.
 
 ## Live Tail
 
@@ -235,11 +236,11 @@ range.
 
 ## Known limitations
 
-A few Logchef features are ClickHouse-only for now and are not available on
-VictoriaLogs sources:
+A few Logchef features are not available on VictoriaLogs sources:
 
-- **Log context** ("surrounding logs"): jumping from a row to the logs around it.
-- **Exports / downloads**: streaming a full result set to CSV or NDJSON.
+- **Log context** ("surrounding logs"): jumping from a row to the logs around it (available on ClickHouse and Loki sources).
+- **Exports / downloads**: streaming a full result set to CSV or NDJSON (ClickHouse only).
+- **Schema advisor**: index and column recommendations from query shapes (ClickHouse only).
 
 Everything else in this guide (explore, histograms, field values, saved queries,
 dashboards, live tail, AI-assisted queries, and alerting) is available for
@@ -257,11 +258,13 @@ You do not need a VictoriaLogs-specific result mode for normal exploration. Swit
 
 ## Alerting
 
-VictoriaLogs alerts in Logchef should return a single numeric value named `value`.
+VictoriaLogs alerts in Logchef return a numeric column named `value` (plus any
+group-by columns when evaluating per-group alerts).
 
 ### Condition Mode
 
-Condition mode is the simplest path for common threshold alerts:
+Condition mode is the simplest path for common threshold alerts (with optional
+**Group by** fields for per-group state):
 
 ```text
 level = "error" and service = "payments"
@@ -281,10 +284,18 @@ level:="error" service:="payments" | stats count() as value
 response_time:* service:="api" | stats avg(response_time) as value
 ```
 
+```text
+level:="error" | stats by (service) count() as value
+```
+
+When grouping with `stats by (service)`, set the rule's **Group by** field to
+`service`. With **Group by** left blank, Logchef treats the rule as ungrouped
+and evaluates only the first row.
+
 Important rules:
 
-- Return a single numeric result
-- Alias it as `value`
+- Return a numeric `value` column (one row per group when grouping with `stats by (...)` and a matching **Group by** field, or one row overall)
+- Alias the measured metric as `value`
 - Let Logchef apply the alert lookback window automatically
 
 Logchef evaluates the query through VictoriaLogs' `stats_query` endpoint and
@@ -299,7 +310,7 @@ even zero out, a window you already scoped intentionally).
 
 Use **LogchefQL** when:
 
-- you want a shared query experience across ClickHouse and VictoriaLogs
+- you want a shared query experience across ClickHouse, VictoriaLogs, and Grafana Loki
 - you are doing straightforward filter-based exploration
 - you are building threshold alerts from common predicates
 

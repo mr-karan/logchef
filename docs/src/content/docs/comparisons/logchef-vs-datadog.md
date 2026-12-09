@@ -43,7 +43,7 @@ page, and the Logchef repository.
 | Signals | Logs | Logs connected to traces and metrics, and Cloud SIEM on the same logs |
 | Deployment | One binary plus your log backend | SaaS, with Agents on your hosts |
 | Access control | OIDC or local login. [Teams scope which sources a user can query](/core/user-management/). An [audit log](/operations/audit-log/) for admins | Roles and permissions. A [restriction query](https://docs.datadoghq.com/logs/guide/logs-rbac/) limits which logs a role can read |
-| Alerting | [Scheduled rules](/features/alerting/) in LogchefQL, SQL, LogsQL, or LogQL, with email, webhook, Slack, and PagerDuty destinations | [Log monitors](https://docs.datadoghq.com/monitors/types/log/) over indexed logs, with notifications to Slack, Jira, webhooks, Microsoft Teams, PagerDuty, and email |
+| Alerting | [Scheduled rules](/features/alerting/) in LogchefQL, SQL, LogsQL, or LogQL, with email, webhook, Slack, PagerDuty, and Alertmanager destinations | [Log monitors](https://docs.datadoghq.com/monitors/types/log/) over indexed logs, with notifications to Slack, Jira, webhooks, Microsoft Teams, PagerDuty, and email |
 | Dashboards | [Log panels](/features/dashboards/) over your log sources, with [scheduled email reports](/features/scheduled-reports/) | Datadog dashboards across the platform's products |
 | AI and MCP | An [AI query assistant](/features/ai-sql-generation/) that uses your own model provider, and a built-in read-only [MCP endpoint](/integration/mcp-server/) | A remote [Datadog MCP Server](https://docs.datadoghq.com/bits_ai/mcp_server/) with a `search_datadog_logs` tool |
 | Pricing | No license fee. You pay for the infrastructure you run | Per GB ingested, plus per million events indexed by retention. See [Pricing](#pricing) |
@@ -156,7 +156,7 @@ You can keep Datadog for APM and infrastructure and send logs to both places.
   from many sources.
 - You need Cloud SIEM or other security products on the same log stream.
 - You need alert notifications to Jira or Microsoft Teams as built-in
-  targets. Logchef has email, webhook, Slack, and PagerDuty destinations.
+  targets. Logchef has email, webhook, Slack, PagerDuty, and Alertmanager destinations.
 - You need log data to stay in your cloud account but want Datadog's UI.
   [BYOC Logs](https://docs.datadoghq.com/cloudprem/introduction/) stores logs
   in your object storage and serves queries from the Datadog UI.

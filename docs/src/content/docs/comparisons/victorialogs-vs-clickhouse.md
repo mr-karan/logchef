@@ -95,7 +95,7 @@ Logchef is an AGPLv3 log UI that stores no logs. It reads ClickHouse, VictoriaLo
 - **VictoriaLogs sources** are queried in LogchefQL, which Logchef compiles to LogsQL, or in [native LogsQL](/guide/logsql-queries/). The [VictoriaLogs tutorial](/tutorials/victorialogs/) covers setup.
 - **Both at once.** A [dashboard](/features/dashboards/#multiple-data-sources) can mix panels from ClickHouse and VictoriaLogs sources, and the same LogchefQL filter runs on either.
 
-A few features depend on the store. Log context, exports and the [schema advisor](/features/schema-advisor/) work on ClickHouse sources only. [Windowed search](/guide/windowed-search/) is for VictoriaLogs sources only. Live tail streams from VictoriaLogs and polls ClickHouse.
+A few features depend on the store. Between the two, log context, exports and the [schema advisor](/features/schema-advisor/) work on ClickHouse sources only (Loki also supports log context). [Windowed search](/guide/windowed-search/) is for VictoriaLogs sources only. Live tail streams from VictoriaLogs and polls ClickHouse.
 
 ## FAQ
 

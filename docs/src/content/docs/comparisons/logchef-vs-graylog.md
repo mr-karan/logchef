@@ -36,7 +36,7 @@ you want a light query layer with everything in the open-source release.
 | Signals | Logs only | Logs and security events |
 | Deployment | One Go binary, SQLite or [Postgres](/operations/database-backends/) for metadata, plus your backend | Graylog server, Data Node and MongoDB at minimum |
 | Auth and RBAC | [OIDC SSO, local auth, team-scoped source access](/core/user-management/) and an [audit log](/operations/audit-log/) in the open-source release | Open: local users, roles, LDAP and Active Directory. OIDC, SAML, Okta and teams need Enterprise |
-| Alerting | [Scheduled alerts](/features/alerting/) with email, webhook, Slack and PagerDuty destinations | Event definitions and notifications. Correlation and chat or paging notifications are Enterprise |
+| Alerting | [Scheduled alerts](/features/alerting/) with email, webhook, Slack, PagerDuty and Alertmanager destinations | Event definitions with email, HTTP, Slack, Microsoft Teams and PagerDuty notifications in Open. Correlation and script notifications are Enterprise |
 | Dashboards | [Built in](/features/dashboards/): time series, stat, breakdown, table. [Scheduled email reports](/features/scheduled-reports/) | Built in. Scheduled reports and dashboard parameters are Enterprise |
 | AI and MCP | [AI query generation](/features/ai-sql-generation/), read-only [MCP server](/integration/mcp-server/) | [MCP tools](https://go2docs.graylog.org/current/setting_up_graylog/model_context_protocol__mcp__tools.htm) in Graylog 7.x, [off by default](https://go2docs.graylog.org/current/setting_up_graylog/configure_mcp.htm), with API token auth |
 | Pricing | Free. You pay for the infrastructure you run | Open is free. Enterprise, Security and Cloud are licensed ([pricing](https://graylog.org/pricing/)) |
@@ -94,16 +94,17 @@ Graylog's docs:
 - **Teams, archiving, reporting, correlation, search parameters and search
   filters.** All are listed as Enterprise additions on the
   [Graylog Enterprise overview](https://go2docs.graylog.org/current/what_is_graylog/what_is_graylog_operations.html),
-  along with Slack, Discord, Microsoft Teams, PagerDuty and script
-  notifications.
+  along with script notifications. Slack, Microsoft Teams and PagerDuty
+  notifications are in
+  [Graylog Open](https://graylog.org/products/source-available/).
 
 Logchef has one edition under AGPLv3. OIDC sign-in, teams with per-source
 access, [service tokens](/features/service-tokens/),
 [shared collections of saved queries](/features/collections/), an
 [audit log](/operations/audit-log/),
 [scheduled email reports](/features/scheduled-reports/) and
-[alert notifications](/features/alerting/) by email, webhook, Slack and
-PagerDuty are all in it. One caveat in Graylog's
+[alert notifications](/features/alerting/) by email, webhook, Slack,
+PagerDuty and Alertmanager are all in it. One caveat in Graylog's
 favor: Logchef does not bind to LDAP directly. It needs an OIDC provider (which
 can itself sit in front of LDAP) or its built-in local accounts.
 
@@ -145,8 +146,8 @@ search and analytics tool, not a SIEM.
 
 - Your logs are in **ClickHouse, VictoriaLogs or Loki**, or you want that
   storage for cost or query speed.
-- You need **OIDC SSO, team-based access, audit logs, scheduled reports, or
-  Slack and PagerDuty notifications** without buying a license.
+- You need **OIDC SSO, team-based access, audit logs or scheduled reports**
+  without buying a license.
 - You want **SQL** over logs, and joins against other tables.
 - You want fewer moving parts in the query layer: one binary and a SQLite
   file, with [TOML provisioning](/getting-started/provisioning/) and
