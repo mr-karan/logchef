@@ -28,7 +28,6 @@ import (
 	"github.com/mr-karan/logchef/internal/updatecheck"
 	"github.com/mr-karan/logchef/pkg/models"
 
-	"github.com/gofiber/contrib/v3/swaggo"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/gofiber/fiber/v3/middleware/compress"
@@ -36,9 +35,6 @@ import (
 	fiberrecover "github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/gofiber/fiber/v3/middleware/static"
 	"github.com/google/uuid"
-
-	// Import generated docs (will be created after running swag init)
-	_ "github.com/mr-karan/logchef/docs"
 )
 
 // ServerOptions holds the dependencies required to create a new Server instance.
@@ -125,22 +121,6 @@ type Server struct {
 	cancelRequests context.CancelFunc
 	wg             sync.WaitGroup
 }
-
-// @title Logchef API
-// @version 1.0
-// @description Log analytics and exploration platform for collecting, querying, and visualizing log data
-// @termsOfService http://example.com/terms/
-// @contact.name API Support
-// @contact.url https://github.com/mr-karan/logchef
-// @contact.email your-email@example.com
-// @license.name MIT
-// @license.url https://opensource.org/licenses/MIT
-// @host localhost:8080
-// @BasePath /api/v1
-// @schemes http https
-// @securityDefinitions.apikey BearerAuth
-// @in header
-// @name Authorization
 
 // New creates, configures, and returns a new Server instance.
 // It initializes the Fiber application, sets up middleware, injects dependencies,
@@ -315,9 +295,6 @@ func recoverMiddleware(log *slog.Logger) fiber.Handler {
 
 // setupRoutes configures all API endpoints, applying necessary middleware.
 func (s *Server) setupRoutes() {
-	// Swagger documentation route
-	s.app.Get("/swagger/*", swaggo.New())
-
 	// Metrics endpoint
 	s.app.Get("/metrics", metrics.MetricsHandler())
 
