@@ -38,6 +38,17 @@ func translateBusy(err error) error {
 	return err
 }
 
+// withCtxErr adds ctx's error to sql.ErrTxDone once ctx has ended.
+// database/sql rolls a transaction back in the background when its context
+// is cancelled, so a later statement or Commit can report only ErrTxDone.
+// Callers such as the job runner must still see that the work was cancelled.
+func withCtxErr(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, sql.ErrTxDone) && !errors.Is(err, ctxErr) {
+		return fmt.Errorf("%w: %w", ctxErr, err)
+	}
+	return err
+}
+
 // WithTx runs fn inside a single write transaction and satisfies
 // store.TxRunner. The store.StoreOps handed to fn routes every read and write
 // through that transaction, so read-after-write within fn is consistent. It
@@ -80,11 +91,11 @@ func (db *DB) WithTx(ctx context.Context, fn func(tx store.StoreOps) error) (err
 		if rbErr := tx.Rollback(); rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone) {
 			db.log.Error("failed to roll back transaction", "error", rbErr, "cause", err)
 		}
-		return translateBusy(err)
+		return translateBusy(withCtxErr(ctx, err))
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit transaction: %w", translateBusy(err))
+		return fmt.Errorf("commit transaction: %w", translateBusy(withCtxErr(ctx, err)))
 	}
 	return nil
 }

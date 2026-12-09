@@ -132,6 +132,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   outside quoted strings, comments and parentheses, instead of at the first
   `|`, which could be inside a quoted string. They wrap a top-level `or` in
   parentheses before adding the filter, and they replace a bare `*`.
+- A background job that fails on its own, for example an alert evaluation
+  that hits its timeout, is recorded as failed even when the server begins
+  shutting down before the job returns. The run was handed back, so another
+  replica could run the same tick again and an alert could record the error
+  twice. On SQLite, a transaction cut short by shutdown now reports the
+  cancellation, so a scheduled report interrupted that way is handed back
+  instead of skipped.
 
 ## [2.8.3] - 2026-11-26
 

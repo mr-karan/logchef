@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strconv"
@@ -311,6 +312,93 @@ func TestStopLeases(t *testing.T) {
 	r.runs.Wait()
 	if stuck := getJob(t, db, "shutdown", "stuck"); stuck.LeaseOwner != r.owner || stuck.LastStatus != "" {
 		t.Errorf("a handler that returned after Stop gave up wrote its outcome: owner %q, status %q", stuck.LeaseOwner, stuck.LastStatus)
+	}
+}
+
+// TestShutdownAfterHandlerFailure stops the runner after the handler has
+// failed on its own but before it returns. Only a run that gave up because
+// shutdown cancelled it is handed back; any other failure is recorded, so
+// another replica does not run the same tick again.
+func TestShutdownAfterHandlerFailure(t *testing.T) {
+	cases := []struct {
+		name     string
+		timeout  time.Duration
+		handler  func(ctx context.Context, shutdown func()) error
+		released bool
+	}{
+		{
+			name:    "own timeout",
+			timeout: 10 * time.Millisecond,
+			handler: func(ctx context.Context, shutdown func()) error {
+				<-ctx.Done()
+				shutdown() // the handler records its failure; SIGTERM arrives
+				return fmt.Errorf("alert query failed: %w", ctx.Err())
+			},
+		},
+		{
+			name:    "own error",
+			timeout: time.Minute,
+			handler: func(_ context.Context, shutdown func()) error {
+				shutdown()
+				return errors.New("alert query failed: syntax error")
+			},
+		},
+		{
+			name:    "own timeout then a cancelled cleanup",
+			timeout: 10 * time.Millisecond,
+			handler: func(ctx context.Context, shutdown func()) error {
+				<-ctx.Done()
+				shutdown()
+				return fmt.Errorf("record failure: %w", context.Canceled)
+			},
+		},
+		{
+			name:    "cancelled by shutdown",
+			timeout: time.Minute,
+			handler: func(ctx context.Context, shutdown func()) error {
+				shutdown()
+				<-ctx.Done()
+				return fmt.Errorf("alert query failed: %w", ctx.Err())
+			},
+			released: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, _ := openSQLite(t)
+			upsert(t, db, Spec{Kind: "failing", Key: "a", Schedule: Every(time.Hour), Misfire: RunOnce, Enabled: true})
+			before := getJob(t, db, "failing", "a").NextRunAt
+
+			// Cancelling the context Start was given cancels the run context
+			// at once, as Stop does, so the handler controls the order.
+			parent, shutdown := context.WithCancel(context.Background())
+			defer shutdown()
+			r := newRunner(db)
+			r.Register(KindSpec{Kind: "failing", Timeout: tc.timeout, Concurrency: 1, Handler: func(ctx context.Context, _ Job) error {
+				return tc.handler(ctx, shutdown)
+			}})
+			r.Start(parent)
+			select {
+			case <-parent.Done():
+			case <-time.After(10 * time.Second):
+				t.Fatal("the handler never ran")
+			}
+			stop(t, r)
+
+			got := getJob(t, db, "failing", "a")
+			if got.LeaseOwner != "" {
+				t.Fatalf("lease kept by %q", got.LeaseOwner)
+			}
+			if tc.released {
+				if got.LastStatus != "" || !got.NextRunAt.Equal(before) {
+					t.Errorf("a run ended by shutdown was recorded: status %q, next_run_at %v (was %v)", got.LastStatus, got.NextRunAt, before)
+				}
+				return
+			}
+			if got.LastStatus != "error" || got.LastError == "" || !got.NextRunAt.After(before) {
+				t.Errorf("a failed run was handed back: status %q, error %q, next_run_at %v (was %v)", got.LastStatus, got.LastError, got.NextRunAt, before)
+			}
+		})
 	}
 }
 

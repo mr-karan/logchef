@@ -2,11 +2,13 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/store"
@@ -156,5 +158,53 @@ func TestWithTx_BusyMapsToErrDatabaseBusy(t *testing.T) {
 	}
 	if _, err := waiter.GetUserByEmail(ctx, "waiter@example.com"); !models.IsNotFound(err) {
 		t.Fatalf("busy transaction wrote a row: %v", err)
+	}
+}
+
+// waitTxDone cancels the transaction's context and waits until database/sql
+// has rolled the transaction back, so the next statement or Commit reports
+// sql.ErrTxDone rather than the context error.
+func waitTxDone(t *testing.T, cancel context.CancelFunc, tx store.StoreOps) {
+	t.Helper()
+	cancel()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err := tx.GetUserByEmail(context.Background(), "nobody@example.com")
+		if errors.Is(err, sql.ErrTxDone) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("transaction not rolled back after cancel, last error: %v", err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A transaction whose context is cancelled reports the cancellation, not only
+// sql.ErrTxDone, whether the failure surfaces from fn or from Commit.
+func TestWithTx_CancelledContextReportsCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fn   func(error) error
+	}{
+		{"commit", func(error) error { return nil }},
+		{"statement", func(err error) error { return err }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newTxTestDB(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			err := db.WithTx(ctx, func(tx store.StoreOps) error {
+				waitTxDone(t, cancel, tx)
+				return tc.fn(tx.CreateUser(context.Background(), makeUser("late@example.com")))
+			})
+			if !errors.Is(err, context.Canceled) || !errors.Is(err, sql.ErrTxDone) {
+				t.Fatalf("WithTx error should wrap context.Canceled and sql.ErrTxDone, got: %v", err)
+			}
+			if _, err := db.GetUserByEmail(context.Background(), "late@example.com"); !models.IsNotFound(err) {
+				t.Fatalf("user should not exist after a cancelled transaction, got err: %v", err)
+			}
+		})
 	}
 }
