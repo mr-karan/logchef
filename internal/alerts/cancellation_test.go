@@ -117,24 +117,25 @@ func TestLiveEvaluationCancellationHistory(t *testing.T) {
 					t.Fatal("live evaluation did not start")
 				}
 				if outcome == "timeout" {
-					// Stop cancels the runner's context. Let the runner record
-					// the timeout before it can observe shutdown.
+					// Stop as soon as the evaluation has recorded its timeout,
+					// possibly before the runner records the run: shutdown
+					// must not hand a timed-out run to another replica.
 					waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 					defer cancel()
 					ticker := time.NewTicker(10 * time.Millisecond)
 					defer ticker.Stop()
 					for {
-						job, err := db.GetJob(waitCtx, string(spec.Kind), spec.Key)
+						history, err := db.ListAlertHistory(waitCtx, alert.ID, 1)
 						if err != nil {
-							t.Fatalf("read evaluation job: %v", err)
+							t.Fatalf("read alert history: %v", err)
 						}
-						if job.LastFinishedAt != nil {
+						if len(history) > 0 {
 							break
 						}
 						select {
 						case <-ticker.C:
 						case <-waitCtx.Done():
-							t.Fatal("runner did not record the evaluation result")
+							t.Fatal("evaluation did not record its timeout")
 						}
 					}
 				} else {
@@ -150,7 +151,14 @@ func TestLiveEvaluationCancellationHistory(t *testing.T) {
 					t.Fatal(err)
 				}
 				logs := string(data)
+				job, err := db.GetJob(ctx, string(spec.Kind), spec.Key)
+				if err != nil {
+					t.Fatal(err)
+				}
 				if outcome == "shutdown" {
+					if job.LastStatus != "" || job.LeaseOwner != "" {
+						t.Errorf("shutdown recorded the run: status %q, owner %q; want it handed back", job.LastStatus, job.LeaseOwner)
+					}
 					if len(history) != 0 {
 						t.Errorf("shutdown wrote %d history rows", len(history))
 					}
@@ -158,6 +166,9 @@ func TestLiveEvaluationCancellationHistory(t *testing.T) {
 						t.Errorf("shutdown logged errors:\n%s", logs)
 					}
 				} else {
+					if job.LastStatus != "error" || job.LeaseOwner != "" {
+						t.Errorf("timed-out run: status %q, owner %q; want error and no lease", job.LastStatus, job.LeaseOwner)
+					}
 					if len(history) != 1 || history[0].Status != models.AlertStatusError || !strings.Contains(history[0].Message, "deadline exceeded") {
 						t.Errorf("timeout history = %+v", history)
 					}

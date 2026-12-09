@@ -72,7 +72,9 @@ func Hold(ctx context.Context, tx store.JobStore, job Job) error {
 }
 
 // HandlerFunc runs one job. Its context ends at the kind's Timeout or when
-// the runner stops.
+// the runner stops. A handler that gives up because the runner stopped
+// returns its context's error, possibly wrapped, and the runner hands the
+// tick to another process. Any other error is recorded as a failed run.
 type HandlerFunc func(ctx context.Context, job Job) error
 
 // KindSpec is registered once per process, at startup.
@@ -420,12 +422,12 @@ func (r *Runner) run(runCtx context.Context, k *kindRunner, row *models.Schedule
 	}
 
 	started := time.Now()
-	err = call(runCtx, k.spec, job)
+	stopped, err := call(runCtx, k.spec, job)
 	metrics.ObserveJobRunDuration(kind, time.Since(started))
 	switch {
 	case errors.Is(err, ErrGone):
 		r.deleteGone(runCtx, log, job)
-	case err != nil && runCtx.Err() != nil:
+	case stopped:
 		// Shutdown ended the run, so the tick is handed to another process.
 		log.Info("job stopped by shutdown", "error", err)
 		metrics.RecordJobRun(kind, "error")
@@ -440,15 +442,27 @@ func (r *Runner) run(runCtx context.Context, k *kindRunner, row *models.Schedule
 	}
 }
 
-func call(runCtx context.Context, spec KindSpec, job Job) (err error) {
-	ctx, cancel := context.WithTimeout(runCtx, spec.Timeout)
+// errHandlerTimeout is the cause of a handler context that reached its
+// kind's Timeout.
+var errHandlerTimeout = errors.New("jobs: handler timeout")
+
+// call runs the handler. stopped reports that the handler gave up because
+// the runner stopped: its context ended by shutdown before its own Timeout,
+// and it returned that context's error. A run that failed in any other way,
+// such as on its own Timeout, is recorded as failed even when shutdown begins
+// before the handler returns.
+func call(runCtx context.Context, spec KindSpec, job Job) (stopped bool, err error) {
+	ctx, cancel := context.WithTimeoutCause(runCtx, spec.Timeout, errHandlerTimeout)
 	defer cancel()
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("jobs: handler panicked: %v\n%s", p, debug.Stack())
 		}
+		// Read before cancel ends the context.
+		stopped = err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()) &&
+			!errors.Is(context.Cause(ctx), errHandlerTimeout)
 	}()
-	return spec.Handler(ctx, job)
+	return false, spec.Handler(ctx, job)
 }
 
 func (r *Runner) finish(runCtx context.Context, log *slog.Logger, job Job, result models.JobRunResult) {
