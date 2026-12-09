@@ -1,0 +1,116 @@
+name: Audit Reports
+
+# Weekly, non-blocking code-health reports (deadcode, knip, gremlins mutation
+# testing). Never runs on pull_request or push so PR latency is unaffected.
+on:
+  schedule:
+    # Mondays at 04:00 UTC
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go-deadcode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Go deadcode report
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p audit-reports
+          go run golang.org/x/tools/cmd/deadcode@v0.53.0 ./cmd/server | tee audit-reports/go-deadcode-prod.txt
+          go run golang.org/x/tools/cmd/deadcode@v0.53.0 -test ./... | tee audit-reports/go-deadcode-with-tests.txt
+          {
+            echo "## Go deadcode"
+            echo "- Unreachable from \`./cmd/server\`: $(wc -l < audit-reports/go-deadcode-prod.txt) lines"
+            echo "- Unreachable with \`-test ./...\`: $(wc -l < audit-reports/go-deadcode-with-tests.txt) lines"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload Go deadcode report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: audit-go-deadcode
+          path: audit-reports/go-deadcode-*.txt
+          retention-days: 30
+
+  frontend-knip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: bun install --frozen-lockfile
+      - name: Run frontend knip report
+        working-directory: frontend
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p ../audit-reports
+          if bun -e 'const p = await Bun.file("package.json").json(); process.exit(p.scripts?.["check:unused:all"] ? 0 : 1)'; then
+            bun run check:unused:all 2>&1 | tee ../audit-reports/frontend-knip.txt
+          else
+            bunx knip@6.53.0 2>&1 | tee ../audit-reports/frontend-knip.txt
+          fi
+          {
+            echo "## Frontend knip"
+            echo "- Report lines: $(wc -l < ../audit-reports/frontend-knip.txt)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload frontend knip report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: audit-frontend-knip
+          path: audit-reports/frontend-knip.txt
+          retention-days: 30
+
+  go-mutation-gremlins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install pinned gremlins
+        run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
+      - name: Run gremlins mutation testing
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p audit-reports
+          echo "## Gremlins mutation testing" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          for pkg in internal/logchefql internal/core/access internal/alerts internal/audit; do
+            slug="${pkg//\//-}"
+            echo "=== ${pkg} ==="
+            if ! gremlins unleash --test-selection --workers 2 --timeout-max 60s \
+              --output "audit-reports/gremlins-${slug}.json" \
+              "./${pkg}" 2>&1 | tee "audit-reports/gremlins-${slug}.txt"; then
+              status=1
+            fi
+            {
+              echo "### \`${pkg}\`"
+              echo '```text'
+              tail -n 6 "audit-reports/gremlins-${slug}.txt"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$status"
+      - name: Upload gremlins mutation reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: audit-go-gremlins
+          path: audit-reports/gremlins-*
+          retention-days: 30
