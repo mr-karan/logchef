@@ -32,7 +32,7 @@ type AlertCondition struct {
 // CompileAlertCondition compiles a LogchefQL alert condition and checks that
 // it computes one value, for each group or for the whole window.
 func (s *Service) CompileAlertCondition(ctx context.Context, sourceID models.SourceID, query string, lookbackSeconds int) (*AlertCondition, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}

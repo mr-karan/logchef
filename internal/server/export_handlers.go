@@ -68,16 +68,32 @@ func (s *Server) handleExportLogs(c fiber.Ctx) error {
 			models.ValidationErrorType)
 	}
 
+	source, err := s.datasources.SourceForConnection(c.Context(), source)
+	if err != nil {
+		if errors.Is(err, models.ErrNotFound) {
+			return SendErrorWithType(c, fiber.StatusNotFound, "Source not found", models.NotFoundErrorType)
+		}
+		s.log.Error("failed to resolve source connection for export", "source_id", sourceID, "error", err)
+		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to get source connection", models.DatabaseErrorType)
+	}
 	processedSQL, err := core.RenderSourceSQL(source, req)
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
 
-	client, err := s.clickhouse.GetConnection(sourceID)
+	client, release, err := s.clickhouse.AcquireConnection(sourceID)
 	if err != nil {
 		s.log.Error("failed to get clickhouse client for export", "source_id", sourceID, "error", err)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to get source connection", models.DatabaseErrorType)
 	}
+
+	// The response writer takes ownership of the lease once registered.
+	streaming := false
+	defer func() {
+		if !streaming {
+			release()
+		}
+	}()
 
 	exportLimit := s.exportRowLimit(req.Limit)
 	qb := client.QueryBuilder(source.GetFullTableName(), s.config.Export.MaxRows)
@@ -130,7 +146,9 @@ func (s *Server) handleExportLogs(c fiber.Ctx) error {
 	c.Set("X-LogChef-Query-ID", queryID)
 	c.Set("X-LogChef-Limit-Applied", strconv.Itoa(buildResult.AppliedLimit))
 
+	streaming = true
 	c.RequestCtx().SetBodyStreamWriter(func(w *bufio.Writer) {
+		defer release()
 		defer cancel()
 		defer queryTracker.RemoveQuery(queryID)
 

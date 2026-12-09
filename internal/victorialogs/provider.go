@@ -60,18 +60,17 @@ func isReservedHeaderKey(key string) bool {
 	return ok
 }
 
+type cachedConnection struct {
+	config models.VictoriaLogsConnectionInfo
+	health datasource.SourceHealthCheck
+}
+
 type Provider struct {
-	client  *http.Client
-	log     *slog.Logger
-	mu      sync.RWMutex
-	sources map[models.SourceID]models.VictoriaLogsConnectionInfo
-	// opLocks serialises lifecycle operations (initialize / remove / status
-	// check) per source ID. Each of those operations is a read-modify sequence
-	// over the sources map; the map is mutex-guarded, but without per-ID
-	// serialisation two concurrent operations for the SAME source can interleave
-	// and leave stale state (e.g. a connection cached for a source that a
-	// concurrent remove already deleted).
-	opLocks       keyedMutex
+	client        *http.Client
+	log           *slog.Logger
+	mu            sync.RWMutex
+	sources       map[models.SourceID]*cachedConnection
+	removed       map[models.SourceID]bool
 	windowLimits  map[models.SourceID]*windowLimiter
 	health        map[models.SourceID]bool
 	healthCtx     context.Context //nolint:containedctx // The provider owns cancellation of checks that outlive requests.
@@ -82,42 +81,6 @@ type Provider struct {
 	// beforeCacheFill, when set, runs between a cache miss and the fill
 	// that follows. Tests pause a read there.
 	beforeCacheFill func(models.SourceID)
-}
-
-// keyedMutex hands out one mutex per key, so callers can serialise operations
-// for the same key while operations for different keys proceed concurrently.
-// Per-key mutexes are created on demand and intentionally never reclaimed: the
-// key space here is the set of source IDs, which is small and bounded.
-type keyedMutex struct {
-	mu    sync.Mutex
-	locks map[models.SourceID]chan struct{}
-}
-
-func (k *keyedMutex) lock(id models.SourceID) func() {
-	unlock, _ := k.lockContext(context.Background(), id)
-	return unlock
-}
-
-func (k *keyedMutex) lockContext(ctx context.Context, id models.SourceID) (func(), error) {
-	k.mu.Lock()
-	if k.locks == nil {
-		k.locks = make(map[models.SourceID]chan struct{})
-	}
-	lock, ok := k.locks[id]
-	if !ok {
-		lock = make(chan struct{}, 1)
-		k.locks[id] = lock
-	}
-	k.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	select {
-	case lock <- struct{}{}:
-		return func() { <-lock }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 }
 
 func NewProvider(log *slog.Logger) *Provider {
@@ -137,7 +100,8 @@ func NewProvider(log *slog.Logger) *Provider {
 	return &Provider{
 		client:       &http.Client{Transport: transport},
 		log:          log.With("component", "victorialogs_provider"),
-		sources:      make(map[models.SourceID]models.VictoriaLogsConnectionInfo),
+		sources:      make(map[models.SourceID]*cachedConnection),
+		removed:      make(map[models.SourceID]bool),
 		health:       make(map[models.SourceID]bool),
 		healthCtx:    healthCtx,
 		cancelHealth: cancelHealth,
@@ -300,29 +264,40 @@ func (p *Provider) InitializeSource(ctx context.Context, source *models.Source) 
 	if source == nil {
 		return fmt.Errorf("source is required")
 	}
-
-	unlock, err := p.opLocks.lockContext(ctx, source.ID)
+	conn, err := p.cacheSourceConnection(source)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	if !p.checkCachedHealth(ctx, source.ID, conn) {
+		return fmt.Errorf("%s source %d failed its health check", p.Type(), source.ID)
+	}
+	return nil
+}
 
+func (p *Provider) CacheSourceConnection(ctx context.Context, source *models.Source) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := p.cacheSourceConnection(source)
+	return err
+}
+
+func (p *Provider) cacheSourceConnection(source *models.Source) (*cachedConnection, error) {
 	conn, err := source.VictoriaLogsConnection()
 	if err != nil {
-		return err
+		return nil, err
 	}
-
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.closed {
-		p.mu.Unlock()
-		return fmt.Errorf("victorialogs provider is closed")
+		return nil, fmt.Errorf("victorialogs provider is closed")
 	}
-	p.sources[source.ID] = conn
+	delete(p.removed, source.ID)
+	cached := &cachedConnection{config: conn}
+	p.sources[source.ID] = cached
 	p.health[source.ID] = false
-	p.mu.Unlock()
-	err = p.checkHealth(ctx, source.ID, conn)
-	p.recordHealth(source.ID, err == nil)
-	return err
+	p.evictIdleWindowLimiter(source.ID)
+	return cached, nil
 }
 
 // CheckCandidate runs the checks InitializeSource runs, parsing the
@@ -338,13 +313,23 @@ func (p *Provider) CheckCandidate(ctx context.Context, source *models.Source) er
 	return p.checkHealth(ctx, source.ID, conn)
 }
 
-func (p *Provider) RemoveSource(sourceID models.SourceID) error {
-	defer p.opLocks.lock(sourceID)()
+// CachedSourceIDs returns IDs registered for background health checks.
+func (p *Provider) CachedSourceIDs() []models.SourceID {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	ids := make([]models.SourceID, 0, len(p.sources))
+	for id := range p.sources {
+		ids = append(ids, id)
+	}
+	return ids
+}
 
+func (p *Provider) RemoveSource(sourceID models.SourceID) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	delete(p.sources, sourceID)
+	p.removed[sourceID] = true
 	delete(p.health, sourceID)
 	p.evictIdleWindowLimiter(sourceID)
 	return nil
@@ -355,20 +340,12 @@ func (p *Provider) CheckSourceConnectionStatus(ctx context.Context, source *mode
 		return false
 	}
 
-	unlock, err := p.opLocks.lockContext(ctx, source.ID)
-	if err != nil {
-		return false
-	}
-	defer unlock()
-
-	conn, err := p.connectionForSource(source)
+	conn, err := p.sourceConnection(source)
 	if err != nil {
 		return false
 	}
 
-	connected := p.checkHealth(ctx, source.ID, conn) == nil
-	p.recordHealth(source.ID, connected)
-	return connected
+	return p.checkCachedHealth(ctx, source.ID, conn)
 }
 
 func (p *Provider) connectionFromConfig(raw json.RawMessage) (models.VictoriaLogsConnectionInfo, error) {
@@ -383,20 +360,28 @@ func (p *Provider) connectionFromConfig(raw json.RawMessage) (models.VictoriaLog
 }
 
 func (p *Provider) connectionForSource(source *models.Source) (models.VictoriaLogsConnectionInfo, error) {
+	conn, err := p.sourceConnection(source)
+	if err != nil {
+		return models.VictoriaLogsConnectionInfo{}, err
+	}
+	return conn.config, nil
+}
+
+func (p *Provider) sourceConnection(source *models.Source) (*cachedConnection, error) {
 	p.mu.RLock()
 	if p.closed {
 		p.mu.RUnlock()
-		return models.VictoriaLogsConnectionInfo{}, fmt.Errorf("victorialogs provider is closed")
+		return nil, fmt.Errorf("victorialogs provider is closed")
 	}
-	conn, ok := p.sources[source.ID]
+	cached := p.sources[source.ID]
 	p.mu.RUnlock()
-	if ok {
-		return conn, nil
+	if cached != nil {
+		return cached, nil
 	}
 
 	conn, err := source.VictoriaLogsConnection()
 	if err != nil {
-		return models.VictoriaLogsConnectionInfo{}, err
+		return nil, err
 	}
 	if p.beforeCacheFill != nil {
 		p.beforeCacheFill(source.ID)
@@ -405,15 +390,20 @@ func (p *Provider) connectionForSource(source *models.Source) (models.VictoriaLo
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		return models.VictoriaLogsConnectionInfo{}, fmt.Errorf("victorialogs provider is closed")
+		return nil, fmt.Errorf("victorialogs provider is closed")
 	}
 	// An entry installed since the miss, by a newer write's
 	// InitializeSource, describes a newer row than the caller's.
 	if current, ok := p.sources[source.ID]; ok {
 		return current, nil
 	}
-	p.sources[source.ID] = conn
-	return conn, nil
+	cached = &cachedConnection{config: conn}
+	// A request already holding a source snapshot may finish after
+	// eviction, but it must never re-register the source for health checks.
+	if !p.removed[source.ID] {
+		p.sources[source.ID] = cached
+	}
+	return cached, nil
 }
 
 func (p *Provider) checkHealth(ctx context.Context, sourceID models.SourceID, conn models.VictoriaLogsConnectionInfo) error {

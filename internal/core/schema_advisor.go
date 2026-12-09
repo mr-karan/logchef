@@ -110,6 +110,13 @@ type schemaAnalysis struct {
 // analyzeSchema runs one analysis of a source and stores its report. A run
 // that fails keeps the stored report.
 func analyzeSchema(ctx context.Context, db store.Store, ds *datasource.Service, source *models.Source, run schemaAnalysis) (*models.StoredSchemaAdvisorReport, error) {
+	source, err := ds.SourceForConnection(ctx, source)
+	if errors.Is(err, models.ErrNotFound) {
+		return nil, ErrSourceNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
 	at := run.at.UTC()
 	stored, err := ds.RunSchemaAdvice(ctx, source, func(ctx context.Context, provider datasource.SchemaAdvisorProvider) (*models.StoredSchemaAdvisorReport, error) {
 		until := at.Format(time.DateOnly)

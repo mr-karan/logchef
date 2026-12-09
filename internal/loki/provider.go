@@ -29,50 +29,24 @@ const (
 	validationProbeWindow = "5m"
 )
 
+type cachedConnection struct {
+	config models.LokiConnectionInfo
+	health datasource.SourceHealthCheck
+}
+
 type Provider struct {
 	client *http.Client
 	log    *slog.Logger
 	mu     sync.RWMutex
 	// sources caches each initialized source's connection.
-	sources map[models.SourceID]models.LokiConnectionInfo
-	// opLocks serialises initialize, remove and status checks per source, so a
-	// connection is never cached for a source that a concurrent remove deleted.
-	opLocks       keyedMutex
+	sources       map[models.SourceID]*cachedConnection
+	removed       map[models.SourceID]bool
 	health        map[models.SourceID]bool
 	healthCtx     context.Context //nolint:containedctx // The provider owns cancellation of checks that outlive requests.
 	cancelHealth  context.CancelFunc
 	healthWG      sync.WaitGroup
 	healthStarted bool
 	closed        bool
-}
-
-// keyedMutex hands out one mutex per source ID. The key space is the set of
-// source IDs, so the mutexes are never reclaimed.
-type keyedMutex struct {
-	mu    sync.Mutex
-	locks map[models.SourceID]chan struct{}
-}
-
-func (k *keyedMutex) lockContext(ctx context.Context, id models.SourceID) (func(), error) {
-	k.mu.Lock()
-	if k.locks == nil {
-		k.locks = make(map[models.SourceID]chan struct{})
-	}
-	lock, ok := k.locks[id]
-	if !ok {
-		lock = make(chan struct{}, 1)
-		k.locks[id] = lock
-	}
-	k.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	select {
-	case lock <- struct{}{}:
-		return func() { <-lock }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 }
 
 func NewProvider(log *slog.Logger) *Provider {
@@ -90,7 +64,8 @@ func NewProvider(log *slog.Logger) *Provider {
 			CheckRedirect: sameHostRedirect,
 		},
 		log:          log.With("component", "loki_provider"),
-		sources:      make(map[models.SourceID]models.LokiConnectionInfo),
+		sources:      make(map[models.SourceID]*cachedConnection),
+		removed:      make(map[models.SourceID]bool),
 		health:       make(map[models.SourceID]bool),
 		healthCtx:    healthCtx,
 		cancelHealth: cancelHealth,
@@ -319,28 +294,39 @@ func (p *Provider) InitializeSource(ctx context.Context, source *models.Source) 
 	if source == nil {
 		return fmt.Errorf("source is required")
 	}
-	unlock, err := p.opLocks.lockContext(ctx, source.ID)
+	conn, err := p.cacheSourceConnection(source)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	if !p.checkCachedHealth(ctx, source.ID, conn) {
+		return fmt.Errorf("%s source %d failed its health check", p.Type(), source.ID)
+	}
+	return nil
+}
 
+func (p *Provider) CacheSourceConnection(ctx context.Context, source *models.Source) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := p.cacheSourceConnection(source)
+	return err
+}
+
+func (p *Provider) cacheSourceConnection(source *models.Source) (*cachedConnection, error) {
 	conn, err := source.LokiConnection()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.closed {
-		p.mu.Unlock()
-		return fmt.Errorf("loki provider is closed")
+		return nil, fmt.Errorf("loki provider is closed")
 	}
-	p.sources[source.ID] = conn
+	delete(p.removed, source.ID)
+	cached := &cachedConnection{config: conn}
+	p.sources[source.ID] = cached
 	p.health[source.ID] = false
-	p.mu.Unlock()
-
-	err = p.checkHealth(ctx, source.ID, conn)
-	p.recordHealth(source.ID, err == nil)
-	return err
+	return cached, nil
 }
 
 // CheckCandidate runs the checks InitializeSource runs, parsing the
@@ -356,16 +342,22 @@ func (p *Provider) CheckCandidate(ctx context.Context, source *models.Source) er
 	return p.checkHealth(ctx, source.ID, conn)
 }
 
-func (p *Provider) RemoveSource(sourceID models.SourceID) error {
-	unlock, err := p.opLocks.lockContext(context.Background(), sourceID)
-	if err != nil {
-		return err
+// CachedSourceIDs returns IDs registered for background health checks.
+func (p *Provider) CachedSourceIDs() []models.SourceID {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	ids := make([]models.SourceID, 0, len(p.sources))
+	for id := range p.sources {
+		ids = append(ids, id)
 	}
-	defer unlock()
+	return ids
+}
 
+func (p *Provider) RemoveSource(sourceID models.SourceID) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.sources, sourceID)
+	p.removed[sourceID] = true
 	delete(p.health, sourceID)
 	return nil
 }
@@ -374,19 +366,11 @@ func (p *Provider) CheckSourceConnectionStatus(ctx context.Context, source *mode
 	if source == nil {
 		return false
 	}
-	unlock, err := p.opLocks.lockContext(ctx, source.ID)
+	conn, err := p.sourceConnection(source)
 	if err != nil {
 		return false
 	}
-	defer unlock()
-
-	conn, err := p.connectionForSource(source)
-	if err != nil {
-		return false
-	}
-	connected := p.checkHealth(ctx, source.ID, conn) == nil
-	p.recordHealth(source.ID, connected)
-	return connected
+	return p.checkCachedHealth(ctx, source.ID, conn)
 }
 
 // decodeConnection reads a connection payload without validating it.
@@ -421,33 +405,46 @@ func validateConnectionConfig(fieldPrefix string, conn models.LokiConnectionInfo
 }
 
 func (p *Provider) connectionForSource(source *models.Source) (models.LokiConnectionInfo, error) {
+	conn, err := p.sourceConnection(source)
+	if err != nil {
+		return models.LokiConnectionInfo{}, err
+	}
+	return conn.config, nil
+}
+
+func (p *Provider) sourceConnection(source *models.Source) (*cachedConnection, error) {
 	p.mu.RLock()
 	if p.closed {
 		p.mu.RUnlock()
-		return models.LokiConnectionInfo{}, fmt.Errorf("loki provider is closed")
+		return nil, fmt.Errorf("loki provider is closed")
 	}
-	conn, ok := p.sources[source.ID]
+	cached := p.sources[source.ID]
 	p.mu.RUnlock()
-	if ok {
-		return conn, nil
+	if cached != nil {
+		return cached, nil
 	}
 
 	conn, err := source.LokiConnection()
 	if err != nil {
-		return models.LokiConnectionInfo{}, err
+		return nil, err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		return models.LokiConnectionInfo{}, fmt.Errorf("loki provider is closed")
+		return nil, fmt.Errorf("loki provider is closed")
 	}
 	// An entry installed since the miss, by a newer write's
 	// InitializeSource, describes a newer row than the caller's.
 	if current, ok := p.sources[source.ID]; ok {
 		return current, nil
 	}
-	p.sources[source.ID] = conn
-	return conn, nil
+	cached = &cachedConnection{config: conn}
+	// A request already holding a source snapshot may finish after
+	// eviction, but it must never re-register the source for health checks.
+	if !p.removed[source.ID] {
+		p.sources[source.ID] = cached
+	}
+	return cached, nil
 }
 
 // validateConnectionAccess proves the version, the credentials and tenant,

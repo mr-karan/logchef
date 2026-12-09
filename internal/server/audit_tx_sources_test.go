@@ -33,12 +33,12 @@ type recordingProvider struct {
 	onUpdate      func()
 }
 
-func (p *recordingProvider) InitializeSource(ctx context.Context, s *models.Source) error {
+func (p *recordingProvider) CacheSourceConnection(ctx context.Context, s *models.Source) error {
 	p.mu.Lock()
 	p.inits++
 	p.uncancellable = ctx.Done() == nil
 	p.mu.Unlock()
-	return p.Provider.InitializeSource(ctx, s)
+	return p.Provider.(*victorialogs.Provider).CacheSourceConnection(ctx, s)
 }
 
 func (p *recordingProvider) RemoveSource(id models.SourceID) error {
@@ -145,12 +145,12 @@ func TestSourceProviderEntryChangesOnlyAfterCommit(t *testing.T) {
 		faults.disarm()
 		rec.uncancellable = false
 		wantStatus(t, e.do(http.MethodPut, path, update, e.cookie), http.StatusOK)
-		if i, r := rec.counts(); i != inits+1 || r != removes+1 || !rec.uncancellable {
-			t.Errorf("committed reinitializing update: %d initializations, %d removals, uncancellable %v; want %d, %d, true", i, r, rec.uncancellable, inits+1, removes+1)
+		if i, r := rec.counts(); i != inits+1 || r != removes || !rec.uncancellable {
+			t.Errorf("committed reinitializing update: %d initializations, %d removals, uncancellable %v; want %d, %d, true", i, r, rec.uncancellable, inits+1, removes)
 		}
 		wantStatus(t, e.do(http.MethodDelete, path, "", e.cookie), http.StatusOK)
-		if i, r := rec.counts(); i != inits+1 || r != removes+2 {
-			t.Errorf("committed delete: %d initializations, %d removals; want %d and %d", i, r, inits+1, removes+2)
+		if i, r := rec.counts(); i != inits+1 || r != removes+1 {
+			t.Errorf("committed delete: %d initializations, %d removals; want %d and %d", i, r, inits+1, removes+1)
 		}
 	})
 }

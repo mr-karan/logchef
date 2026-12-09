@@ -39,6 +39,10 @@ type readCounter struct {
 	hold *pausePoint
 }
 
+func (r *readCounter) CacheSourceConnection(ctx context.Context, source *models.Source) error {
+	return r.Provider.(*victorialogs.Provider).CacheSourceConnection(ctx, source)
+}
+
 func (r *readCounter) CheckCandidate(ctx context.Context, s *models.Source) error {
 	if checker, ok := r.Provider.(datasource.CandidateChecker); ok {
 		return checker.CheckCandidate(ctx, s)
@@ -285,8 +289,8 @@ func cachedConnection(t *testing.T, p datasource.Provider, id models.SourceID, p
 	t.Helper()
 	before := probe.hits.Load()
 	src := &models.Source{ID: id, SourceType: models.SourceTypeVictoriaLogs, ConnectionConfig: json.RawMessage(fmt.Sprintf(`{"base_url":%q}`, probe.url))}
-	_, _ = p.GetSourceSchema(context.Background(), src)
-	return probe.hits.Load() == before
+	_, err := p.GetSourceSchema(context.Background(), src)
+	return !errors.Is(err, models.ErrNotFound) && probe.hits.Load() == before
 }
 
 // A source update whose detail read stalls on its backend holds no lock a

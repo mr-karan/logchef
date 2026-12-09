@@ -199,7 +199,7 @@ func (a *App) Initialize(ctx context.Context) error {
 		return fmt.Errorf("failed to initialize datasource connections: %w", err)
 	}
 
-	a.ClickHouse.StartBackgroundHealthChecks(0)
+	a.ClickHouse.StartBackgroundHealthChecks(0, a.reconcileDeletedSources)
 	a.VictoriaLogs.StartBackgroundHealthChecks(0)
 	a.Loki.StartBackgroundHealthChecks(0)
 
@@ -304,6 +304,12 @@ func (a *App) Start() error {
 	}
 	a.Logger.Info("starting server")
 	return a.server.Start()
+}
+
+func (a *App) reconcileDeletedSources(ctx context.Context) {
+	if err := a.Datasources.ReconcileDeletedSources(ctx); err != nil {
+		a.Logger.Warn("failed to reconcile deleted sources", "error", err)
+	}
 }
 
 // Shutdown gracefully stops all application components with timeouts.

@@ -316,9 +316,15 @@ func (s *Server) runExportJob(queryCtx context.Context, jobID string, cancel con
 		return
 	}
 
-	source, err := s.store.GetSource(queryCtx, sourceID)
+	source, err := s.datasources.LoadSource(queryCtx, sourceID)
 	if err != nil {
 		s.failExportJob(queryCtx, jobID, "", "Source not found")
+		return
+	}
+	source, err = s.datasources.SourceForConnection(queryCtx, source)
+	if err != nil {
+		s.log.Error("failed to resolve source connection for export job", "source_id", sourceID, "error", err, "job_id", jobID)
+		s.failExportJob(queryCtx, jobID, "", "Failed to get source connection")
 		return
 	}
 	processedSQL, err := core.RenderSourceSQL(source, req)
@@ -327,12 +333,14 @@ func (s *Server) runExportJob(queryCtx context.Context, jobID string, cancel con
 		s.failExportJob(queryCtx, jobID, "", err.Error())
 		return
 	}
-	client, err := s.clickhouse.GetConnection(sourceID)
+	client, release, err := s.clickhouse.AcquireConnection(sourceID)
 	if err != nil {
 		s.log.Error("failed to get clickhouse client for export job", "source_id", sourceID, "error", err, "job_id", jobID)
 		s.failExportJob(queryCtx, jobID, "", "Failed to get source connection")
 		return
 	}
+
+	defer release()
 
 	exportLimit := s.exportRowLimit(req.Limit)
 

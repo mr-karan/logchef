@@ -114,16 +114,13 @@ config file shared by replicas. Duplicate IDs make each replica fail the other's
 live exports at startup. Leave it empty when no stable identity exists, so cleanup
 uses job age only.
 
-### Source-cache is per-replica
+### Source changes apply on the next request
 
-Each replica caches source connections in memory by source ID (ClickHouse,
-VictoriaLogs, and Grafana Loki), loaded at startup and updated only on the
-replica that handles a source create, edit, or delete request. Other replicas
-do not refresh cached connection settings for an existing source ID, so edited
-connection settings take effect on other replicas only after they restart.
-Newly added VictoriaLogs and Loki sources populate on cache miss when queried
-on another replica; newly added ClickHouse sources also require restarting the
-other replicas. Plan source changes around a rolling restart.
+Each replica keeps its own ClickHouse connection pools and Loki and VictoriaLogs
+connection settings. When a request loads a source from Postgres, the replica
+uses the committed settings to open a missing connection or refresh a changed
+one. New requests for a deleted source fail once the delete commits. Each
+replica also clears deleted sources during its 30-second health sweep.
 
 ### Sessions and writes are shared
 

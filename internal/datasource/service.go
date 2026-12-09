@@ -37,18 +37,19 @@ type Provider interface {
 }
 
 type Service struct {
-	db             store.Store
-	log            *slog.Logger
-	providers      map[models.SourceType]Provider
-	inspectionMu   sync.Mutex
-	inspections    map[models.SourceID]inspectionCacheEntry
-	activities     map[models.SourceID]activityCacheEntry
-	inspectionFill singleflight.Group
-	activityFill   singleflight.Group
-	activitySlots  chan struct{}
-	advisorRuns    singleflight.Group
-	advisorSlots   chan struct{}
-	published      *sourcePublisher
+	db                store.Store
+	log               *slog.Logger
+	providers         map[models.SourceType]Provider
+	inspectionMu      sync.Mutex
+	inspections       map[models.SourceID]inspectionCacheEntry
+	activities        map[models.SourceID]activityCacheEntry
+	inspectionFill    singleflight.Group
+	activityFill      singleflight.Group
+	activitySlots     chan struct{}
+	advisorRuns       singleflight.Group
+	advisorSlots      chan struct{}
+	published         *sourcePublisher
+	connectionRefresh singleflight.Group
 	// committed, when set, runs after a source write commits and before
 	// its provider change. Tests pause publication there.
 	committed func(models.SourceID)
@@ -122,7 +123,17 @@ func (s *Service) InitializeSource(ctx context.Context, source *models.Source) e
 	if err != nil {
 		return err
 	}
-	return provider.InitializeSource(ctx, source)
+	if _, ok := provider.(connectionCacher); !ok {
+		return provider.InitializeSource(ctx, source)
+	}
+	current, err := s.syncSourceConnection(ctx, source, provider)
+	if err != nil {
+		return err
+	}
+	if _, checksHealth := provider.(CandidateChecker); checksHealth && !provider.CheckSourceConnectionStatus(ctx, current) {
+		return fmt.Errorf("source %d failed its health check", current.ID)
+	}
+	return nil
 }
 
 // CreateSource stores the source from req and adds it to its provider. The
@@ -177,33 +188,91 @@ func (s *Service) CreateSource(ctx context.Context, req *models.CreateSourceRequ
 		s.log.Warn("failed to apply metadata to a created source", "source_id", source.ID, "error", err)
 	}
 	source.IsConnected = provider.CachedSourceConnectionStatus(source.ID)
+	if _, checksHealth := provider.(CandidateChecker); checksHealth && s.published.connection(source.ID).matches(source) {
+		source.IsConnected = provider.CheckSourceConnectionStatus(ctx, source)
+	}
 	return source, nil
 }
 
 // publishSource applies a committed write of source to its provider entry,
 // in commit order and on a context the request cannot cancel. It reports
-// whether the write is the newest applied.
+// whether the write still describes the applied connection.
 func (s *Service) publishSource(ctx context.Context, provider Provider, source *models.Source, seq uint64, action publishAction) bool {
 	if s.committed != nil {
 		s.committed(source.ID)
 	}
+	id := source.ID
 	pubCtx := publicationContext(ctx)
-	apply := func() {
-		if err := provider.RemoveSource(source.ID); err != nil {
-			s.log.Debug("failed to remove the previous datasource connection", "source_id", source.ID, "error", err)
+	evict := func() { s.forgetSourceConnection(provider, id) }
+	if action == evictEntry {
+		return s.published.publish(id, seq, action, nil, evict)
+	}
+
+	for {
+		revision := s.published.revision(id)
+		if revision.applied >= seq {
+			// Let the publisher discard this write's pending sequence.
+			return s.published.publish(id, seq, action, nil, evict)
 		}
-		// A failed initialization leaves the entry disconnected, as a
-		// failed connection at startup does; the health checker retries.
-		if err := provider.InitializeSource(pubCtx, source); err != nil {
-			s.log.Warn("datasource connection not established after save", "source_id", source.ID, "error", err)
+		current, install, discard, err := s.preparePublication(pubCtx, provider, source, action == reinitEntry)
+		if errors.Is(err, errRefreshSuperseded) {
+			continue
+		}
+
+		lock := s.published.lockFor(id)
+		lock.Lock()
+		if s.published.revision(id) != revision {
+			lock.Unlock()
+			if discard != nil {
+				discard()
+			}
+			continue
+		}
+
+		apply := func() {
+			if err == nil {
+				err = install()
+			}
+			switch {
+			case err == nil:
+				if _, cached := provider.(connectionCacher); cached {
+					s.published.rememberConnection(id, storedConnection(current))
+				}
+			case errors.Is(err, models.ErrNotFound):
+				evict()
+			default:
+				if current != nil {
+					s.published.rememberRefreshFailure(current, err)
+				}
+				s.log.Warn("datasource connection not established after save", "source_id", id, "error", err)
+			}
+		}
+		applied := s.published.publishLocked(id, seq, action, apply, evict)
+		lock.Unlock()
+		if discard != nil {
+			discard()
+		}
+		return applied && err == nil && storedConnection(source).matches(current)
+	}
+}
+
+func (s *Service) preparePublication(ctx context.Context, provider Provider, written *models.Source, reinit bool) (current *models.Source, install func() error, discard func(), err error) {
+	current, err = s.readSource(ctx, written.ID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	verify := reinit || !storedConnection(written).matches(current)
+	install, discard, err = prepareSourceConnection(ctx, current, provider, verify)
+	if _, probes := provider.(connectionPreparer); probes && verify && err == nil {
+		latest, readErr := s.readSource(ctx, current.ID)
+		if readErr != nil {
+			err = readErr
+		} else if !storedConnection(current).matches(latest) {
+			discard()
+			return nil, nil, nil, errRefreshSuperseded
 		}
 	}
-	evict := func() {
-		if err := provider.RemoveSource(source.ID); err != nil {
-			s.log.Warn("failed to remove datasource connection after delete", "source_id", source.ID, "error", err)
-		}
-	}
-	return s.published.publish(source.ID, seq, action, apply, evict)
+	return current, install, discard, err
 }
 
 func (s *Service) ValidateConnection(ctx context.Context, req *models.ValidateConnectionRequest) (*models.ConnectionValidationResult, error) {
@@ -270,7 +339,7 @@ func ValidateAlertQuery(source *models.Source, language models.QueryLanguage, qu
 }
 
 func (s *Service) QueryLogs(ctx context.Context, sourceID models.SourceID, req QueryRequest) (*models.QueryResult, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +373,7 @@ type LogStreamer interface {
 // it. Sources whose provider does not implement LogStreamer report
 // ErrOperationNotSupported; callers should fall back to QueryLogs.
 func (s *Service) QueryLogsStream(ctx context.Context, sourceID models.SourceID, req QueryRequest, w StreamWriter) (models.QueryStats, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return models.QueryStats{}, err
 	}
@@ -319,7 +388,7 @@ func (s *Service) QueryLogsStream(ctx context.Context, sourceID models.SourceID,
 }
 
 func (s *Service) GetSourceSchema(ctx context.Context, sourceID models.SourceID) ([]models.ColumnInfo, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +396,7 @@ func (s *Service) GetSourceSchema(ctx context.Context, sourceID models.SourceID)
 }
 
 func (s *Service) Histogram(ctx context.Context, sourceID models.SourceID, req HistogramRequest) (*HistogramResult, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +414,7 @@ type LogContextProvider interface {
 }
 
 func (s *Service) GetLogContext(ctx context.Context, sourceID models.SourceID, req LogContextRequest) (*models.LogContextResponse, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +452,7 @@ type LogTailer interface {
 }
 
 func (s *Service) TailLogs(ctx context.Context, sourceID models.SourceID, req TailRequest, emit TailEmitter) error {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return err
 	}
@@ -449,7 +518,7 @@ type LogchefQLCompiler interface {
 }
 
 func (s *Service) CompileLogchefQL(ctx context.Context, sourceID models.SourceID, req LogchefQLCompileRequest) (*CompiledLogchefQL, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -506,7 +575,7 @@ func (s *Service) compileColumns(ctx context.Context, source *models.Source, pro
 // LogchefQL condition is compiled first, at every evaluation, so live
 // evaluation, the test route and backtest run the same native query.
 func (s *Service) EvaluateAlert(ctx context.Context, sourceID models.SourceID, req AlertQueryRequest) (*models.QueryResult, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -527,7 +596,7 @@ func (s *Service) EvaluateAlert(ctx context.Context, sourceID models.SourceID, r
 }
 
 func (s *Service) GetFieldValues(ctx context.Context, sourceID models.SourceID, req FieldValuesRequest) (*FieldValuesResult, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -535,7 +604,7 @@ func (s *Service) GetFieldValues(ctx context.Context, sourceID models.SourceID, 
 }
 
 func (s *Service) GetAllFieldValues(ctx context.Context, sourceID models.SourceID, req AllFieldValuesRequest) (AllFieldValuesResult, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +620,7 @@ func (s *Service) RefreshSourceInspection(ctx context.Context, sourceID models.S
 }
 
 func (s *Service) inspectSource(ctx context.Context, sourceID models.SourceID, refresh bool) (*SourceInspection, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -567,7 +636,7 @@ func (s *Service) RefreshSourceActivity(ctx context.Context, sourceID models.Sou
 }
 
 func (s *Service) inspectSourceActivity(ctx context.Context, sourceID models.SourceID, refresh bool) (*SourceActivity, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -579,6 +648,10 @@ func (s *Service) RemoveSource(source *models.Source) error {
 	if err != nil {
 		return err
 	}
+	lock := s.published.lockFor(source.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	s.published.rememberConnection(source.ID, nil)
 	return provider.RemoveSource(source.ID)
 }
 
@@ -653,6 +726,34 @@ func (e *StoreError) Unwrap() error { return e.Err }
 // loadSource reads a source from the metadata store and marks a failure
 // other than not-found as a StoreError.
 func (s *Service) loadSource(ctx context.Context, sourceID models.SourceID) (*models.Source, error) {
+	source, err := s.readSource(ctx, sourceID)
+	if !errors.Is(err, models.ErrNotFound) {
+		return source, err
+	}
+	if _, cached := s.cachedSourceIDs()[sourceID]; !cached {
+		return nil, err
+	}
+	for {
+		revision := s.published.revision(sourceID)
+		source, err = s.readSource(ctx, sourceID)
+		if !errors.Is(err, models.ErrNotFound) {
+			return source, err
+		}
+		lock := s.published.lockFor(sourceID)
+		lock.Lock()
+		// The database read stays outside the lock. Retry it if a
+		// publication changed the state seen by that read.
+		if s.published.revision(sourceID) != revision {
+			lock.Unlock()
+			continue
+		}
+		s.evictSourceConnection(sourceID)
+		lock.Unlock()
+		return nil, err
+	}
+}
+
+func (s *Service) readSource(ctx context.Context, sourceID models.SourceID) (*models.Source, error) {
 	source, err := s.db.GetSource(ctx, sourceID)
 	if err != nil && !errors.Is(err, models.ErrNotFound) {
 		return nil, &StoreError{Err: err}
@@ -672,4 +773,13 @@ func (s *Service) sourceAndProvider(ctx context.Context, sourceID models.SourceI
 	}
 
 	return source, provider, nil
+}
+
+func (s *Service) sourceWithConnection(ctx context.Context, sourceID models.SourceID) (*models.Source, Provider, error) {
+	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	source, err = s.syncSourceConnection(ctx, source, provider)
+	return source, provider, err
 }
