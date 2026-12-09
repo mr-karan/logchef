@@ -952,7 +952,15 @@ evaluate rules and deliver notifications. At startup, a stored
 `alerts.enabled` setting takes precedence over the configuration file and
 environment.
 
-Webhook, Slack, PagerDuty, and Alertmanager requests reject private, loopback, link-local, CGNAT, unspecified, and IPv6 translation (NAT64 local-use, SIIT, 6to4, Teredo) destination addresses by default. Redirects are not followed. Failed deliveries are logged with the destination name and stored on the delivery record. For webhook and authenticated Alertmanager destinations, the error holds the HTTP status only, never the response body. Slack adds its response error code. PagerDuty adds its parsed response message and errors, with the routing key masked. For an unauthenticated Alertmanager destination, the error includes a bounded excerpt of the response body. `request_timeout` bounds each webhook, Slack, PagerDuty, Alertmanager, and SMTP request.
+Webhook, Slack, PagerDuty, and Alertmanager requests reject private, loopback, link-local, CGNAT, unspecified, and IPv6 translation (NAT64 local-use, SIIT, 6to4, Teredo) destination addresses by default. Redirects are not followed. `request_timeout` bounds each webhook, Slack, PagerDuty, Alertmanager, and SMTP request.
+
+Logchef logs failed deliveries with the destination name and stores the error
+on the delivery record. For webhook destinations, a refusal records only the
+HTTP status code. Slack adds its response error code. PagerDuty adds its
+parsed response message and errors, with the routing key masked. For
+Alertmanager, the server log and the rule's delivery history record each
+failed host with the HTTP status code and standard status text, or the request
+error class. Logchef omits the response body for every Alertmanager destination.
 
 To use an internal receiver, add its exact hostname or IP address to the static configuration and restart Logchef:
 

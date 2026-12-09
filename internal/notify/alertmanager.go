@@ -159,11 +159,9 @@ func (s *AlertmanagerSender) postAll(ctx context.Context, dest *models.Notificat
 	return failures
 }
 
-// postOne posts body to one Alertmanager. It returns the error's summary,
-// which leaves out the answer's body, and the error. The error of an authenticated
-// destination's refusal has the status only: a proxy in front may echo the
-// credential in its body, and a cut excerpt could keep a part that no mask
-// would recognize.
+// postOne posts body to one Alertmanager. A refusal uses the numeric status
+// and standard HTTP status text because the response body may echo credentials
+// or alert data.
 func (s *AlertmanagerSender) postOne(ctx context.Context, dest *models.NotificationDestination, base string, header http.Header, body []byte) (summary string, err error) {
 	answer, err := s.http.post(ctx, dest, base+alertmanagerAlertsPath, header, body)
 	if err != nil {
@@ -172,11 +170,7 @@ func (s *AlertmanagerSender) postOne(ctx context.Context, dest *models.Notificat
 	if answer.ok() {
 		return "", nil
 	}
-	summary = fmt.Sprintf("status %d", answer.status)
-	if dest.Secret != "" {
-		return summary, answer.err("")
-	}
-	return summary, answer.err(answer.body)
+	return fmt.Sprintf("status %d", answer.status), answer.err(http.StatusText(answer.status))
 }
 
 // alertmanagerPeerFailure is the failure of one URL of a send.
@@ -187,10 +181,9 @@ type alertmanagerPeerFailure struct {
 }
 
 // alertmanagerFailure is a send that failed at some or all URLs. Its text
-// names every failed URL, each with its error cut to a share of the stored
-// error, so a long answer cannot push a later URL out. Summary leaves out
-// what each Alertmanager answered, which may echo a rule's labels. It does
-// not unwrap to the URLs' errors: Send classifies the send as a whole.
+// names every failed host, each with its error cut to a share of the stored
+// error. Summary uses numeric HTTP status codes for refusals. Send classifies
+// the error for the whole delivery.
 type alertmanagerFailure struct {
 	prefix string
 	peers  []alertmanagerPeerFailure
