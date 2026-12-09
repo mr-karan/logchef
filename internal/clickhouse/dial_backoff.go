@@ -57,10 +57,23 @@ func (d *managedDial) connect(ctx context.Context, connID int, opts *clickhouse.
 }
 
 func (d *managedDial) attempt(ctx, dialCtx context.Context, connID int, opts *clickhouse.Options, dial clickhouse.Dial) (clickhouse.DialResult, error) {
+	defer func() {
+		d.mu.Lock()
+		close(d.pending)
+		d.pending = nil
+		d.mu.Unlock()
+	}()
+
 	result, err := clickhouse.DefaultDialStrategy(dialCtx, connID, opts, func(ctx context.Context, addr string, opts *clickhouse.Options) (clickhouse.DialResult, error) {
 		// The driver's native handshake can fail after DialContext returns
 		// a socket, before the driver can put it in the pool.
 		var socket net.Conn
+		keepSocket := false
+		defer func() {
+			if !keepSocket && socket != nil {
+				_ = socket.Close()
+			}
+		}()
 		attempt := *opts
 		attempt.DialContext = func(ctx context.Context, addr string) (net.Conn, error) {
 			conn, err := opts.DialContext(ctx, addr)
@@ -68,9 +81,7 @@ func (d *managedDial) attempt(ctx, dialCtx context.Context, connID int, opts *cl
 			return conn, err
 		}
 		result, err := dial(ctx, addr, &attempt)
-		if err != nil && socket != nil {
-			_ = socket.Close()
-		}
+		keepSocket = err == nil
 		return result, err
 	})
 
@@ -90,7 +101,5 @@ func (d *managedDial) attempt(ctx, dialCtx context.Context, connID int, opts *cl
 		d.retryAt = time.Time{}
 		d.failure = nil
 	}
-	close(d.pending)
-	d.pending = nil
 	return result, err
 }

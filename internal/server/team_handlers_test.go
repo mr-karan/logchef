@@ -2,12 +2,94 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/mr-karan/logchef/internal/clickhouse"
+	"github.com/mr-karan/logchef/internal/datasource"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
+
+type failingSourceRead struct {
+	store.Store
+	err error
+}
+
+func (db failingSourceRead) GetSource(context.Context, models.SourceID) (*models.Source, error) {
+	return nil, db.err
+}
+
+func TestTeamGetSourceAfterUnreachableRemoteEdit(t *testing.T) {
+	s := newDashboardTestServer(t)
+	s.clickhouse = clickhouse.NewManager(s.log)
+	t.Cleanup(func() { _ = s.clickhouse.Close() })
+	s.datasources = datasource.NewService(s.store, s.log)
+	s.datasources.Register(datasource.NewClickHouseProvider(s.clickhouse, s.log))
+	source := &models.Source{Name: "original", SourceType: models.SourceTypeClickHouse,
+		Connection: models.ConnectionInfo{Host: "127.0.0.1:0", Database: "system", TableName: "one"}}
+	if err := s.store.CreateSource(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.datasources.InitializeSource(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	_, authorized := authorizeTestSource(t, s.store, source.ID)
+	source.Name, source.Connection.Host = "edited remotely", "[::1]:0"
+	if err := s.store.UpdateSource(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+
+	app := fiber.New()
+	app.Get("/api/v1/teams/:teamID/sources/:sourceID", s.handleGetTeamSource)
+	path := fmt.Sprintf("/api/v1/teams/%d/sources/%d", authorized.TeamID(), source.ID)
+	get := func(t *testing.T, status int) []byte {
+		t.Helper()
+		resp, err := doTest(app, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != status {
+			t.Fatalf("team source status = %d, want %d: %s", resp.StatusCode, status, body)
+		}
+		return body
+	}
+	t.Run("unreachable", func(t *testing.T) {
+		var result struct {
+			Data models.SourceResponse `json:"data"`
+		}
+		if err := json.Unmarshal(get(t, http.StatusOK), &result); err != nil {
+			t.Fatal(err)
+		}
+		var conn models.ConnectionInfo
+		if err := json.Unmarshal(result.Data.Connection, &conn); err != nil {
+			t.Fatal(err)
+		}
+		if result.Data.IsConnected || result.Data.Name != source.Name || conn.Host != source.Connection.Host {
+			t.Fatalf("team source = %q at %q, connected=%v", result.Data.Name, conn.Host, result.Data.IsConnected)
+		}
+	})
+	t.Run("not found", func(t *testing.T) {
+		s.datasources = datasource.NewService(failingSourceRead{s.store, models.ErrNotFound}, s.log)
+		get(t, http.StatusNotFound)
+	})
+	t.Run("database failure", func(t *testing.T) {
+		s.datasources = datasource.NewService(failingSourceRead{s.store, errors.New("metadata database unavailable")}, s.log)
+		get(t, http.StatusInternalServerError)
+	})
+}
 
 func TestUpdateTeamMemberRoleHTTP(t *testing.T) {
 	ctx := context.Background()

@@ -115,12 +115,7 @@ func (p *sourcePublisher) publish(id models.SourceID, seq uint64, action publish
 func (p *sourcePublisher) publishLocked(id models.SourceID, seq uint64, action publishAction, apply, evict func()) bool {
 	p.mu.Lock()
 	applied := p.applied[id]
-	superseded := false
-	for s := range p.pending[id] {
-		if s > applied && s < seq {
-			superseded = true
-		}
-	}
+	superseded := p.supersedesReinitLocked(id, applied, seq)
 	if seq > applied {
 		for s := range p.pending[id] {
 			if s <= seq {
@@ -145,6 +140,21 @@ func (p *sourcePublisher) publishLocked(id models.SourceID, seq uint64, action p
 		apply()
 	}
 	return true
+}
+
+func (p *sourcePublisher) supersedesReinit(id models.SourceID, seq uint64) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.supersedesReinitLocked(id, p.applied[id], seq)
+}
+
+func (p *sourcePublisher) supersedesReinitLocked(id models.SourceID, applied, seq uint64) bool {
+	for pending := range p.pending[id] {
+		if pending > applied && pending < seq {
+			return true
+		}
+	}
+	return false
 }
 
 // newest reports whether seq is still the newest write of id applied.

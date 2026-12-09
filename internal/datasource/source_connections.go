@@ -64,6 +64,7 @@ func (p *sourcePublisher) rememberConnection(id models.SourceID, value *sourceCo
 		delete(p.connections, id)
 	} else {
 		p.connections[id] = value
+		delete(p.deleted, id)
 	}
 }
 
