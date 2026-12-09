@@ -594,10 +594,14 @@ max_global = 20
 # caps any single response, tails included. Clients re-arm on end.
 session_ttl = "14m"
 max_rows_per_sec = 100
-# Trailing window re-scanned on each ClickHouse and Grafana Loki poll to catch
-# late-ingested rows (values <= 0 fall back to 5s on both backends).
 lookback_margin = "5s"
 ```
+
+Each ClickHouse and Grafana Loki poll rescans `lookback_margin` behind the cursor
+to catch late arrivals. Entries with timestamps older than that window can be
+missed. The rescan cannot be turned off: an unset, zero or negative duration
+uses the default of `5s`. Set `LOGCHEF_TAIL__LOOKBACK_MARGIN` to override the
+TOML value. VictoriaLogs ignores this setting.
 
 **Environment variables:** `LOGCHEF_TAIL__MAX_PER_USER=4`, `LOGCHEF_TAIL__SESSION_TTL=20m`
 

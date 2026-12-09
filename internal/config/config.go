@@ -183,11 +183,10 @@ type TailConfig struct {
 	SessionTTL time.Duration `koanf:"session_ttl"`
 	// MaxRowsPerSec is the per-stream row-rate ceiling; excess rows are dropped.
 	MaxRowsPerSec int `koanf:"max_rows_per_sec"`
-	// LookbackMargin re-scans this trailing window behind the poll cursor on
-	// every ClickHouse tail poll, so rows that finish ingesting slightly behind
-	// the cursor (ingestion lag, batched inserts) are not silently missed. The
-	// window never reaches before the tail session started. VictoriaLogs
-	// streams natively and ignores this.
+	// LookbackMargin is the window behind the cursor that ClickHouse and Loki
+	// polls rescan to catch late arrivals. The window starts at or after the
+	// tail session start. Unset, zero and negative values use 5s, so the
+	// rescan cannot be turned off. VictoriaLogs streams natively and ignores this.
 	LookbackMargin time.Duration `koanf:"lookback_margin"`
 }
 
@@ -1181,7 +1180,7 @@ func normalize(k *koanf.Koanf, cfg *Config) { //nolint:gocyclo // flat per-key t
 	if cfg.Tail.MaxRowsPerSec <= 0 {
 		cfg.Tail.MaxRowsPerSec = defaultTailMaxRowsPerSec
 	}
-	// A zero margin is valid and disables the re-scan; only a negative is not.
+	// The polling providers apply the default to an explicit zero margin.
 	if cfg.Tail.LookbackMargin < 0 {
 		cfg.Tail.LookbackMargin = defaultTailLookbackMargin
 	}

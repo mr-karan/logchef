@@ -220,10 +220,14 @@ poll_interval = "2s"
 max_concurrent_evaluations = 4
 
 [tail]
-# Live tail (SSE) streams. ClickHouse polls on poll_interval; VictoriaLogs
-# streams natively. Guardrails are mandatory: admission limits, a hard session
-# TTL, and a per-stream row-rate ceiling (excess rows are dropped, not buffered).
+# Live tail (SSE) streams. ClickHouse and Loki poll on poll_interval.
+# VictoriaLogs streams natively. Guardrails are mandatory: admission limits,
+# a hard session TTL, and a per-stream row-rate ceiling (excess rows are dropped,
+# not buffered).
 poll_interval = "2s"
+# ClickHouse and Loki rescan this window behind the cursor for late arrivals.
+# The rescan cannot be turned off: unset, zero or negative values use 5s.
+# lookback_margin = "5s"
 max_per_user = 2
 max_global = 20
 # Kept under [server] http_server_timeout (15m default) — fasthttp write
