@@ -37,8 +37,12 @@ func TestIsSafeLocalPath(t *testing.T) {
 		{"https://evil.example", false},
 		{"http://evil.example", false},
 		{"javascript://evil", false},
-		{"logs/explore", false}, // relative, no leading slash
-		{" /logs", false},       // leading space, not a '/'
+		{"logs/explore", false},      // relative, no leading slash
+		{" /logs", false},            // leading space, not a '/'
+		{"/\t/evil.example", false},  // browsers drop the tab: "//evil.example"
+		{"/\n/evil.example", false},  // browsers drop the newline
+		{"/\r\\evil.example", false}, // and the carriage return: "/\evil.example"
+		{"/logs\x7f", false},
 	}
 	for _, tc := range cases {
 		if got := isSafeLocalPath(tc.path); got != tc.want {
@@ -130,6 +134,7 @@ func TestRedirectToFrontendRejectsOpenRedirect(t *testing.T) {
 		{"protocol relative", "//evil.example/phish", "/"},
 		{"backslash variant", `/\evil.example/phish`, "/"},
 		{"absolute url", "https://evil.example", "/"},
+		{"tab before second slash", "/\t/evil.example", "/"},
 		{"valid local path", "/logs/explore", "/logs/explore"},
 	}
 	for _, tc := range cases {
