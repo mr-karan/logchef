@@ -88,6 +88,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reasoning model, such as `gpt-6-sol`, set `ai.reasoning_effort` yourself: its
   default effort is not `none`, so it may reject `temperature`.
 
+### Security
+
+- Sign-in redirects refuse a `redirect=` path that contains a tab, carriage
+  return or line feed. Browsers drop those characters, so such a path could
+  send a user to another site after signing in. The server and the frontend
+  both check it.
+
 ### Fixed
 
 - **Add User** sends the status you pick. It was dropped, so a user created as
