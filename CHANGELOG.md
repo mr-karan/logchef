@@ -7,131 +7,118 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Audit writes.** Configuration and access changes now commit with their
+  audit events. An audit failure rolls back the change and returns HTTP 503
+  without `Retry-After`. Startup also stops if provisioning or admin setup
+  cannot record an event. A failed provisioning run rolls back in full.
+  Changes to `auth.local.admin_password` now record `user_password.set`.
+  Sign-in remains available during audit outages. If a write fails, restore
+  audit storage before retrying. The new
+  `logchef_audit_invariant_violations_total` metric counts a successful
+  request that lacked a required audit event. See
+  [When an audit write fails](https://logchef.app/operations/audit-log/#when-an-audit-write-fails).
+- **Source updates.** If another request saves a source during your update,
+  the update can return HTTP 409. Reload the source before retrying.
+  VictoriaLogs and Loki check new connections before saving, and the server
+  applies connection changes after commit. If initialization then fails,
+  the saved source can show as disconnected.
+- **Postgres encoding.** Use a UTF-8 metadata database. Check the encoding
+  with `SHOW server_encoding`. A `SQL_ASCII` database can cut dashboard
+  names mid-character. See
+  [Database backends](https://logchef.app/operations/database-backends/).
+- **Default AI model.** The OpenAI provider and Helm now default to
+  `gpt-6-luna`, including when a custom endpoint has no model configured.
+  The upgrade migrates an exact stored `gpt-4o` model when the stored base
+  URL is blank or is an OpenAI `/v1` URL, including regional endpoints.
+  Custom endpoints and model variants keep their stored values.
+  OpenAI shuts `gpt-4o` down on its API on 14 January 2027, so update any
+  remaining `gpt-4o` pins before then in System Settings, config,
+  `LOGCHEF_AI__MODEL`, or Helm. Check `ai.ask_chef_model` separately because
+  the migration only updates `ai.model`.
+  The OpenAI provider now sends `ai.reasoning_effort` to reasoning models
+  (`gpt-5*`, `gpt-6*`, `o1*`, `o3*`, `o4*`) and ignores it for others. It
+  defaults to `none` for `gpt-6-luna` on OpenAI's API so the request keeps
+  its temperature; any other effort drops temperature. For another
+  reasoning model, such as `gpt-6-sol`, set `ai.reasoning_effort` yourself,
+  because its default effort is not `none` and it may reject temperature.
+  Thanks to [@samarthputhraya](https://github.com/samarthputhraya)
+  for reporting [#401](https://github.com/mr-karan/logchef/issues/401).
+- **User creation API.** Send `Content-Type: application/json` to
+  `POST /api/v1/admin/users`, including when creating a user without a
+  password. Other content types return HTTP 415.
+
 ### Added
 
-- Alertmanager notification destinations. An alert rule posts its alerts to
-  one or more Prometheus Alertmanager URLs (`/api/v2/alerts`), with optional
-  bearer or basic auth and extra labels. A firing group is sent again at each
-  evaluation with the episode's `startsAt`, and its resolve sets `endsAt`, so
-  Alertmanager handles routing, grouping, inhibition and silences. See
+- **Prometheus Alertmanager destinations.** Send alert groups to up to five
+  Alertmanager URLs with optional basic or bearer authentication and extra
+  labels. Logchef refreshes firing alerts and sends their resolutions.
+  The destinations page shows failures on the latest delivery, including
+  when only some Alertmanager URLs accepted the alert, and so does the alert's
+  history. See
   [Alertmanager](https://logchef.app/features/alerting/#alertmanager).
-- Logchef checks for new stable releases about once a day and shows a newer
-  release on the Admin overview, with a link to its release notes. The check
-  sends one HTTPS request to `https://updates.logchef.app/v1/latest.json` with
-  `User-Agent: Logchef/<version>`. It sends no installation ID, hostname or
-  usage data. Cloudflare serves the feed, and the maintainers use its
-  aggregate traffic statistics to gauge adoption. Checks are on by default in
-  release builds. To turn them off, set `[server] check_updates = false` or
-  `LOGCHEF_SERVER__CHECK_UPDATES=false` before startup. Helm:
-  `logchef.config.server.check_updates: false`. See
-  [Update checks and privacy](https://logchef.app/getting-started/configuration/#update-checks-and-privacy).
-- `GET /api/v1/admin/update-status` returns the cached result of the release
-  check to global admins in a browser session.
-- With local authentication enabled, admins can set a password when they add
-  a user and set or reset it later from the user list, and users can change
-  their own password in Settings → Password by entering the current one. An
-  admin reset ends all of that user's sessions; a self-service change ends the
-  user's other sessions and keeps the current one. API tokens are not revoked.
-  The config bootstrap admin (`auth.local.admin_email`) is refused, because
-  startup resets its password from config. Setting a password needs an
-  admin's browser session or an admin's API token with the `*` scope;
-  `users:write` is not enough. A reset or change records `user_password.set`
-  or `user_password.change` in the audit log; a password given at creation is
-  recorded in `user.create` with `detail.local_login: true`. No event holds the
-  password or its hash, and the write fails closed if its event cannot be
-  stored. New endpoints: `POST /api/v1/admin/users/{id}/password` and
-  `PUT /api/v1/me/password`; `POST /api/v1/admin/users` accepts an optional
-  `password`. See
+- **Local passwords.** With local authentication enabled, admins can set a
+  password when adding a user, and set or reset it later from the user list.
+  An admin password write needs a browser session or an admin token with `*`
+  scope; `users:write` is not enough. An admin reset ends all the user's
+  sessions. Users can change their own password in **Settings → Password**,
+  which ends their other sessions. API tokens stay valid, and the bootstrap
+  admin's password stays in config. The audit log records password changes
+  without the password. New endpoints: `POST /api/v1/admin/users/{id}/password`
+  and `PUT /api/v1/me/password`; `POST /api/v1/admin/users` accepts an
+  optional `password`. See
   [Passwords for other users](https://logchef.app/getting-started/configuration/#passwords-for-other-users)
   ([#383](https://github.com/mr-karan/logchef/issues/383)).
-- `POST /api/v1/admin/users` accepts only `Content-Type: application/json`, so
-  a cross-site HTML form cannot create a user with an admin's cookie.
-- In the dashboard panel builder, table panel columns can be reordered by
-  dragging their chips or with each chip's left and right arrow buttons. The
-  order is stored in `visible_columns`, so existing panels are unchanged.
-- On a VictoriaLogs source in native LogsQL mode, the + and − filters on table
-  cells and in the expanded row add LogsQL filters, such as `level:="error"`
-  and `NOT level:="error"`. Before, they did nothing in native mode.
-- Right-click a table header to hide its column. In the Fields sidebar, each
-  field has a column toggle that adds it to the table or hides it, and stays
-  highlighted while the table shows it.
-- The Fields sidebar lists the fields the query on screen filters on first, in
-  an "In query" group. LogchefQL reports them when it compiles, and a native
-  LogsQL query is read from its text.
+- **Release checks.** Stable builds check for updates about once a day and
+  show newer releases to global admins in the Admin overview. The check
+  sends one HTTPS GET to `https://updates.logchef.app/v1/latest.json` with
+  `User-Agent: Logchef/<version>` and sends no installation ID, hostname, or
+  usage data. The maintainers use Cloudflare's aggregate traffic statistics.
+  To opt out, set `check_updates = false` under `[server]`, set
+  `LOGCHEF_SERVER__CHECK_UPDATES=false`, or set
+  `logchef.config.server.check_updates: false` in Helm values. Global admins
+  can read the cached result at `GET /api/v1/admin/update-status` in a browser
+  session. See [Update checks and privacy](https://logchef.app/getting-started/configuration/#update-checks-and-privacy).
+- Search the Explorer's **Table Columns** list by name. **Select All**
+  applies to the matching columns. Thanks to
+  [@zubkovWork](https://github.com/zubkovWork) ([#391](https://github.com/mr-karan/logchef/pull/391)).
+- Filter native LogsQL queries from Explorer cells (right-click menu),
+  expanded rows (+ and −), and sidebar values (click to include, − to
+  exclude). Cell and row filters apply after
+  existing pipes, so they can use the values shown in results. Sidebar filters
+  apply before the pipes to match stored values. Thanks to
+  [@nitzan-tz](https://github.com/nitzan-tz) ([#406](https://github.com/mr-karan/logchef/pull/406)).
+- The Fields sidebar lists filter fields from LogchefQL and native LogsQL
+  first, under **In query**. Thanks to
+  [@nitzan-tz](https://github.com/nitzan-tz) ([#407](https://github.com/mr-karan/logchef/pull/407)).
+- Show or hide columns from the Fields sidebar, or hide a column from
+  its header menu with a right-click or Shift+F10. Thanks to
+  [@nitzan-tz](https://github.com/nitzan-tz) ([#408](https://github.com/mr-karan/logchef/pull/408)).
+- Reorder dashboard table columns in the panel builder by dragging them or
+  using their arrow buttons. Thanks to
+  [@nitzan-tz](https://github.com/nitzan-tz) ([#409](https://github.com/mr-karan/logchef/pull/409)).
 
 ### Changed
 
-- The default AI model is `gpt-6-luna`, which OpenAI recommends in place of
-  `gpt-4o`. OpenAI shuts `gpt-4o` down on its API on 14 January 2027. The Helm
-  chart's `ai.model` default is `gpt-6-luna` too. With a custom `base_url`, an
-  empty stored `ai.model` now asks that endpoint for `gpt-6-luna`, not `gpt-4o`.
-- A migration moves a stored `ai.model` of exactly `gpt-4o` to `gpt-6-luna`
-  when the stored `ai.base_url` is OpenAI's API: empty,
-  `https://api.openai.com/v1`, or a data residency endpoint such as
-  `https://eu.api.openai.com/v1`. It leaves a custom base URL (Azure, a proxy,
-  a local server) and every other model, such as `gpt-4o-mini`, unchanged. A
-  down migration keeps the new model.
-- If your AI model is OpenAI's `gpt-4o` or another `gpt-4o` snapshot and the
-  migration left it, change it in the AI tab of System Settings before 14
-  January 2027. Remove `ai.model = "gpt-4o"` from `config.toml`,
-  `LOGCHEF_AI__MODEL` and Helm values too: a new install stores that value at
-  first boot, after the migration has run. `ai.ask_chef_model` is read from
-  config on every start and is not migrated, so change a `gpt-4o` there as
-  well. A model served by your own endpoint does not depend on OpenAI's date.
-- The `openai` provider sends `ai.reasoning_effort` to reasoning models only:
-  names starting with `gpt-5`, `gpt-6`, `o1`, `o3` or `o4`, after any
-  `provider/` prefix such as OpenRouter's `openai/`. Any effort other than
-  `none` then drops `temperature` from the request. Other models get the same
-  request as before, with the effort ignored. With the default model on
-  OpenAI's API and no effort set, it sends `reasoning_effort = "none"`, so the
-  model answers without reasoning and keeps `temperature`. For another
-  reasoning model, such as `gpt-6-sol`, set `ai.reasoning_effort` yourself: its
-  default effort is not `none`, so it may reject `temperature`.
+- Only owners and editors can add queries to shared collections and remove
+  pins or managed links. Members can no longer add queries or remove pins;
+  they can read and run queries. Query creators and global admins can still
+  remove a managed link from any collection role. Removing the link keeps the
+  saved query.
+- Postgres 18 is supported as a metadata database: CI runs the
+  Postgres-backed tests on Postgres 17 and 18.
+- The Library's **Links that lost delegation** report is now **Pins in
+  shared collections**. It explains that it lists every pin in a shared
+  collection, including pins added after the upgrade that introduced link
+  types. It identifies legacy queries with no creator.
 
-- Every configuration and access change stores its audit event in the same
-  database transaction. If the event cannot be stored, the change rolls back
-  and the request answers 503 with no `Retry-After`; before, the change stood
-  and only the event was lost. This covers users, service accounts, API
-  tokens, teams, sources, settings, collections, saved queries and views,
-  query shares, dashboards, alerts, silences, notification destinations,
-  reports, and OAuth consent and Connected Apps revocation. Sign-in, test
-  sends, reads and query runs still record their events after the fact. A
-  database busy at the start of a change keeps its existing answer.
-- Startup stops when provisioning or the `auth.admin_emails` and
-  `[auth.local]` admin setup cannot store an audit event, and rolls that
-  change back. A provisioning run is rolled back whole; the next start
-  reconciles again. A changed `auth.local.admin_password` now records
-  `user_password.set`.
-- A source update answers 409 when another change to the same source was
-  saved after the update read it, even within the same second.
-- A source's connection now changes only after its create, update or
-  delete commits, and VictoriaLogs and Loki run their health check before
-  the save instead of while it holds the database. A connection that still
-  fails after the save leaves the source disconnected, as at startup,
-  instead of undoing the save.
-- `logchef_audit_invariant_violations_total` counts a configuration change
-  that succeeded without storing its event. See
-  [When an audit write fails](https://logchef.app/operations/audit-log/#when-an-audit-write-fails).
+### Removed
 
-### Security
-
-- Sign-in redirects refuse a `redirect=` path that contains a tab, carriage
-  return or line feed. Browsers drop those characters, so such a path could
-  send a user to another site after signing in. The server and the frontend
-  both check it.
+- Removed the public `/swagger/*` endpoint and its outdated API documentation.
 
 ### Fixed
 
-- **Add User** sends the status you pick. It was dropped, so a user created as
-  Inactive came out active and, with a password, could sign in at once.
-- On Postgres 18, deleting a notification destination that an alert rule
-  still uses returns 409 Conflict instead of 500. Postgres 18 reports
-  the blocked delete with a different error code.
-- Sidebar filters in native LogsQL mode stay in native mode instead of
-  switching to LogchefQL. On a query with pipes they go before the first pipe
-  outside quoted strings, comments and parentheses, instead of at the first
-  `|`, which could be inside a quoted string. They wrap a top-level `or` in
-  parentheses before adding the filter, and they replace a bare `*`.
 - A background job that fails on its own, for example an alert evaluation
   that hits its timeout, is recorded as failed even when the server begins
   shutting down before the job returns. The run was handed back, so another
@@ -139,6 +126,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   twice. On SQLite, a transaction cut short by shutdown now reports the
   cancellation, so a scheduled report interrupted that way is handed back
   instead of skipped.
+- On Postgres 18, deleting a notification destination that an alert rule
+  still uses returns HTTP 409 Conflict.
+- **Add User** saves the selected status. A user created as inactive stays
+  inactive even when you set a password.
+- CSV exports write an empty cell for a null timestamp and use RFC 3339
+  for non-null timestamps from nullable columns.
+- Query creators and global admins can delete a saved query from the
+  Library or Explorer. Deleting it in Explorer keeps the editor text.
+- Fixed older SQLite and Postgres schema rollbacks. SQLite now refuses to
+  roll back the multi-backend source migration while VictoriaLogs or Loki
+  sources exist, and the legacy query type rollback preserves saved query
+  and alert ID sequences.
+
+### Security
+
+- The server and web app reject sign-in redirect paths containing ASCII
+  control characters, preventing redirects to another site after sign-in.
+  Thanks to [@b2pacific](https://github.com/b2pacific)
+  ([#442](https://github.com/mr-karan/logchef/pull/442)).
 
 ## [2.8.3] - 2026-11-26
 
