@@ -297,7 +297,12 @@ func TestIntegrationMetricQueryStaysWithinRequestedRange(t *testing.T) {
 	})
 
 	t.Run("lookback still reads logs before the display window", func(t *testing.T) {
-		start := hour.Add(17 * time.Minute)
+		// Use the previous hour so the new log stays within Loki's ingester
+		// lookback even when the test runs at the end of the current hour.
+		// On Loki 3.7.6 single-binary, logs older than about 2h41m stop
+		// being queryable before they flush, well short of the configured
+		// 3h query_ingesters_within, so do not move this fixture further back.
+		start := hour.Add(time.Hour + 17*time.Minute)
 		end := start.Add(9 * time.Minute)
 		selector := `{service_name="metric-window"}`
 		push(t, url, tenant, []pushStream{{
@@ -305,7 +310,10 @@ func TestIntegrationMetricQueryStaysWithinRequestedRange(t *testing.T) {
 			Values: [][2]string{{nanos(start.Add(-time.Minute)), "inside the lookback"}},
 		}})
 		lookbackStart := start.Add(-2 * time.Minute)
-		waitForRows(t, p, source, datasource.QueryRequest{RawQuery: selector, StartTime: &lookbackStart, EndTime: &start, Limit: 1}, 1)
+		fixture := waitForRows(t, p, source, datasource.QueryRequest{RawQuery: selector, StartTime: &lookbackStart, EndTime: &start, Limit: 1}, 1)
+		if len(fixture.Logs) == 0 {
+			t.Fatalf("timed out waiting for the pushed log between %s and %s", lookbackStart, start)
+		}
 		result, err := p.QueryLogs(t.Context(), source, datasource.QueryRequest{
 			RawQuery: "sum(count_over_time(" + selector + "[5m]))", StartTime: &start, EndTime: &end, Step: time.Hour,
 		})
