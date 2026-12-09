@@ -108,8 +108,13 @@ const defaultPostLoginPath = "/logs/explore"
 // redirects where an attacker-supplied path escapes to an external origin —
 // critical because redirectToFrontend collapses an empty frontend_url to "",
 // making a "//evil.example" path a fully-qualified protocol-relative URL.
+// Control characters are refused too: browsers drop tab, CR and LF from a
+// URL, so "/\t/evil.example" would otherwise become "//evil.example".
 func isSafeLocalPath(path string) bool {
 	if path == "" || path[0] != '/' {
+		return false
+	}
+	if strings.IndexFunc(path, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
 		return false
 	}
 	if strings.HasPrefix(path, "//") || strings.HasPrefix(path, "/\\") {
