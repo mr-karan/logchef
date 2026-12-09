@@ -52,6 +52,11 @@ LOGCHEF_POSTGRES__DSN='postgres://user:password@host:5432/logchef?sslmode=requir
 Logchef validates the selection on startup and exits with a clear error if
 `driver = "postgres"` is set without a DSN.
 
+The Postgres database must use UTF-8 encoding (`CREATE DATABASE logchef ENCODING 'UTF8'`;
+the official Postgres images default to it). Logchef's text functions, such as
+the name truncation in dashboard lists, count characters only in UTF-8; a
+`SQL_ASCII` database truncates by bytes and can cut a name mid-character.
+
 ### Migrations
 
 On startup Logchef applies any pending schema migrations automatically. The
