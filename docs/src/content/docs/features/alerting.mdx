@@ -3,13 +3,13 @@ title: Alerting
 head:
   - tag: title
     content: "Log Alerts for ClickHouse, VictoriaLogs and Loki | Logchef"
-description: Alert rules on ClickHouse, VictoriaLogs or Grafana Loki sources that fire per group, report missing data, mute with silences, backtest before saving and notify email, webhook, Slack and PagerDuty destinations.
+description: Alert rules on ClickHouse, VictoriaLogs or Grafana Loki sources that fire per group, report missing data, mute with silences, backtest before saving and notify email, webhook, Slack, PagerDuty and Alertmanager destinations.
 ---
 
 Logchef evaluates alert queries on a schedule, keeps a state for each group of
 the result, and sends a notification when a group starts firing, reports no
 data or resolves. Notifications go to reusable destinations: email, webhook,
-Slack and PagerDuty.
+Slack, PagerDuty and Alertmanager.
 
 Upgrading from 2.7? Read [Upgrading from 2.7](#upgrading-from-27) first: the
 alert API, the webhook targets and the deployment steps changed.

@@ -35,19 +35,25 @@ makes one repair attempt when it can identify a syntax error.
 
 ## Configuration
 
-Configure via **Administration → System Settings → AI**:
+Manage runtime AI settings in **Administration → System Settings → AI** (seeded from `config.toml` on first boot):
 
 | Setting | Description | Default |
 |---------|-------------|---------|
 | Enabled | Toggle AI features | `true` |
-| Provider | `openai` or native `bedrock` transport | `openai` |
 | API Key | Your OpenAI API key | — |
 | Base URL | API endpoint | `https://api.openai.com/v1` |
-| Region | AWS region when using Bedrock | — |
 | Model | Model name | `gpt-6-luna` |
 | Max Tokens | Max tokens to generate | `1024` |
 | Temperature | Randomness (0.0–1.0) | `0.1` |
 | Reasoning Effort | `none` to `max`, for reasoning-capable models | — |
+
+Three settings are static and read from `config.toml` or `LOGCHEF_AI__*` environment variables on every start (not in the Admin Settings UI):
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| `ai.provider` | `openai` or native `bedrock` transport | `openai` |
+| `ai.region` | AWS region when using Bedrock | — |
+| `ai.ask_chef_model` | Model for Ask Chef (empty disables Ask Chef) | — |
 
 With the default model on OpenAI's API and no reasoning effort set, Logchef
 asks for `reasoning_effort = "none"`, so the model answers without reasoning and
@@ -92,7 +98,7 @@ For Bedrock, set `LOGCHEF_AI__PROVIDER=bedrock`,
 `LOGCHEF_AI__REGION`, and a Bedrock model ID or inference-profile ARN. Logchef
 uses the normal AWS credential chain, so no API key is stored.
 
-After first boot, the Admin UI takes precedence over env vars.
+At startup, stored Admin UI settings override env vars and `config.toml` for UI-managed keys, falling back to static config for any key not stored in the database; `LOGCHEF_AI__PROVIDER`, `LOGCHEF_AI__REGION`, and `LOGCHEF_AI__ASK_CHEF_MODEL` are static-only and always read at startup.
 
 ## MCP Integration
 

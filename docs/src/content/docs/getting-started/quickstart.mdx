@@ -3,7 +3,7 @@ title: Quick Start
 head:
   - tag: title
     content: "Logchef Quick Start: Docker or Single Binary | Logchef"
-description: "Run Logchef with Docker or a single binary, connect a ClickHouse or VictoriaLogs source, and search your logs in the web UI with LogchefQL or SQL."
+description: "Run Logchef with Docker or a single binary, connect a ClickHouse, VictoriaLogs, or Grafana Loki source, and search your logs in the web UI with LogchefQL, SQL, LogsQL, or LogQL."
 ---
 
 This guide will help you get Logchef up and running quickly. We'll cover installation, basic setup, and how to make your first log query.
@@ -11,8 +11,8 @@ This guide will help you get Logchef up and running quickly. We'll cover install
 ## Prerequisites
 
 - Docker (for the recommended setup) or a Linux/macOS system for binary installation
-- A ClickHouse or VictoriaLogs instance. The Docker setup includes ClickHouse. Logchef's built-in schema needs 26.8 or later for its text index. Older versions work with tables you create yourself.
-- SSO Provider (Dex is included in the Docker setup)
+- A ClickHouse, VictoriaLogs, or Grafana Loki instance. The Docker setup includes ClickHouse. Logchef's built-in ClickHouse schema needs 26.8 or later for its text index. Older versions work with tables you create yourself.
+- Optional: an OIDC/SSO provider (Dex is included in the Docker setup; built-in local email+password auth is also supported)
 
 ## Installation Options
 
@@ -38,21 +38,22 @@ This will start:
 After starting, you can access the Logchef UI at `http://localhost:8125`.
 
 The compose file demonstrates the ClickHouse path. The
-[VictoriaLogs tutorial](/tutorials/victorialogs/) includes a one-command local
-VictoriaLogs server and a JSON-line ingestion example if you want to try the new
-datasource alongside it.
+[VictoriaLogs tutorial](/tutorials/victorialogs/) and the
+[Grafana Loki tutorial](/tutorials/loki/) include one-command local setups
+if you want to try those datasources alongside it.
 
-Release builds of Logchef check for a new version about once a day. To learn
-what this check sends, or to turn it off, read
+Stable release builds starting with the next release after `v2.8.3` check for
+a new version about once a day. Development builds between tags do not check. To learn what this check
+sends, or to turn it off, read
 [Update checks and privacy](/getting-started/configuration/#update-checks-and-privacy).
 
-### Using Pre-built Binaries
+### Using pre-built binaries
 
 For production deployments or running without Docker, you can download pre-built binaries:
 
 ```bash
-# Grab the latest version tag from https://github.com/mr-karan/logchef/releases/latest (e.g. 2.0.0), set it once, then download:
-VERSION="2.0.0"
+# Grab the latest version tag from https://github.com/mr-karan/logchef/releases/latest (e.g. 2.8.3), set it once, then download:
+VERSION="2.8.3"
 
 # Download the release for your platform (example for Linux amd64)
 curl -L -O https://github.com/mr-karan/logchef/releases/download/v${VERSION}/logchef_${VERSION}_linux_amd64.tar.gz
@@ -127,10 +128,11 @@ Before you can start querying logs, you need to set up a team, create a data sou
 3. Add your email address and select appropriate permissions
 4. Save changes
 
-### 3. Configure a Data Source
+### 3. Configure a data source
 
-Choose either backend. Logchef does not copy data between them; a source points
-at logs that already exist in ClickHouse or VictoriaLogs.
+Choose any supported backend. Logchef does not copy data between them; a source
+points at logs that already exist in ClickHouse, VictoriaLogs, or Grafana Loki.
+For Grafana Loki, see [Using Grafana Loki with Logchef](/tutorials/loki/).
 
 #### ClickHouse from the Docker setup
 
@@ -220,23 +222,20 @@ env:="demo" AND level:="error" | fields _time, service, level, _msg
    stat, breakdown, or table panel
 4. Use **group by** on a time series or breakdown to split counts by a field
    such as service or severity
-5. Add panels from either ClickHouse or VictoriaLogs, arrange the grid, and save
+5. Add panels from ClickHouse, VictoriaLogs, or Grafana Loki, arrange the grid, and save
 
 Every panel follows one dashboard time range and refresh interval. See
-[Dashboards](/features/dashboards/) for a VictoriaLogs example, native LogsQL
+[Dashboards](/features/dashboards/) for a VictoriaLogs example, native query
 behavior, permissions, and result caching.
 
-## Next Steps
+<a id="explore-your-next-workflow"></a>
 
-- Learn more about the [search syntax](/guide/search-syntax/)
+## Next steps
+
+- Learn more about [LogchefQL search syntax](/guide/search-syntax/) and [aggregations](/guide/aggregations/)
 - Explore [advanced querying examples](/guide/examples/)
-- Set up [Vector integration](/integration/vector/) for your own logs
-- Connect [VictoriaLogs end to end](/tutorials/victorialogs/)
-- Build a mixed-source [dashboard](/features/dashboards/)
-- Learn about [user management](/core/user-management/)
-
-## Explore your next workflow
-
-Use [LogchefQL](/guide/search-syntax/) to filter logs, build [dashboards](/features/dashboards/), and configure [alerts](/features/alerting/). For terminal and agent workflows, use the [CLI](/integration/cli/) or [MCP server](/integration/mcp-server/).
-
-Still evaluating your stack? [Compare Logchef with other log analytics tools](/comparisons/).
+- Set up [Vector](/integration/vector/) or [OpenTelemetry Collector](/integration/otel-collector/) for your own logs
+- Connect [VictoriaLogs](/tutorials/victorialogs/) or [Grafana Loki](/tutorials/loki/)
+- Build a mixed-source [dashboard](/features/dashboards/) and configure [alerts](/features/alerting/)
+- Query from the terminal or an AI assistant with the [CLI](/integration/cli/) or [MCP server](/integration/mcp-server/)
+- Learn about [user management](/core/user-management/) or [compare Logchef with other log analytics tools](/comparisons/)

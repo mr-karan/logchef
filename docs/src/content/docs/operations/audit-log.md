@@ -89,7 +89,9 @@ later keys are dropped and `detail.truncated` is `true`.
 Each action is a resource and a verb. A filter on `source.` matches every
 action of that resource. A request that changes nothing, such as removing a
 member who is not on the team, records nothing. A request refused with a 4xx
-before the change records nothing, except a failed sign-in.
+before the change records nothing, except a failed sign-in. Configuration and
+access writes [fail closed](#when-an-audit-write-fails) when their event cannot
+be stored.
 
 | Resource | Actions | Recorded when |
 |----------|---------|---------------|
@@ -116,7 +118,7 @@ before the change records nothing, except a failed sign-in.
 | Schema advisor schedule | `schema_advisor_schedule.update` | An admin turns a source's weekly schema analysis on or off |
 | Service account | `service_account.create`, `service_account.delete` | A service account is created or deleted |
 | Session | `session.login`, `session.logout` | A local or OIDC sign-in (`detail.method`), including a failed one, and a sign-out |
-| Setting | `setting.update`, `setting.delete`, `setting.test` | A system setting changes, or the test email or webhook is sent |
+| Setting | `setting.update`, `setting.delete`, `setting.test` | A system setting changes, or an SMTP test email is attempted (including failed attempts returning 502) |
 | Source | `source.create`, `source.update`, `source.delete` | A source changes |
 | Team | `team.create`, `team.update`, `team.delete` | A team changes |
 | Team member | `team_member.add`, `team_member.update`, `team_member.remove` | A user joins or leaves a team, or their team role changes (`team_member.update`, with a `role` diff). Adding an existing member with another role is a `team_member.add` with a `role` diff |

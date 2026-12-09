@@ -32,13 +32,19 @@ On a VictoriaLogs source in native mode, the sidebar adds a LogsQL filter to
 your LogsQL query instead: `field:="value"` or `NOT field:="value"`. See
 [LogsQL Queries](/guide/logsql-queries/#filters-from-the-table-and-the-sidebar).
 
-## Field Loading Behavior
+### Showing and hiding table columns
+
+Each field has a column toggle button next to its name. Click it to add the
+field to the results table or hide it if it is already shown. Fields currently
+visible in the table keep their toggle highlighted.
+
+## Field loading behavior
 
 The sidebar uses a hybrid loading strategy to balance responsiveness with query performance:
 
-### Auto-Loaded Fields
+### Auto-loaded fields
 
-For ClickHouse, **LowCardinality** and **Enum** columns load their values automatically when you open the sidebar. These column types are optimized for distinct value queries and return quickly.
+For ClickHouse, **LowCardinality** and **Enum** columns are priority fields and load their values individually when you open the sidebar. These column types are optimized for distinct value queries and return quickly. The ClickHouse bulk field-values endpoint skips log-body columns. The sidebar never loads values for message fields (`message`, `msg`, `log`, `text`, `body`, `content`), even when you expand them; filter on those from the query editor.
 
 ### On-Demand Fields
 

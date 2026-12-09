@@ -12,12 +12,12 @@ This guide covers multiple ways to set up your Logchef development environment.
 
 Logchef requires:
 - **Go 1.27+** - Backend development
-- **Bun 1.4.2** - Frontend and docs package manager (the version CI uses)
-- **Rust** - CLI development (optional, only if working on CLI)
-- **Docker** - For running ClickHouse and test infrastructure
+- **Bun 1.4.4** - Frontend and docs package manager (the version CI uses)
+- **Rust 1.93+** - CLI development (optional, only if working on CLI; required by `tailspin` in `cli/Cargo.lock`)
+- **Docker** - For running ClickHouse, VictoriaLogs, Loki, Postgres, and Dex
 - **just** - Command runner for development tasks
 - **sqlc v1.31.1** - SQL code generation
-- **golangci-lint v2.14.0** - Go linting. `just lint` fails if your version differs
+- **golangci-lint v2.15.0** - Go linting. `just lint` fails if your version differs
   from the one pinned in `.github/workflows/go-tests.yml`.
 
 ## Installation
@@ -46,44 +46,50 @@ go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
 
 # golangci-lint - install the pinned release binary, for example:
 brew install golangci-lint
-golangci-lint version   # must print 2.14.0
+golangci-lint version   # must print 2.15.0
 
 # Docker - follow official docs for your OS
 # https://docs.docker.com/engine/install/
 ```
 
-## Initial Setup
+## Initial setup
 
 After installing dependencies:
 
-### 1. Generate Database Code
+### 1. Generate database code
 
 ```bash
-# Generate SQLC code from SQL queries
+# Generate sqlc code from SQL queries
 just sqlc-generate
 ```
 
-### 2. Start Development Infrastructure
+### 2. Start development infrastructure
 
 ```bash
-# Start ClickHouse and Dex OIDC provider
+# One-shot setup: starts Docker infra and initializes ClickHouse tables
+just dev-setup
+
+# Or start Docker services only (foreground)
 just dev-docker
 ```
 
 This starts:
 - ClickHouse on port 9000 (HTTP: 8123)
+- VictoriaLogs on port 9428
+- Grafana Loki on port 3100
 - Dex OIDC provider on port 5556
-- Sample log data and configurations
+- Postgres 17 on port 5432
+- Mailpit (UI: 8025, SMTP: 1025) and a test webhook receiver (8888)
 
-### 3. Build the Application
+### 3. Build the application
 
 ```bash
 # Build backend + frontend
 just build
 
-# Or build separately
+# Or build separately (build the UI first so Go embeds the latest assets)
+just build-ui
 just build-backend
-just build-frontend
 ```
 
 ### 4. Run Logchef
@@ -123,10 +129,12 @@ just lint
 just vet
 ```
 
-### Working with Database Changes
+### Working with database changes
 
-1. Modify migrations in `internal/store/sqlite/migrations/`
-2. Update queries in `internal/store/sqlite/queries.sql`
+Metadata schema changes apply to both the SQLite and Postgres stores:
+
+1. Add a numbered migration pair in `internal/store/sqlite/migrations/` and `internal/store/postgres/migrations/` (both stores are versioned independently; treat migrations as forward-only)
+2. Update queries in `internal/store/sqlite/queries.sql` and `internal/store/postgres/queries.sql`
 3. Regenerate code:
    ```bash
    just sqlc-generate

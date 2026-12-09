@@ -1142,8 +1142,8 @@ try {
         <h2 class="section-title">Give your coding agent a real log interface</h2>
         <p class="section-desc">
           The browser is only one way into Logchef. Use a schema-aware AI assistant, an
-          agent-ready CLI, or an MCP server built for log investigations. Scoped tokens control
-          access to the same ClickHouse and VictoriaLogs sources your team investigates.
+          agent-ready CLI, or an MCP server built for log investigations. OAuth and scoped tokens control
+          access to the same ClickHouse, VictoriaLogs, and Loki sources your team investigates.
         </p>
       </div>
 
@@ -1177,7 +1177,7 @@ try {
             <h3>MCP for log investigations</h3>
           </div>
           <p>Connect Claude, Codex, Cursor, Copilot, or any MCP client. Agents can discover schemas, query logs, compare time windows, inspect alerts, and follow guided investigation prompts.</p>
-          <span class="agent-proof">Annotated tools · scoped service tokens</span>
+          <span class="agent-proof">Read-only tools · OAuth consent</span>
         </a>
 
         <a class="feature agent-feature" href="/integration/cli/">
@@ -1212,8 +1212,8 @@ try {
             </svg>
             <h3>Schema-aware AI assistant</h3>
           </div>
-          <p>Ask in plain English and get LogchefQL, ClickHouse SQL, or LogsQL for the active source. Logchef validates the result and leaves it in the editor for review before it runs.</p>
-          <span class="agent-proof">LogchefQL · SQL · LogsQL</span>
+          <p>Open the AI wand in the native editor to generate ClickHouse SQL, LogsQL, or LogQL for the active source (LogchefQL is also supported). Logchef validates ClickHouse SQL and LogchefQL syntax, checks LogsQL/LogQL for non-empty output, and leaves the query in the editor for review before it runs.</p>
+          <span class="agent-proof">SQL · LogsQL · LogQL · LogchefQL</span>
         </a>
       </div>
     </div>
@@ -1328,13 +1328,14 @@ docker compose up -d
         </div>
         <div class="term-body" id="code-binary" style="display: none;">
           <pre><span class="code-comment"># Set the latest release from GitHub, then download for your platform</span>
-VERSION=<span class="code-string">"2.0.0"</span>
+VERSION=<span class="code-string">"2.8.3"</span>
 curl -LO https://github.com/mr-karan/logchef/releases/download/v$&#123;VERSION&#125;/logchef_$&#123;VERSION&#125;_linux_amd64.tar.gz
 tar xzf logchef_$&#123;VERSION&#125;_linux_amd64.tar.gz
 
-<span class="code-comment"># Download the documented configuration, then set auth and your datasource</span>
+<span class="code-comment"># Download the sample config, then set auth.admin_emails, a 32+ char auth.api_token_secret,</span>
+<span class="code-comment"># and a login method ([auth.local] or [oidc]) before starting — see Quick Start:</span>
+<span class="code-comment"># https://logchef.app/getting-started/quickstart/#using-pre-built-binaries</span>
 curl -LO https://raw.githubusercontent.com/mr-karan/logchef/main/config.toml
-<span class="code-comment"># Configuration guide: https://logchef.app/getting-started/configuration</span>
 ./logchef -config config.toml</pre>
         </div>
       </div>
@@ -1347,7 +1348,7 @@ curl -LO https://raw.githubusercontent.com/mr-karan/logchef/main/config.toml
       <div class="section-head">
         <span class="kicker">Fits your existing stack</span>
         <h2 class="section-title">Keep your pipeline. Add the workspace.</h2>
-        <p class="section-desc">Vector and OpenTelemetry keep shipping logs to the backends you already operate. Logchef connects to ClickHouse and VictoriaLogs as the query and control plane.</p>
+        <p class="section-desc">Vector and OpenTelemetry keep shipping logs to the backends you already operate. Logchef connects to ClickHouse, VictoriaLogs, and Grafana Loki as the query and control plane.</p>
       </div>
 
       <div class="stack-flow">
@@ -1396,7 +1397,7 @@ curl -LO https://raw.githubusercontent.com/mr-karan/logchef/main/config.toml
         <article class="stack-node is-logchef">
           <div class="stack-node-label"><span class="logbars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Query + control plane</div>
           <h3>Logchef</h3>
-          <p>Search, tail, visualize, alert, and automate across both backends.</p>
+          <p>Search, tail, visualize, alert, and automate across all three backends.</p>
           <div class="stack-products">
             <span class="stack-product is-static">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 7l8 4 8-4-8-4Z"/><path d="m4 12 8 4 8-4M4 17l8 4 8-4"/></svg>
@@ -1418,7 +1419,7 @@ curl -LO https://raw.githubusercontent.com/mr-karan/logchef/main/config.toml
       <div class="closing-card">
         <span class="kicker">Open source · Self-hosted</span>
         <h2>Your logs are already there. Put Logchef in front of them.</h2>
-        <p>Start with the live demo, or deploy the single binary and connect your first ClickHouse or VictoriaLogs source.
+        <p>Start with the live demo, or deploy the single binary and connect your first ClickHouse, VictoriaLogs, or Loki source.
           <a href="/comparisons/">Compare log analytics tools</a> before choosing your stack.</p>
         <div class="closing-actions">
           <a href="https://demo.logchef.app" class="btn btn-primary">

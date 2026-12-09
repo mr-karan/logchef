@@ -23,9 +23,10 @@ Configure your Prometheus server to scrape this endpoint for monitoring and aler
 Logchef emits metrics across several categories:
 
 - **HTTP Metrics**: Request/response patterns and performance
-- **Query Metrics**: Database query execution and performance  
+- **Query Metrics**: Database query execution and performance
 - **Authentication Metrics**: Login attempts and session management
 - **Authorization Metrics**: Access control failures and patterns
+- **Rate Limiting & Dashboard Cache Metrics**: Request rate-limit rejections and dashboard cache utilization
 - **ClickHouse Metrics**: Database connection and operation health
 - **Audit Metrics**: Audit events stored, failed, limited and dropped
 - **Schema Advisor Metrics**: Query shapes recorded and schema analyses run
@@ -99,12 +100,28 @@ Track access control failures and permission violations.
 |--------|-------------|------|--------|
 | `logchef_authorization_failures_total` | Authorization failures | Counter | `endpoint`, `reason`, `user_role` |
 
-**Failure Reasons:** `insufficient_role`, `insufficient_token_scope`, `oauth_admin_route`
+**Failure Reasons:** `insufficient_role`, `insufficient_token_scope`, `oauth_admin_route`, `admin_grant_scope`, `password_write_scope`
 
 **Key Use Cases:**
 - Monitor access control violations
 - Identify roles hitting unauthorized endpoints
 - Track permission boundary effectiveness
+
+## Rate Limiting and Dashboard Cache Metrics
+
+Track request rate limiting and each replica's in-memory dashboard result cache (dashboard cache metrics are per replica).
+
+| Metric | Description | Type | Labels |
+|--------|-------------|------|--------|
+| `logchef_rate_limit_rejections_total` | Requests rejected by a rate limiter (`auth` or `query`) | Counter | `scope` |
+| `logchef_dashboard_cache_requests_total` | Dashboard result-cache lookups (`hit`, `miss`, `coalesced`, or `bypass`) | Counter | `result` |
+| `logchef_dashboard_cache_evictions_total` | Dashboard cache entries evicted under the byte or entry budget | Counter | - |
+| `logchef_dashboard_cache_bytes` | Current total encoded bytes held by the dashboard result cache | Gauge | - |
+| `logchef_dashboard_cache_entries` | Current number of entries in the dashboard result cache | Gauge | - |
+
+**Key Use Cases:**
+- Alert on `increase(logchef_rate_limit_rejections_total{scope="auth"}[5m]) > 0` for brute-force or misconfigured reverse-proxy IP forwarding
+- Monitor dashboard cache hit ratio and evictions to tune `[dashboard_cache]` bounds
 
 ## ClickHouse Metrics
 
@@ -152,6 +169,7 @@ records and the analyses admins run. These metrics have no per-source labels.
 - A rising `error` share of `logchef_query_shape_records_total` means the metadata database refuses rollup writes
 - A rising `overflow` share means reports will note an incomplete usage record
 - Repeated `logchef_schema_advisor_runs_total{status="error"}` means ClickHouse is unreachable or runs hit their deadline
+
 ## Report Metrics
 
 Track [scheduled reports](/features/scheduled-reports/). No label names a
@@ -178,8 +196,9 @@ history shows it. The job runner also counts report jobs in
 ## Job Runner Metrics
 
 Track the background job runner that evaluates alert rules, sends
-notifications and runs scheduled reports. `kind` is `alert.evaluate` (one job
-per alert rule), `notify.deliver` (the notification drain) or `report`.
+notifications, runs scheduled reports and refreshes schema advisor reports.
+`kind` is `alert.evaluate` (one job per alert rule), `notify.deliver` (the
+notification drain), `report` or `schema_advisor.refresh`.
 
 | Metric | Description | Type | Labels |
 |--------|-------------|------|--------|
@@ -204,7 +223,7 @@ a rule, a group or a destination.
 
 | Metric | Description | Type | Labels |
 |--------|-------------|------|--------|
-| `logchef_notification_deliveries_total` | Delivery attempts by destination `type` (`email`, `webhook`, `slack`, `pagerduty`) and `result`: `sent`, `retry` (a transient failure, tried again later), `failed` (permanent, or out of attempts), `unknown` (an email whose outcome is unknown, never retried) or `reservation_lost` (a newer drain owns the row, so this outcome was dropped) | Counter | `type`, `result` |
+| `logchef_notification_deliveries_total` | Delivery attempts by destination `type` (`email`, `webhook`, `slack`, `pagerduty`, `alertmanager`) and `result`: `sent`, `retry` (a transient failure, tried again later), `failed` (permanent, or out of attempts), `unknown` (an email whose outcome is unknown, never retried) or `reservation_lost` (a newer drain owns the row, so this outcome was dropped) | Counter | `type`, `result` |
 | `logchef_notification_deliveries_pending` | Delivery rows waiting to be sent, including retries and rows held back by a silence. Each replica reads the count from the metadata database when scraped, so every replica reports the same queue | Gauge | |
 | `logchef_alert_backtests_total` | Backtests by `result`: `ok`, `partial` (stopped at the 60-second limit), `not_replayable` (a ClickHouse query without the time macros), `invalid`, `busy` (refused with 429) or `error` | Counter | `result` |
 
@@ -227,7 +246,7 @@ failed evaluation, such as a query error or a repeated group, counts as
 ## Example Queries
 
 ### Monitor Query Performance by Source
-```promql
+```text
 # Average query duration per source
 rate(logchef_query_duration_seconds_sum[5m]) / rate(logchef_query_duration_seconds_count[5m])
 
@@ -236,7 +255,7 @@ rate(logchef_query_total{result="success"}[5m]) / rate(logchef_query_total[5m])
 ```
 
 ### Track Activity
-```promql
+```text
 # Query volume by source
 topk(10, sum by (source_name) (rate(logchef_query_total[1h])))
 
@@ -245,7 +264,7 @@ sum by (user_role) (rate(logchef_auth_attempts_total{result="failure"}[5m]))
 ```
 
 ### Monitor HTTP Performance
-```promql
+```text
 # Slowest endpoints (95th percentile)
 histogram_quantile(0.95, rate(logchef_http_request_duration_seconds_bucket[5m]))
 
@@ -254,7 +273,7 @@ rate(logchef_http_errors_total[5m]) / rate(logchef_http_requests_total[5m])
 ```
 
 ### ClickHouse Health Monitoring
-```promql
+```text
 # Sources with connection issues
 logchef_clickhouse_connection_status == 0
 
