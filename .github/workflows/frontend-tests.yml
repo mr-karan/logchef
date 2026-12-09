@@ -33,6 +33,10 @@ jobs:
         working-directory: frontend
         run: bun install --frozen-lockfile
 
+      - name: Run linter
+        working-directory: frontend
+        run: bun run lint
+
       - name: Run TypeScript checks
         working-directory: frontend
         run: bun run typecheck
