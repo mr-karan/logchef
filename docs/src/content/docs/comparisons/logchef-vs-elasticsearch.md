@@ -41,7 +41,7 @@ The licensing and paid-tier points do not.
 | Signals | Logs only | Logs, metrics, traces (APM), security events, search |
 | Deployment | One Go binary, SQLite or [Postgres](/operations/database-backends/) for metadata, plus your backend | Elasticsearch cluster, Kibana, and shippers. Or Elastic Cloud |
 | Auth and RBAC | [OIDC SSO, local auth, team-scoped source access](/core/user-management/) and an [audit log](/operations/audit-log/), all in the open-source release | Native users, roles and Spaces are free. SSO, LDAP and audit logging need a paid subscription |
-| Alerting | [Scheduled alerts](/features/alerting/) with email, webhook, Slack and PagerDuty destinations | Basic includes alerting rule types. Email, Slack, webhook and PagerDuty connectors need a paid subscription |
+| Alerting | [Scheduled alerts](/features/alerting/) with email, webhook, Slack, PagerDuty and Alertmanager destinations | Basic includes alerting rule types. Email, Slack, webhook and PagerDuty connectors need a paid subscription |
 | Dashboards | [Built in](/features/dashboards/): time series, stat, breakdown, table. [Scheduled email reports](/features/scheduled-reports/) | Kibana dashboards and Lens |
 | AI and MCP | [AI query generation](/features/ai-sql-generation/) with your own model key, [built-in MCP server](/integration/mcp-server/) | Elastic AI Assistant and Agent Builder (with MCP) are Enterprise tier |
 | Pricing | Free. You pay for the infrastructure you run | Free Basic tier, paid self-managed subscriptions, or usage-based [Elastic Cloud](https://www.elastic.co/pricing) |
@@ -86,7 +86,7 @@ Kibana Spaces, Discover, dashboards and alerting rules. It does not include:
 Logchef has no paid tier. [OIDC single sign-on](/core/user-management/),
 team-scoped access to sources, [service tokens](/features/service-tokens/), an
 [audit log](/operations/audit-log/) and
-[email, webhook, Slack and PagerDuty alert destinations](/features/alerting/)
+[email, webhook, Slack, PagerDuty and Alertmanager alert destinations](/features/alerting/)
 are in the open-source binary. Logchef grants access per source and has no
 field- or document-level security.
 

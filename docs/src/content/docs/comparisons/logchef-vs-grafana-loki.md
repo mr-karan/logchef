@@ -35,7 +35,7 @@ Logchef does not change how Loki searches. A query on a Loki source still select
 | Signals | Logs | Logs. Metrics and traces come from Mimir and Tempo |
 | Deployment | One binary next to your log store | Monolithic or microservices mode ([deployment modes](https://grafana.com/docs/loki/latest/get-started/deployment-modes/)), plus object storage, an agent, and Grafana |
 | Auth and access control | OIDC or local login, [teams that scope source access](/core/user-management/), [service tokens](/features/service-tokens/), an [audit log](/operations/audit-log/) | No built-in authentication. Tenants are separated by the `X-Scope-OrgID` header ([authentication](https://grafana.com/docs/loki/latest/operations/authentication/)) |
-| Alerting | [Scheduled rules](/features/alerting/) with email, webhook, Slack, and PagerDuty destinations | The ruler evaluates LogQL and sends to Alertmanager, or Grafana alerting |
+| Alerting | [Scheduled rules](/features/alerting/) with email, webhook, Slack, PagerDuty, and Alertmanager destinations | Loki's ruler evaluates LogQL rules and sends to Alertmanager; Grafana-managed alert rules run in Grafana Alerting |
 | Dashboards | [Built in](/features/dashboards/), with [scheduled email reports](/features/scheduled-reports/) | In Grafana |
 | AI and MCP | [AI query generation](/features/ai-sql-generation/), LogQL included, and a built-in [MCP endpoint](/integration/mcp-server/) | Grafana's [MCP server](https://github.com/grafana/mcp-grafana) runs LogQL against Loki data sources |
 | Pricing | Free. Self-hosted only | Open source is free. Grafana Cloud has a free tier and usage-based plans ([pricing](https://grafana.com/pricing/)) |

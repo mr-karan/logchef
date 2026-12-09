@@ -15,8 +15,6 @@ An agent can use Logchef in two ways:
 
 `logchef agent setup` prints the steps to use Logchef from a coding agent such as Claude Code, Codex, or Cursor. It is a preview. It does not change your agent configuration, sign you in, or open a browser.
 
-## Run the preview
-
 ```bash
 logchef agent setup
 ```
@@ -55,7 +53,7 @@ The command exits `0` even when a check fails, because a preview reports state. 
 
 ## Use the bundled guide
 
-Point your agent at the CLI instead of copying syntax into prompts. `logchef skills get core` prints usage, LogchefQL, SQL, and LogsQL guidance that matches the installed binary. To have an agent set up Logchef for an app, run it in the app's repository with `logchef skills get setup`: it finds the app's production source, measures its logs, and proposes saved queries, views, alert rules, silences and reports, then asks before it creates anything. See [Skills](/integration/cli/#skills).
+Point your agent at the CLI instead of copying syntax into prompts. `logchef skills get core` prints usage, LogchefQL, SQL, LogsQL, and LogQL guidance that matches the installed binary. To have an agent set up Logchef for an app, run it in the app's repository with `logchef skills get setup` (this skill needs a CLI built from `main` until the next CLI release; released CLI `0.5.0` bundles `core` only): it finds the app's production source, measures its logs, and proposes saved queries, views, alert rules, silences and reports, then asks before it creates anything. See [Skills](/integration/cli/#skills).
 
 ## Connect over MCP
 

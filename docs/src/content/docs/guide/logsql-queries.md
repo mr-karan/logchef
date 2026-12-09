@@ -6,7 +6,7 @@ head:
 description: "LogsQL query examples for VictoriaLogs: common filter and pipe patterns, how LogchefQL compiles to LogsQL, and how tenancy scopes each query in Logchef."
 ---
 
-VictoriaLogs sources in Logchef support two query languages: **LogchefQL** (Logchef's shared quick-filter syntax, also used on ClickHouse sources) and native **LogsQL** (VictoriaLogs' own query language). This page focuses on LogsQL: how native mode behaves in Logchef, useful query patterns, and exactly how LogchefQL is compiled down to LogsQL.
+VictoriaLogs sources in Logchef support two query languages: **LogchefQL** (Logchef's shared quick-filter syntax, also used on ClickHouse and Grafana Loki sources) and native **LogsQL** (VictoriaLogs' own query language). This page focuses on LogsQL: how native mode behaves in Logchef, useful query patterns, and exactly how LogchefQL is compiled down to LogsQL.
 
 For the full LogchefQL syntax reference, see [Search Syntax](/guide/search-syntax/). For a wider tour of what Logchef adds on top of VictoriaLogs, see [VictoriaLogs Explorer](/tutorials/victorialogs-explorer/).
 

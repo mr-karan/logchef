@@ -90,8 +90,9 @@ constantly — that's what earns it an index.
 Kibana's default query language (KQL) is deliberately filter-only — per
 [Elastic's own KQL docs](https://www.elastic.co/guide/en/kibana/current/kuery-query.html),
 it has no role in aggregating or sorting, that's left to Lens/visualizations.
-[LogchefQL](/guide/search-syntax/) plays the same narrow role: fast filtering,
-with SQL mode for aggregations.
+[LogchefQL](/guide/search-syntax/) covers fast filtering plus common
+[aggregation pipes](/guide/aggregations/) (`| count() by ...`, sums,
+percentiles), with SQL mode for joins, window functions, and custom queries.
 
 Assuming ECS fields were flattened into `severity_text`, `service_name`, and a
 `status_code` column at ingestion:
@@ -111,9 +112,11 @@ flattening them, the same filters work with dot notation:
 for the full operator set, and [Query Examples](/guide/examples/) for more
 worked patterns.
 
-For anything KQL can't express — aggregations, `GROUP BY`, joins — switch to
-Logchef's SQL mode, the same way you'd reach for Lens or a scripted metric
-aggregation in Kibana.
+For counts, sums, and percentiles, add a
+[LogchefQL aggregation pipe](/guide/aggregations/) such as
+`| count() by service_name`. For anything beyond that — joins, window
+functions, or custom `GROUP BY` expressions — switch to Logchef's SQL mode, the
+same way you'd reach for Lens or a scripted metric aggregation in Kibana.
 
 ## What you gain
 

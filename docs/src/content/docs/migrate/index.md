@@ -3,14 +3,16 @@ title: Migrate to Logchef
 head:
   - tag: title
     content: "Log Analytics Migration Guides | Logchef"
-description: Guides for moving log analytics from Elasticsearch/Kibana or Loki/Grafana to ClickHouse or VictoriaLogs with Logchef as the query UI.
+description: Guides for moving log analytics from Elasticsearch/Kibana or Loki/Grafana to ClickHouse or VictoriaLogs with Logchef as the query UI, or querying Loki directly.
 ---
 
-Logchef is a query and control-plane UI, not a log storage engine. "Migrating to
-Logchef" really means two things: re-pointing your log pipeline at a storage
-backend Logchef supports (ClickHouse or VictoriaLogs), and then using Logchef
-to explore, dashboard, and alert on what lands there. Your existing shippers
-usually need only a sink/output change, not a rewrite.
+Logchef is a query and control-plane UI, not a log storage engine. If your logs
+are already in Grafana Loki, you can [connect Loki directly](/tutorials/loki/)
+without moving data. Otherwise, "migrating to Logchef" means two things:
+re-pointing your log pipeline at a storage backend Logchef supports (ClickHouse
+or VictoriaLogs), and then using Logchef to explore, dashboard, and alert on
+what lands there. Your existing shippers usually need only a sink/output change,
+not a rewrite.
 
 These guides walk through that move from the two most common log stacks:
 
@@ -35,9 +37,11 @@ These guides walk through that move from the two most common log stacks:
   (Loki), you define columns up front, with a `Map` or `JSON` column for
   free-form attributes. See [Schema Design](/integration/schema-design/).
 - **Query language**: you write [LogchefQL](/guide/search-syntax/) for everyday
-  filtering (it compiles to SQL or LogsQL depending on the source), and drop
-  into native SQL or LogsQL for aggregations the quick-filter syntax doesn't
-  cover.
+  filtering across ClickHouse, VictoriaLogs, and Loki, plus
+  [aggregation pipes](/guide/aggregations/) on ClickHouse and VictoriaLogs. Drop
+  into native SQL, LogsQL, or LogQL for backend-specific analytics (on Loki,
+  aggregations use native LogQL metric queries, aside from single ungrouped
+  `count`/`sum`/`avg`/`min`/`max` condition alerts).
 - **The UI**: log explorer, [field sidebar](/features/field-sidebar/),
   [dashboards](/features/dashboards/), [alerting](/features/alerting/), and
   [saved queries/collections](/features/collections/) replace Kibana Discover

@@ -28,7 +28,7 @@ Pick Logchef if you only need logs, your tables already exist in a schema you ch
 | Signals | Logs | Logs, metrics, traces, exceptions |
 | Deployment | One binary next to your log store | Docker Standalone, Docker Swarm, or Kubernetes with Helm ([install](https://signoz.io/docs/install/self-host/)) |
 | Auth and access control | OIDC or local login, [teams that scope source access](/core/user-management/), [service tokens](/features/service-tokens/), an [audit log](/operations/audit-log/) | Google Workspace SSO in Community Edition. SAML and OIDC on Cloud and Enterprise ([SSO](https://signoz.io/docs/manage/administrator-guide/sso/overview/)) |
-| Alerting | [Scheduled rules](/features/alerting/) on logs, with email, webhook, Slack, and PagerDuty destinations | Rules on metrics, logs, traces, anomalies, or exceptions, sent to Slack, PagerDuty, Opsgenie, MS Teams, email, or webhooks ([alerts](https://signoz.io/docs/alerts/)) |
+| Alerting | [Scheduled rules](/features/alerting/) on logs, with email, webhook, Slack, PagerDuty, and Alertmanager destinations | Rules on metrics, logs, traces, anomalies, or exceptions, sent to Slack, PagerDuty, Opsgenie, MS Teams, email, or webhooks ([alerts](https://signoz.io/docs/alerts/)) |
 | Dashboards | [Built in](/features/dashboards/), log panels only, with [scheduled email reports](/features/scheduled-reports/) | Built in, across all signals |
 | AI and MCP | [AI query generation](/features/ai-sql-generation/) and a built-in [MCP endpoint](/integration/mcp-server/) | [MCP server](https://signoz.io/docs/ai/signoz-mcp-server/), hosted on Cloud and self-run otherwise. An AI teammate in SigNoz Cloud |
 | Pricing | Free. Self-hosted only | Community Edition is free. Cloud Teams starts at $49 per month ([pricing](https://signoz.io/pricing/)) |
@@ -93,7 +93,7 @@ If you want both tools, send the same logs to two places. An upstream OpenTeleme
 
 - You need traces, APM, metrics, or exception tracking with your logs.
 - You are adopting OpenTelemetry and want a backend built around its data model.
-- You want built-in notification channels for Opsgenie or MS Teams, or alert rules on metrics, traces, and anomalies. Logchef alerts on logs only and sends to email, webhook, Slack, and PagerDuty.
+- You want built-in notification channels for Opsgenie or MS Teams, or alert rules on metrics, traces, and anomalies. Logchef alerts on logs only and sends to email, webhook, Slack, PagerDuty, and Alertmanager.
 - You want a managed service. Per the [pricing page](https://signoz.io/pricing/), SigNoz Cloud's Teams plan is $49 per month including $49 of usage, with logs and traces at $0.30 per GB ingested and 15 days of retention.
 - You prefer an MIT core license to AGPLv3.
 

@@ -47,7 +47,7 @@ documentation and the Logchef repository.
 | Signals | Logs | Logs, metrics, and traces from the ClickHouse plugin, plus every other Grafana data source |
 | Deployment | One binary with SQLite, or [Postgres](/operations/database-backends/) for several replicas | A Grafana server plus the two plugins |
 | Access control | OIDC or local login. [Teams scope which sources a user can query](/core/user-management/). An [audit log](/operations/audit-log/) for admins | Any user in an org can query that org's data sources. Per-data-source permissions are in Grafana Enterprise and Grafana Cloud |
-| Alerting | [Scheduled rules](/features/alerting/) with email, webhook, Slack, and PagerDuty destinations | Grafana Alerting: alert rules and recording rules over data source queries, with contact points such as Slack, PagerDuty, Opsgenie, email, and webhook |
+| Alerting | [Scheduled rules](/features/alerting/) with email, webhook, Slack, PagerDuty, and Alertmanager destinations | Grafana Alerting: alert rules and recording rules over data source queries, with contact points such as Slack, PagerDuty, Opsgenie, email, and webhook |
 | Dashboards | [Time series, stat, breakdown, and table panels](/features/dashboards/) over log sources, with [scheduled email reports](/features/scheduled-reports/) | Grafana's full panel library, template variables, and annotations, across all data sources |
 | Live tail | [All three backends](/user-guide/query-interface/#live-tail). It polls ClickHouse and Loki and streams VictoriaLogs | The VictoriaLogs plugin shows live-streaming logs. The ClickHouse plugin's manifest does not declare streaming |
 | AI and MCP | A built-in [AI query assistant](/features/ai-sql-generation/) and a built-in read-only [MCP endpoint](/integration/mcp-server/) | A separate [MCP server](https://github.com/grafana/mcp-grafana) (Apache 2.0). Its SQL tools, which cover ClickHouse, are off by default |
@@ -172,7 +172,7 @@ One way to split the work:
   sources. Logchef panels read only ClickHouse, VictoriaLogs, and Loki log
   sources.
 - You need built-in contact points such as Opsgenie. Logchef has email,
-  webhook, Slack, and PagerDuty destinations.
+  webhook, Slack, PagerDuty, and Alertmanager destinations.
 - You want a hosted service. Grafana Cloud runs Grafana for you. Logchef is
   self-hosted only.
 - Your team is fluent in SQL and LogsQL.

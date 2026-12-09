@@ -3,7 +3,7 @@ title: VictoriaLogs Explorer
 description: What Logchef adds on top of VictoriaLogs' vmui — shared search, dashboards, saved queries, alerting, RBAC, live tail, and multi-tenant scoping.
 ---
 
-VictoriaLogs ships its own UI, [vmui](https://docs.victoriametrics.com/victorialogs/querying/#web-ui), for running LogsQL queries. Logchef is not a replacement for VictoriaLogs — it's a query-first log explorer that sits in front of it (and, for other sources, in front of ClickHouse) with a shared workflow: search syntax, saved queries, alerting, and access control that work the same way regardless of which backend a source points to.
+VictoriaLogs ships its own UI, [vmui](https://docs.victoriametrics.com/victorialogs/querying/#web-ui), for running LogsQL queries. Logchef is not a replacement for VictoriaLogs — it's a query-first log explorer that sits in front of it (and, for other sources, in front of ClickHouse and Grafana Loki) with a shared workflow: search syntax, saved queries, alerting, and access control that work the same way regardless of which backend a source points to.
 
 This page covers what Logchef adds on top of a VictoriaLogs instance, and when reaching for vmui directly still makes sense. For an ingestion-to-first-query setup, see [Using VictoriaLogs with Logchef](/tutorials/victorialogs/). For LogsQL query patterns, see [LogsQL Queries](/guide/logsql-queries/).
 
@@ -13,10 +13,10 @@ This page covers what Logchef adds on top of a VictoriaLogs instance, and when r
 
 Every VictoriaLogs source in Logchef supports two query languages, switchable per query:
 
-- **LogchefQL** — the same simple `field="value"`, `field>500`, `field~"substring"` syntax Logchef uses for ClickHouse sources. Logchef compiles it to LogsQL before sending it to VictoriaLogs.
+- **LogchefQL** — the same simple `field="value"`, `field>500`, `field~"substring"` syntax Logchef uses for ClickHouse and Loki sources. Logchef compiles it to LogsQL before sending it to VictoriaLogs.
 - **LogsQL** (native mode) — write VictoriaLogs' own query language directly, including pipes like `stats`, `facets`, `unpack_json`, and `fields`.
 
-This means teams that also run ClickHouse-backed sources in Logchef get one filter language across both backends, and can still drop into raw LogsQL whenever they need something LogchefQL doesn't express.
+This means teams that also run ClickHouse or Loki sources in Logchef get one filter language across all three backends, and can still drop into raw LogsQL whenever they need something LogchefQL doesn't express.
 
 ```text
 # LogchefQL — works the same on a ClickHouse or VictoriaLogs source
@@ -49,7 +49,7 @@ not asked to guess which backend it is querying.
 
 ### Alerting
 
-Logchef can evaluate a VictoriaLogs LogsQL or LogchefQL-condition query on a schedule and fire email or webhook notifications when a threshold is crossed. See [Alerting](/features/alerting/) and the VictoriaLogs-specific notes in [Using VictoriaLogs with Logchef](/tutorials/victorialogs/#alerting). vmui has no built-in alerting; this is normally left to VictoriaMetrics' vmalert with a separate rules file.
+Logchef can evaluate a VictoriaLogs LogsQL or LogchefQL-condition query on a schedule and send email, webhook, Slack, PagerDuty, or Alertmanager notifications when a threshold is crossed. See [Alerting](/features/alerting/) and the VictoriaLogs-specific notes in [Using VictoriaLogs with Logchef](/tutorials/victorialogs/#alerting). vmui has no built-in alerting; this is normally left to VictoriaMetrics' vmalert with a separate rules file.
 
 ### RBAC and teams
 
@@ -57,7 +57,7 @@ Sources, saved queries, collections, and alerts are scoped to Logchef teams, wit
 
 ### Live tail
 
-Logchef's Live Tail proxies VictoriaLogs' native `/select/logsql/tail` stream, so new matching rows push into the explorer as they're ingested rather than being polled on an interval. This works in both LogchefQL and native LogsQL mode. See [Live Tail](#live-tail-details) below.
+Logchef's Live Tail proxies VictoriaLogs' native `/select/logsql/tail` stream, so new matching rows push into the explorer as they're ingested rather than being polled on an interval. This works in both LogchefQL and native LogsQL mode. See [Live Tail in the VictoriaLogs tutorial](/tutorials/victorialogs/#live-tail) for batching, disconnect handling, and scope enforcement.
 
 ### Multi-tenant scoping
 
@@ -77,16 +77,6 @@ This lets one VictoriaLogs cluster back several narrowly-scoped Logchef sources 
 | Multiple teams need scoped, access-controlled views into shared VictoriaLogs data | You're debugging the VictoriaLogs instance itself (ingestion, storage, retention) |
 | You want alert history and delivery tracking in one place with your other sources | You already have vmalert rules covering this data |
 
-## Live Tail details
-
-Live Tail is available from the explorer's Live toggle whenever a VictoriaLogs source is selected. The time-range and limit controls are disabled while a tail is running, since VictoriaLogs streams rows as they arrive rather than answering a bounded query.
-
-A few behaviors worth knowing:
-
-- Rows are batched for the UI (flushed in batches, or at least every 200ms if fewer rows have arrived), so a trickle of logs doesn't feel like it's stalling.
-- If VictoriaLogs closes the tail connection on its own (a restart, an idle timeout, a network drop) rather than because you stopped the tail, Logchef reports that as a dropped connection rather than a normal stop — so you can tell "I stopped this" apart from "the connection died."
-- Live Tail works in both LogchefQL and native LogsQL query modes.
-
 ## Windowed search
 
 For large sources, enable **Windowed search** in the VictoriaLogs source form.
@@ -104,12 +94,11 @@ provisioning, stream selection, count coverage, and pagination limits.
 
 ## Known gaps on VictoriaLogs sources
 
-A handful of Logchef features only work against ClickHouse sources today:
-
-- **Log context** ("jump to surrounding logs" from a result row).
-- **Exports / downloads** — streaming a full result set to CSV or NDJSON.
-
-Everything else described on this page and in [Using VictoriaLogs with Logchef](/tutorials/victorialogs/) — explore, histograms, field values, saved queries, collections, dashboards, AI-assisted queries, live tail, and alerting — is available for VictoriaLogs sources.
+Log context ("surrounding logs", available on ClickHouse and Loki), streaming
+exports/downloads (ClickHouse only), and the schema advisor (ClickHouse only)
+are not available on VictoriaLogs sources. See
+[Known limitations](/tutorials/victorialogs/#known-limitations) for the current
+feature matrix.
 
 ## Next steps
 

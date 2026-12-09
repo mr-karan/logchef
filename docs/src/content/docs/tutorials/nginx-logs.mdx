@@ -47,7 +47,7 @@ SETTINGS index_granularity = 8192;
 
 This table includes:
 - Common NGINX log fields with appropriate data types
-- Useful indexes for faster queries
+- Useful indexes for faster queries (the `text` index on `request_uri` requires ClickHouse 26.2 or later; omit it or use another skip index on older versions)
 - Time-based partitioning for efficient data management
 - A 90-day TTL for automatic data cleanup
 
@@ -209,13 +209,13 @@ request_time > 1.0
 bytes_sent > 1000000
 
 # Find specific API endpoints
-request_uri:"/api/users"
+request_uri~"/api/users"
 
 # Combine multiple conditions
 status=404 AND remote_addr="192.168.0.1"
 
 # Time-based queries
-timestamp > '2025-04-20 00:00:00' AND timestamp < '2025-04-25 23:59:59'
+timestamp > "2025-04-20 00:00:00" AND timestamp < "2025-04-25 23:59:59"
 ```
 
 If you added the enrichment fields:

@@ -26,7 +26,7 @@ selector, and your team gets:
 
 Your LogQL keeps working as written:
 
-```logql
+```text
 {service_name="payments-api"} | json | status >= 500 | __error__=""
 ```
 
@@ -120,17 +120,20 @@ Assume your Vector/Alloy pipeline parses the log line at ingestion, writing
 | `{app="payment-api"} \|= "error"` | Lines from `payment-api` containing "error" | `service_name="payment-api" and body~"error"` | `WHERE service_name = 'payment-api' AND positionCaseInsensitive(body, 'error') > 0` |
 | `{app="payment-api"} \| json \| level="error"` | Parse JSON, filter on extracted `level` | `service_name="payment-api" and severity_text="error"` | `WHERE service_name = 'payment-api' AND severity_text = 'error'` |
 | `{job="nginx"} \| logfmt \| status_code >= 500` | Parse logfmt, filter numeric field | `service_name="nginx" and status_code>=500` | `WHERE service_name = 'nginx' AND status_code >= 500` |
-| `rate({app="payment-api"}[5m])` | Requests/sec over time | — (use SQL or a dashboard panel) | `SELECT toStartOfMinute(timestamp) AS t, count() FROM logs GROUP BY t ORDER BY t` |
+| `rate({app="payment-api"}[5m])` | Requests/sec over time | `service_name="payment-api" \| count() by time(5m)` *(bucketed count approximation, not per-second rate)* | `SELECT toStartOfMinute(timestamp) AS t, count() / 60 AS rps FROM logs WHERE service_name = 'payment-api' GROUP BY t ORDER BY t` *(per-minute average approximation, not a rolling 5m window)* |
 
 For fields you chose to keep unflattened in `log_attributes` rather than
 promoting to columns, the same filters work with [dot
 notation](/guide/search-syntax/#nested-field-access):
 `log_attributes.status_code>=500`.
 
-There's no LogchefQL equivalent to a bare `rate()` metric query — that's a
-job for [SQL mode](/guide/search-syntax/#native-mode) or a [dashboard time
-series panel](/features/dashboards/), both of which replace the role Grafana
-Explore's metric-query view played for Loki.
+For bucketed counts over time on ClickHouse or VictoriaLogs, use a
+[LogchefQL aggregation pipe](/guide/aggregations/) (`| count() by time(5m)`).
+For per-second rates or more complex metric queries, use
+[SQL mode](/guide/search-syntax/#native-mode) or a
+[dashboard time series panel](/features/dashboards/) in result mode with a rate
+query (count-mode time series panels plot raw counts per bucket rather than a
+rate), replacing the role Grafana Explore's metric-query view played for Loki.
 
 ## Live tailing
 
@@ -166,10 +169,11 @@ every 2 seconds.
   content-query speed.
 - **The Prometheus/Grafana ecosystem.** Loki's label model mirrors
   Prometheus's, and Grafana ties metrics, logs, and alerting (via
-  Alertmanager) into one UI. Logchef's dashboards mix ClickHouse and
-  VictoriaLogs log panels, not general Prometheus metric panels — if you rely
-  on a unified metrics+logs view in Grafana, plan to keep Grafana for metrics
-  and use Logchef specifically for the log side.
+  Alertmanager) into one UI. Logchef can send alerts to Alertmanager and its
+  dashboards mix ClickHouse, VictoriaLogs, and Loki log panels, not general
+  Prometheus metric panels — if you rely on a unified metrics+logs view in
+  Grafana, plan to keep Grafana for metrics and use Logchef specifically for
+  the log side.
 - **Cardinality discipline becomes a schema decision, not a runtime one.**
   Loki lets you bolt on new labels carefully at write time and enforces
   cardinality limits centrally. In ClickHouse, the equivalent decision (which

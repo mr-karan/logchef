@@ -44,7 +44,7 @@ SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1;
 
 1. **Optimized Data Types**
 
-   - `DateTime64(3)` for microsecond precision timestamps
+   - `DateTime64(3)` for millisecond precision timestamps
    - `LowCardinality(String)` for fields with limited unique values
    - `Map` type for flexible key-value attributes
 

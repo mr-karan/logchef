@@ -84,32 +84,32 @@ unchanged through Logchef.
 
 **Stream selectors**
 
-```logql
+```text
 {service_name="payments-api"}
 ```
 
-```logql
+```text
 {service_name="payments-api", level="error"}
 ```
 
-```logql
+```text
 {service_name=~"payments-.*|billing-.*", level!="info"}
 ```
 
 **Line filters.** `|=` and `!=` match a substring. `|~` and `!~` match a
 regular expression, which is not anchored.
 
-```logql
+```text
 {service_name="payments-api"} |= "gateway"
 ```
 
-```logql
+```text
 {service_name="payments-api"} |~ "(?i)GATEWAY" != "retrying"
 ```
 
 **Structured metadata** needs no parser:
 
-```logql
+```text
 {service_name=~".+"} | trace_id="trace-003"
 ```
 
@@ -117,47 +117,47 @@ regular expression, which is not anchored.
 convert to a number keeps the line and sets `__error__`. Filter those out with
 `__error__=""`.
 
-```logql
+```text
 {service_name="payments-api"} | json | status >= 500 | __error__=""
 ```
 
-```logql
+```text
 {service_name=~".+"} | json | duration_ms > 100 and request_id != "req-002"
 ```
 
 **Reshaping the line**
 
-```logql
+```text
 {service_name="payments-api"} | json | line_format "{{.message}} ({{.status}})"
 ```
 
 **Metric queries** return `value`, `time` and the series labels:
 
-```logql
+```text
 sum by (level) (count_over_time({service_name=~".+"} [5m]))
 ```
 
-```logql
+```text
 sum by (service_name) (rate({service_name=~".+"} |= "gateway" [5m]))
 ```
 
-```logql
+```text
 quantile_over_time(0.95, {service_name="payments-api"} | json | unwrap duration_ms | __error__="" [1h]) by (service_name)
 ```
 
 **A dashboard result panel** uses the bucket size:
 
-```logql
+```text
 sum by (level) (count_over_time({service_name=~".+"} [{{__interval}}]))
 ```
 
 **An alert query** is a metric query whose range is the window it counts:
 
-```logql
+```text
 sum(count_over_time({service_name="payments-api", level="error"} [5m]))
 ```
 
-```logql
+```text
 max(max_over_time({service_name="payments-api"} | json | unwrap duration_ms | __error__="" [5m]))
 ```
 
