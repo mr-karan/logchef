@@ -19,6 +19,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "Logchef",
+      disable404Route: true,
       logo: {
         src: "./public/logo.svg",
         alt: "Logchef",

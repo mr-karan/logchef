@@ -774,7 +774,9 @@ The following settings are managed through the web interface at **Administration
 
 ![Animated walkthrough of the Admin Settings UI across the AI, alerting, and authentication tabs](/screenshots/settings.gif)
 
-### AI SQL Generation
+<div id="ai-sql-generation"></div>
+
+### AI query generation
 
 Configure AI-powered query generation through **Administration → System Settings → AI** and the static `[ai]` provider settings in `config.toml`:
 
