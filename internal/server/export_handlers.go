@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -87,11 +89,11 @@ func (s *Server) handleExportLogs(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to get source connection", models.DatabaseErrorType)
 	}
 
-	// The response writer takes ownership of the lease once registered.
-	streaming := false
+	finish := release
+	handedOff := false
 	defer func() {
-		if !streaming {
-			release()
+		if !handedOff {
+			finish()
 		}
 	}()
 
@@ -121,14 +123,17 @@ func (s *Server) handleExportLogs(c fiber.Ctx) error {
 		}
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to track export query", models.GeneralErrorType)
 	}
+	finish = sync.OnceFunc(func() {
+		cancel()
+		queryTracker.RemoveQuery(queryID)
+		release()
+	})
 
 	// No log data leaves the server without a stored event, so the event is
 	// stored before the query runs and a failed insert stops the export.
 	target := audit.StreamedExportTarget(queryID, teamID, sourceID, source.Name)
 	auditSet(c, target, nil, audit.LogExportFields(models.QueryLanguageClickHouseSQL, format, exportLimit, req.RawSQL, req.StartTime, req.EndTime))
 	if err := s.recordRouteEventOrFail(c, fiber.StatusOK); err != nil {
-		cancel()
-		queryTracker.RemoveQuery(queryID)
 		clearAuditFields(c)
 		auditTarget(c, target)
 		s.log.Error("export not started: audit event not stored", "error", err, "source_id", sourceID, "user_id", user.ID)
@@ -146,12 +151,9 @@ func (s *Server) handleExportLogs(c fiber.Ctx) error {
 	c.Set("X-LogChef-Query-ID", queryID)
 	c.Set("X-LogChef-Limit-Applied", strconv.Itoa(buildResult.AppliedLimit))
 
-	streaming = true
-	c.RequestCtx().SetBodyStreamWriter(func(w *bufio.Writer) {
-		defer release()
-		defer cancel()
-		defer queryTracker.RemoveQuery(queryID)
-
+	stream := newExportStream(cancel, finish, func(err error) {
+		s.recordExportComplete(done, err, 0, 0)
+	}, func(w io.Writer) {
 		counter := &countingWriter{w: w}
 		out := bufio.NewWriter(counter)
 		writer := newExportRowWriter(format, out, queryID, buildResult.AppliedLimit)
@@ -177,24 +179,21 @@ func (s *Server) handleExportLogs(c fiber.Ctx) error {
 		_ = out.Flush()
 		s.recordExportComplete(done, nil, writer.rowsWritten, counter.n)
 	})
-
+	c.Response().SetBodyStream(stream, -1)
+	handedOff = true
 	return nil
 }
 
-// countingWriter counts the bytes of a streamed export and flushes each
-// write to the client, as the row writer's flushes did before.
+// countingWriter counts the bytes written to the response stream.
 type countingWriter struct {
-	w *bufio.Writer
+	w io.Writer
 	n int64
 }
 
 func (cw *countingWriter) Write(p []byte) (int, error) {
 	n, err := cw.w.Write(p)
 	cw.n += int64(n)
-	if err != nil {
-		return n, err
-	}
-	return n, cw.w.Flush()
+	return n, err
 }
 
 // exportCompletion records log_export.complete for an export whose create

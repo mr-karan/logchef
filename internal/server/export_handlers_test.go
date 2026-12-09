@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	ch "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/gofiber/fiber/v3"
+	"github.com/valyala/fasthttp"
 
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/clickhouse"
@@ -255,6 +260,78 @@ func TestExportQueriesClickHouse(t *testing.T) {
 				t.Fatal("export did not finish before deadline")
 			})
 		}
+	}
+}
+
+type waitForExportCancellation struct {
+	stop <-chan struct{}
+}
+
+func (h waitForExportCancellation) BeforeQuery(ctx context.Context, _ string) (context.Context, error) {
+	select {
+	case <-ctx.Done():
+		return ctx, ctx.Err()
+	case <-h.stop:
+		return ctx, context.Canceled
+	}
+}
+
+func (waitForExportCancellation) AfterQuery(context.Context, string, error, time.Duration) {}
+
+type droppedExportClient struct{}
+
+func (droppedExportClient) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestExportHeaderWriteFailureReleasesRetiredPool(t *testing.T) {
+	s := newDashboardTestServer(t)
+	s.config = &config.Config{Export: config.ExportConfig{
+		MaxRows: 100, DefaultTimeoutSeconds: 10, Formats: []string{"ndjson"},
+	}}
+	s.audit = testAuditRecorder(t, s.store)
+	s.clickhouse = clickhouse.NewManager(s.log, waitForExportCancellation{stop: t.Context().Done()})
+	t.Cleanup(func() { _ = s.clickhouse.Close() })
+	s.datasources = datasource.NewService(s.store, s.log)
+	s.datasources.Register(datasource.NewClickHouseProvider(s.clickhouse, s.log))
+	source := &models.Source{Name: "export", SourceType: models.SourceTypeClickHouse,
+		Connection: models.ConnectionInfo{Host: "127.0.0.1:0", Database: "system", TableName: "one"}}
+	if err := s.store.CreateSource(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.datasources.InitializeSource(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	client, err := s.clickhouse.GetConnection(source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, src := authorizeTestSource(t, s.store, source.ID)
+	app := fiber.New()
+	withAuthorizedSource(app, s, "/teams/:teamID/sources/:sourceID/export", user, s.handleExportLogs).Name(string(audit.LogExportCreate))
+
+	var request fasthttp.RequestCtx
+	request.Request.Header.SetMethod(http.MethodPost)
+	request.Request.Header.SetContentType("application/json")
+	request.Request.SetRequestURI(fmt.Sprintf("/teams/%d/sources/%d/export", src.TeamID(), source.ID))
+	request.Request.SetBodyString(`{"query_text":"SELECT 1","format":"ndjson"}`)
+	app.Handler()(&request)
+	if !request.Response.IsBodyStream() {
+		t.Fatalf("expected stream, got status %d and body %s", request.Response.StatusCode(), request.Response.Body())
+	}
+
+	if err := s.clickhouse.RemoveSource(source.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Wait for the manager's initial health check so only the export can
+	// keep the retired pool open.
+	if err := s.clickhouse.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request.Response.ImmediateHeaderFlush = true
+	if err := request.Response.Write(bufio.NewWriter(droppedExportClient{})); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("write response: %v, want a failed header write", err)
+	}
+	if err := client.Ping(t.Context(), "", ""); !errors.Is(err, ch.ErrConnectionClosed) {
+		t.Errorf("aborted export kept the retired pool open: %v", err)
 	}
 }
 

@@ -214,7 +214,7 @@ func (s *Service) publishSource(ctx context.Context, provider Provider, source *
 			// Let the publisher discard this write's pending sequence.
 			return s.published.publish(id, seq, action, nil, evict)
 		}
-		current, install, discard, err := s.preparePublication(pubCtx, provider, source, action == reinitEntry)
+		current, install, discard, err := s.preparePublication(pubCtx, provider, source, seq, action == reinitEntry)
 		if errors.Is(err, errRefreshSuperseded) {
 			continue
 		}
@@ -256,12 +256,17 @@ func (s *Service) publishSource(ctx context.Context, provider Provider, source *
 	}
 }
 
-func (s *Service) preparePublication(ctx context.Context, provider Provider, written *models.Source, reinit bool) (current *models.Source, install func() error, discard func(), err error) {
+func (s *Service) preparePublication(ctx context.Context, provider Provider, written *models.Source, seq uint64, reinit bool) (current *models.Source, install func() error, discard func(), err error) {
 	current, err = s.readSource(ctx, written.ID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	verify := reinit || !storedConnection(written).matches(current)
+	if !verify && !s.published.supersedesReinit(written.ID, seq) {
+		// Any subsequent reinitialization takes a newer sequence, so this
+		// write cannot have to install a connection at this revision.
+		return current, nil, nil, nil
+	}
 	install, discard, err = prepareSourceConnection(ctx, current, provider, verify)
 	if _, probes := provider.(connectionPreparer); probes && verify && err == nil {
 		latest, readErr := s.readSource(ctx, current.ID)

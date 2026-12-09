@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/mr-karan/logchef/internal/clickhouse"
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
@@ -18,9 +19,26 @@ func (s *Service) LoadSource(ctx context.Context, sourceID models.SourceID) (*mo
 }
 
 func (s *Service) GetSource(ctx context.Context, sourceID models.SourceID) (*models.Source, error) {
-	source, provider, err := s.sourceWithConnection(ctx, sourceID)
+	stored, provider, err := s.sourceAndProvider(ctx, sourceID)
 	if err != nil {
 		return nil, err
+	}
+	source, err := s.syncSourceConnection(ctx, stored, provider)
+	if err != nil {
+		if _, storeErr := errors.AsType[*StoreError](err); storeErr || !errors.Is(err, clickhouse.ErrSourceNotConnected) {
+			return nil, err
+		}
+		// The replacement failed verification. The previous pool may still
+		// be healthy, so its status and schema cannot describe the stored row.
+		source, err = s.loadSource(ctx, sourceID)
+		if err != nil {
+			return nil, err
+		}
+		source.IsConnected = false
+		if err := s.ApplySourceMetadata(source); err != nil {
+			return nil, err
+		}
+		return source, nil
 	}
 	if err := s.populateSource(ctx, provider, source); err != nil {
 		return nil, err
