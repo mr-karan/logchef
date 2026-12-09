@@ -30,6 +30,7 @@ const preDatasourceVersion = 24
 // the new shape (connection_config JSON + identity_key, query_language +
 // editor_mode).
 func TestDatasourceUpgradeFromV24(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "upgrade.db")
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -141,6 +142,7 @@ func TestDatasourceUpgradeFromV24(t *testing.T) {
 // version before collection_teams, applies the migration, and asserts existing
 // collections, members, and items are untouched and the new relation exists.
 func TestCollectionTeamsUpgradeFromV33(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "upgrade.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -188,6 +190,7 @@ const alertInstancesVersion = 43
 // foreign keys off). The alerts and alert_history rebuild must keep every
 // history row; PRAGMA foreign_key_check alone would not show a cascade delete.
 func TestAlertInstancesUpgrade(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "upgrade.db")
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -239,6 +242,7 @@ const allowLokiSourceTypeVersion = 47
 // survives and still joins to its source, that the new CHECK accepts loki, and
 // that the child foreign keys point at the rebuilt table.
 func TestAllowLokiSourceTypeUpgrade(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "upgrade.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -330,6 +334,7 @@ func TestAllowLokiSourceTypeUpgrade(t *testing.T) {
 // TestAllowLokiSourceTypeDowngrade runs the down migration without Loki sources
 // and asserts that it keeps the rows and the AUTOINCREMENT high-water mark.
 func TestAllowLokiSourceTypeDowngrade(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "downgrade.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -429,6 +434,7 @@ const alertJobsVersion = 48
 // remaining migrations. A legacy "YYYY-MM-DD HH:MM:SS" evaluation time, which
 // older binaries wrote, schedules the same as the RFC 3339 form.
 func TestAlertJobsUpgrade(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "upgrade.db")
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -496,6 +502,7 @@ const alertDestinationsVersion = 50
 // alertDestinationsVersion, then opens the database through New, which runs
 // the remaining migrations.
 func TestAlertDestinationsUpgrade(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "upgrade.db")
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -532,6 +539,7 @@ const alertDeliveriesVersion = 55
 // the newest version below alertDeliveriesVersion, then opens the database
 // through New, which runs the remaining migrations.
 func TestAlertDeliveriesUpgrade(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "upgrade.db")
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -565,6 +573,7 @@ func TestAlertDeliveriesUpgrade(t *testing.T) {
 const reportOwnerRecipientsVersion = 56
 
 func TestReportOwnerRecipientsUpgrade(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "upgrade.db")
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -610,6 +619,7 @@ func TestReportOwnerRecipientsUpgrade(t *testing.T) {
 const reportExternalSettingsVersion = 57
 
 func TestReportExternalSettingsUpgrade(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "upgrade.db")
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -664,6 +674,7 @@ func TestReportExternalSettingsUpgrade(t *testing.T) {
 // seeded at first boot, which skips a table that has rows, so the
 // migration adds nothing to it.
 func TestReportExternalSettingsLeaveAnEmptyTable(t *testing.T) {
+	t.Parallel()
 	raw, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "empty.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -684,6 +695,7 @@ func TestReportExternalSettingsLeaveAnEmptyTable(t *testing.T) {
 const aiModelVersion = 60
 
 func TestAIModelUpgrade(t *testing.T) {
+	t.Parallel()
 	before := lastVersionBefore(t, aiModelVersion)
 	// Every case starts from the same schema: migrate it once and copy it.
 	template := migratedTemplate(t, before)

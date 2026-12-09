@@ -89,6 +89,7 @@ func mkTestTeam(t *testing.T, s store.Store, name string, members ...*models.Use
 const validDashboardBody = `{"name":"Ops","description":"","panels":{"version":1,"layout":[{"id":"p1","x":0,"y":0,"w":6,"h":2},{"id":"p2","x":6,"y":0,"w":6,"h":2}],"panels":[{"id":"p1","title":"a","type":"timeseries","team_id":1,"source_id":1,"query":"x","query_language":"logchefql"},{"id":"p2","title":"b","type":"stat","team_id":1,"source_id":1,"query":"y","query_language":"logchefql"}]}}`
 
 func TestHandleCreateDashboardValidation(t *testing.T) {
+	t.Parallel()
 	s := newDashboardTestServer(t)
 	user := mkTestUser(t, s.store, "creator@test.dev", models.UserRoleMember)
 	// Seed team 1 + source 1 with the creator as a member so the valid body
@@ -139,6 +140,7 @@ func tooManyPanelsBody() string {
 // or a global admin (403 otherwise). This is the path that cannot be curl-checked
 // with the admin dev token alone.
 func TestHandleUpdateDashboardAuthz(t *testing.T) {
+	t.Parallel()
 	s := newDashboardTestServer(t)
 	creator := mkTestUser(t, s.store, "owner@test.dev", models.UserRoleMember)
 	stranger := mkTestUser(t, s.store, "stranger@test.dev", models.UserRoleMember)
@@ -225,6 +227,7 @@ func updateBody(t *testing.T, name string, revision *int, teamID models.TeamID, 
 // neither the creator, a global admin, nor a member of a referenced team gets
 // 403 (not the panel blob).
 func TestHandleGetDashboardForbidden(t *testing.T) {
+	t.Parallel()
 	s := newDashboardTestServer(t)
 	creator := mkTestUser(t, s.store, "owner@test.dev", models.UserRoleMember)
 	stranger := mkTestUser(t, s.store, "stranger@test.dev", models.UserRoleMember)
@@ -268,6 +271,7 @@ func TestHandleGetDashboardForbidden(t *testing.T) {
 // the team-b panel blanked + locked while the team-a panel stays intact; the
 // creator gets everything; and the stored blob is untouched by the GET.
 func TestHandleGetDashboardRedaction(t *testing.T) {
+	t.Parallel()
 	s := newDashboardTestServer(t)
 	ctx := context.Background()
 	creator := mkTestUser(t, s.store, "owner@test.dev", models.UserRoleMember)
@@ -377,6 +381,7 @@ func TestHandleGetDashboardRedaction(t *testing.T) {
 // the response carries the new one, and a second save from the same revision
 // is 409 with the conflict error type. A refused save leaves the row as it was.
 func TestHandleUpdateDashboardRevision(t *testing.T) {
+	t.Parallel()
 	s := newDashboardTestServer(t)
 	creator := mkTestUser(t, s.store, "owner@test.dev", models.UserRoleMember)
 	team, src := mkTestTeam(t, s.store, "team", creator)
@@ -458,6 +463,7 @@ func panelBlobJSON(teamID models.TeamID, sourceID models.SourceID) json.RawMessa
 // TestHandleGetDashboardNotFound verifies a missing id yields 404, not a 500 or
 // a mis-handled Send* nil return.
 func TestHandleGetDashboardNotFound(t *testing.T) {
+	t.Parallel()
 	s := newDashboardTestServer(t)
 	user := mkTestUser(t, s.store, "viewer@test.dev", models.UserRoleMember)
 

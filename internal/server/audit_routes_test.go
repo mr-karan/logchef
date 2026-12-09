@@ -404,10 +404,7 @@ func TestAuditMiddlewareRecordsHandlerFailures(t *testing.T) {
 func TestAuditLocalSessionEvents(t *testing.T) {
 	t.Parallel()
 	e := newAuditRouteEnv(t)
-	hash, err := auth.HashLocalPassword("correct horse battery staple")
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := fixturePasswordHash(t, "correct horse battery staple")
 	user := &models.User{Email: "local@example.com", FullName: "Local", Role: models.UserRoleMember, Status: models.UserStatusActive, AccountType: models.UserAccountTypeHuman}
 	if err := e.db.CreateUser(context.Background(), user); err != nil {
 		t.Fatal(err)
