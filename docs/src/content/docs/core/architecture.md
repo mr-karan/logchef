@@ -12,22 +12,23 @@ Logchef is a specialized query and visualization layer on top of external log st
 
 - **Query Engine**: Core focus on transforming user intent into the selected datasource's native query language
 - **No Ingestion Pipeline**: The architecture intentionally excludes log collection and focuses only on the query interface
-- **Datasource Providers**: Backend-specific provider layers for ClickHouse and VictoriaLogs while keeping a shared application control plane
+- **Datasource Providers**: Separate providers connect Logchef to ClickHouse, VictoriaLogs, and Grafana Loki.
 
-This means Logchef can reuse the existing ecosystem of log collection tools while giving you a dedicated interface for exploring logs once they land in ClickHouse, VictoriaLogs, or future supported backends.
+Logchef reads logs from ClickHouse, VictoriaLogs, or Grafana Loki after your collectors send them there.
 
 ## System Overview
 
-![Diagram of Logchef's query engine, datasource providers, and SQLite metadata store](./logchef-architecture.png)
+![The web UI, CLI, MCP agents, and scripts connect to one Go server. It queries ClickHouse, VictoriaLogs, or Grafana Loki, stores its own records in SQLite or Postgres, and connects to external services for sign-in, notifications, updates, and AI.](./logchef-architecture.svg)
 
 ### Technology Stack
 
 #### Backend
 
 - **Go**: Logchef's core backend is written in Go for performance and concurrency
-- **SQLite**: Lightweight database used for metadata storage of users, teams, sources, and saved queries
+- **SQLite and Postgres**: SQLite is the default metadata store, with Postgres also supported.
 - **ClickHouse**: High-performance columnar database optimized for analytical queries on log data
 - **VictoriaLogs**: Log-native storage engine accessed via LogsQL and HTTP APIs
+- **Grafana Loki**: Log storage that exposes streams via LogQL.
 
 #### Frontend
 
@@ -58,20 +59,20 @@ This means Logchef can reuse the existing ecosystem of log collection tools whil
 
 1. **Log Ingestion** (external to Logchef):
 
-   - Various collectors (Vector, Filebeat, etc.) send logs to ClickHouse, VictoriaLogs, or other storage systems outside Logchef
+   - Collectors such as Vector or Filebeat send logs to ClickHouse, VictoriaLogs, or Grafana Loki.
    - Each collector handles its own schema mapping and transformations
 
 2. **Log Querying** (Logchef's domain):
-   - Users construct queries via the UI (LogchefQL or native mode)
-   - Logchef translates LogchefQL to SQL for ClickHouse or LogsQL for VictoriaLogs
-   - Queries are executed against the appropriate datasource source(s)
+   - You can search with LogchefQL or write a query in the selected source's native language.
+   - Logchef translates LogchefQL into SQL for ClickHouse, LogsQL for VictoriaLogs, or LogQL for Grafana Loki.
+   - The datasource provider runs the translated or native query against the selected source.
    - Logchef processes, formats, and displays the results in the UI
 
 ## Data Storage
 
-### SQLite Metadata Store
+### Metadata Store
 
-SQLite manages all system configuration and relationships:
+Logchef stores application records such as users, teams, queries, alerts, and audit events in SQLite by default or in Postgres.
 
 - **Sources**: Connection details and metadata for remote datasource backends
 - **Users**: Account information and authentication data
@@ -94,6 +95,8 @@ Logchef connects to remote datasource backends as sources:
   - Apply tenant headers and immutable scope filters
   - Use dynamically discovered fields instead of a fixed SQL schema
 
+- **Grafana Loki sources**: Use a stream selector and can send a tenant header.
+
 - **Requirements**:
 
   - ClickHouse. Creating a table from Logchef's built-in schema needs 26.8 or later, for its text index. Existing tables work on older versions.
@@ -105,7 +108,7 @@ Logchef connects to remote datasource backends as sources:
 ## Deployment Considerations
 
 - **Single Binary**: Logchef runs as a lightweight single binary with minimal resource requirements
-- **Stateless Operation**: Core application is stateless for horizontal scaling (only SQLite metadata is persistent)
+- **Shared Metadata**: Multiple Logchef replicas can share application records in Postgres.
 - **Proxying**: Can be deployed behind reverse proxies like Nginx or Caddy
 
 ## Next steps

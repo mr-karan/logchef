@@ -1,0 +1,205 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="756" viewBox="0 0 720 756" role="img" aria-labelledby="title desc">
+  <title id="title">Logchef architecture</title>
+  <desc id="desc">The web UI, Rust CLI, MCP agents, and scripts use the Fiber HTTP API. One Go binary embeds the Vue build, runs LogchefQL searches through datasource providers, and keeps application records in SQLite or Postgres. Searches read from ClickHouse, VictoriaLogs, or Grafana Loki. The server uses an OIDC provider for sign-in, sends alerts and reports, checks the public release feed, and can send prompts to an AI provider.</desc>
+  <style>
+    svg {
+      --background: #fafafa;
+      --group: #f4f4f5;
+      --card: #ffffff;
+      --border: #a1a1aa;
+      --line: #62626e;
+      --text: #18181b;
+      --muted: #45454f;
+      --query: #1d5bc4;
+      --query-fill: #edf4ff;
+      font: 13px Arial, "Liberation Sans", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --background: #111113;
+        --group: #19191d;
+        --card: #212125;
+        --border: #60606b;
+        --line: #9c9ca7;
+        --text: #f4f4f5;
+        --muted: #ccccd3;
+        --query: #93bdff;
+        --query-fill: #18263e;
+      }
+    }
+    .background { fill: var(--background); stroke: var(--border); }
+    .group { fill: var(--group); stroke: var(--border); }
+    .card { fill: var(--card); stroke: var(--border); }
+    text { fill: var(--muted); }
+    .heading, .label { fill: var(--text); font-weight: 650; }
+    .heading { font-size: 16px; }
+    .label { font-size: 14px; }
+    .query-card { fill: var(--query-fill); stroke: var(--query); }
+    .rule { stroke: var(--border); }
+    .connector, .arrow, .query-arrow { fill: none; stroke-width: 1.5; }
+    .connector, .arrow { stroke: var(--line); }
+    .arrow { marker-end: url(#arrow); }
+    .query-arrow { stroke: var(--query); marker-end: url(#query-arrow); }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 6 6" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0 0L6 3L0 6Z" fill="var(--line)"/>
+    </marker>
+    <marker id="query-arrow" viewBox="0 0 6 6" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0 0L6 3L0 6Z" fill="var(--query)"/>
+    </marker>
+  </defs>
+
+  <rect class="background" x="0.5" y="0.5" width="719" height="755" rx="14"/>
+
+  <g>
+    <text class="heading" x="14" y="32">Clients</text>
+
+    <rect class="card" x="14" y="46" width="163" height="64" rx="7"/>
+    <text class="label" x="26" y="71">Web UI</text>
+    <text x="26" y="91">Vue 3 in the browser</text>
+
+    <rect class="card" x="190" y="46" width="163" height="64" rx="7"/>
+    <text class="label" x="202" y="71">logchef CLI</text>
+    <text x="202" y="91">Rust</text>
+
+    <rect class="card" x="366" y="46" width="163" height="64" rx="7"/>
+    <text class="label" x="378" y="71">AI agents</text>
+    <text x="378" y="91">Over MCP</text>
+
+    <rect class="card" x="542" y="46" width="164" height="64" rx="7"/>
+    <text class="label" x="554" y="71">Scripts</text>
+    <text x="554" y="91">API tokens</text>
+  </g>
+
+  <g>
+    <rect class="group" x="14" y="151" width="511" height="372" rx="10"/>
+    <text class="heading" x="95" y="175">Logchef server (one Go binary)</text>
+
+    <rect class="card" x="27" y="188" width="92" height="316" rx="7"/>
+    <text class="label" x="37" y="219">HTTP API</text>
+    <text x="37" y="239">Fiber</text>
+    <path class="rule" d="M37 257H109"/>
+    <text class="label" x="37" y="283">Sign-in</text>
+    <text x="37" y="303">OIDC</text>
+    <text x="37" y="321">Local login</text>
+    <text x="37" y="339">Sessions</text>
+    <text x="37" y="357">API tokens</text>
+    <text x="37" y="375">MCP OAuth</text>
+
+    <rect class="query-card" x="132" y="188" width="118" height="96" rx="7"/>
+    <text class="label" x="141.5" y="211">Core logic</text>
+    <text x="141.5" y="232">Teams, sources</text>
+    <text x="141.5" y="250">Saved queries</text>
+    <text x="141.5" y="268">Dashboards</text>
+
+    <rect class="query-card" x="263" y="188" width="118" height="96" rx="7"/>
+    <text class="label" x="273" y="211">LogchefQL</text>
+    <text x="273" y="232">Translates to</text>
+    <text x="273" y="250">SQL, LogsQL</text>
+    <text x="273" y="268">or LogQL</text>
+
+    <rect class="query-card" x="394" y="188" width="118" height="96" rx="7"/>
+    <text class="label" x="404" y="211">Datasource</text>
+    <text class="label" x="404" y="229">providers</text>
+    <text x="404" y="250">One per</text>
+    <text x="404" y="268">backend</text>
+
+    <rect class="card" x="132" y="298" width="118" height="96" rx="7"/>
+    <text class="label" x="141.5" y="321">Audit log</text>
+    <text x="141.5" y="342">Commits with</text>
+    <text x="141.5" y="360">the change</text>
+
+    <rect class="card" x="263" y="298" width="118" height="96" rx="7"/>
+    <text class="label" x="273" y="321">Provisioning</text>
+    <text x="273" y="342">Teams and</text>
+    <text x="273" y="360">sources from</text>
+    <text x="273" y="378">TOML</text>
+
+    <rect class="card" x="394" y="298" width="118" height="96" rx="7"/>
+    <text class="label" x="404" y="321">Web UI files</text>
+    <text x="404" y="342">Vue build in</text>
+    <text x="404" y="360">the binary</text>
+
+    <rect class="card" x="132" y="408" width="118" height="96" rx="7"/>
+    <text class="label" x="141.5" y="431">Job runner</text>
+    <text x="141.5" y="452">Alerts, reports</text>
+    <text x="141.5" y="470">Schema</text>
+    <text x="141.5" y="488">advisor</text>
+
+    <rect class="card" x="263" y="408" width="118" height="96" rx="7"/>
+    <text class="label" x="273" y="431">Update</text>
+    <text class="label" x="273" y="449">checker</text>
+    <text x="273" y="470">Version only</text>
+    <text x="273" y="488">No telemetry</text>
+
+    <rect class="card" x="394" y="408" width="118" height="96" rx="7"/>
+    <text class="label" x="404" y="431">AI assistant</text>
+    <text x="404" y="452">Optional</text>
+  </g>
+
+  <g>
+    <rect class="query-card" x="550" y="151" width="156" height="214" rx="10"/>
+    <text class="heading" x="562" y="175">Your logs</text>
+    <text x="562" y="194">Read-only searches</text>
+
+    <path class="rule" d="M562 206H694M562 257H694M562 308H694"/>
+    <text class="label" x="562" y="226">ClickHouse</text>
+    <text x="562" y="244">SQL</text>
+    <text class="label" x="562" y="277">VictoriaLogs</text>
+    <text x="562" y="295">LogsQL</text>
+    <text class="label" x="562" y="328">Grafana Loki</text>
+    <text x="562" y="346">LogQL</text>
+
+    <rect class="card" x="550" y="379" width="156" height="144" rx="10"/>
+    <text class="heading" x="562" y="403">Logchef’s own</text>
+    <text class="heading" x="562" y="423">records</text>
+    <text x="562" y="441">SQLite (default)</text>
+    <text x="562" y="458">or Postgres</text>
+    <text x="562" y="476">Users, teams,</text>
+    <text x="562" y="493">queries, alerts,</text>
+    <text x="562" y="510">and audit events</text>
+  </g>
+
+  <path class="connector" d="M95.5 110V132M271.5 110V132M447.5 110V132"/>
+  <path class="arrow" d="M624 110V132H73V187"/>
+  <path class="query-arrow" d="M119 236H131"/>
+  <path class="query-arrow" d="M250 236H262"/>
+  <path class="query-arrow" d="M381 236H393"/>
+  <path class="query-arrow" d="M512 236H549"/>
+  <path class="arrow" d="M525 451H549"/>
+
+  <g>
+    <text class="heading" x="14" y="592">External services</text>
+
+    <path class="arrow" d="M73 504V533L193 572V618"/>
+    <text x="203" y="600">sign-in</text>
+    <rect class="card" x="126" y="619" width="134" height="94" rx="7"/>
+    <text class="label" x="137" y="644">OIDC provider</text>
+    <text x="137" y="665">Dex, Google, …</text>
+
+    <path class="arrow" d="M191 504V533L336 572V618"/>
+    <text x="346" y="600">alerts, reports</text>
+    <rect class="card" x="270" y="619" width="132" height="94" rx="7"/>
+    <text class="label" x="281" y="644">Notifications</text>
+    <text x="281" y="665">Email, Slack,</text>
+    <text x="281" y="682">webhooks,</text>
+    <text x="281" y="699">Alertmanager, …</text>
+
+    <path class="arrow" d="M322 504V533L488 572V618"/>
+    <text x="498" y="600">about once a day</text>
+    <rect class="card" x="412" y="619" width="152" height="94" rx="7"/>
+    <text class="label" x="422" y="644">Release feed</text>
+    <text x="422" y="665">updates.logchef.app</text>
+
+    <path class="arrow" d="M453 504V533L640 572V618"/>
+    <text x="650" y="600">prompts</text>
+    <rect class="card" x="574" y="619" width="132" height="94" rx="7"/>
+    <text class="label" x="585" y="644">AI provider</text>
+    <text x="585" y="665">OpenAI or</text>
+    <text x="585" y="682">Bedrock</text>
+  </g>
+
+  <path class="query-arrow" d="M14 735H37"/>
+  <text x="47" y="739">Query path: from a search to your logs</text>
+</svg>
