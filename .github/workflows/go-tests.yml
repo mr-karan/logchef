@@ -12,6 +12,7 @@ on:
       - 'internal/**/migrations/**'
       - 'internal/**/queries.sql'
       - '.github/workflows/go-tests.yml'
+      - '.github/scripts/go-test-shards.py'
   pull_request:
     branches: [main, develop]
     paths:
@@ -23,20 +24,68 @@ on:
       - 'internal/**/migrations/**'
       - 'internal/**/queries.sql'
       - '.github/workflows/go-tests.yml'
+      - '.github/scripts/go-test-shards.py'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  go-build-cache:
     runs-on: ubuntu-latest
-    # The first lane runs the full suite. The second repeats the packages
-    # that exercise Postgres on the other supported major version.
+    steps:
+      - uses: actions/checkout@v7
+      - &setup-go-for-tests
+        uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: go.mod
+          cache: false
+      - &restore-go-test-cache
+        name: Restore Go test build cache
+        id: test-cache
+        uses: actions/cache/restore@v5
+        continue-on-error: true
+        with:
+          path: |
+            ${{ steps.go.outputs.GOCACHE }}
+            ${{ steps.go.outputs.GOMODCACHE }}
+          key: go-test-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Populate cache for race and integration builds
+        if: steps.test-cache.outputs.cache-hit != 'true'
+        run: |
+          go test -race -gcflags='modernc.org/...=-d=checkptr=0' -run '^$' ./...
+          # ClickHouse compatibility and alert tests also check the driver's pointers.
+          go test -race -run '^$' ./internal/clickhouse ./internal/datasource ./internal/logchefql ./internal/advisor ./internal/core ./internal/template ./internal/alerts
+          go test -run '^$' ./internal/alerts ./internal/loki ./internal/mcp ./internal/victorialogs
+      - name: Save Go test build cache
+        if: steps.test-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: |
+            ${{ steps.go.outputs.GOCACHE }}
+            ${{ steps.go.outputs.GOMODCACHE }}
+          key: ${{ steps.test-cache.outputs.cache-primary-key }}
+
+  test:
+    needs: go-build-cache
+    # The cache job only warms builds; a failure there must not skip tests.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    name: test (${{ matrix.postgres }}, ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        postgres: ['17-alpine', '18-alpine']
+        include:
+          - {postgres: 17-alpine, shard: server-0}
+          - {postgres: 17-alpine, shard: server-1}
+          - {postgres: 17-alpine, shard: core}
+          - {postgres: 17-alpine, shard: stores}
+          - {postgres: 17-alpine, shard: packages}
+          - {postgres: 18-alpine, shard: server-0}
+          - {postgres: 18-alpine, shard: server-1}
+          - {postgres: 18-alpine, shard: postgres}
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -55,41 +104,31 @@ jobs:
       LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        id: go
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Restore Go race build cache
-        id: race-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: |
-            ${{ steps.go.outputs.GOCACHE }}
-            ${{ steps.go.outputs.GOMODCACHE }}
-          key: go-race-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
-      - name: Run race tests
+      - *setup-go-for-tests
+      - *restore-go-test-cache
+      - name: Compile server race tests
+        if: startsWith(matrix.shard, 'server-')
+        run: go test -c -race -gcflags='modernc.org/...=-d=checkptr=0' -o "$RUNNER_TEMP/server.test" ./internal/server
+      - name: Run server race tests
+        if: startsWith(matrix.shard, 'server-')
+        env:
+          SHARD: ${{ matrix.shard }}
+        working-directory: internal/server
+        run: |
+          pattern=$(python3 ../../.github/scripts/go-test-shards.py server "$RUNNER_TEMP/server.test" "${SHARD#server-}")
+          [[ -n "$pattern" ]]
+          "$RUNNER_TEMP/server.test" -test.paniconexit0 -test.count=1 -test.timeout=20m -test.run "$pattern" -test.v
+      - name: Run package race tests
+        if: ${{ !startsWith(matrix.shard, 'server-') }}
         shell: bash
         env:
-          POSTGRES_VERSION: ${{ matrix.postgres }}
+          SHARD: ${{ matrix.shard }}
         run: |
-          packages=(./...)
-          if [[ "$POSTGRES_VERSION" == '18-alpine' ]]; then
-            matching_files=$(git grep -l -F -e 'internal/store/postgres/postgrestest' -e 'LOGCHEF_TEST_POSTGRES_DSN' -- '*.go')
-            mapfile -t packages < <(printf '%s\n' "$matching_files" | xargs -d '\n' -n1 dirname | sort -u | sed 's@^@./@')
-            packages+=(./internal/store/storetest)
-          fi
+          package_list=$(python3 .github/scripts/go-test-shards.py packages "$SHARD")
+          [[ -n "$package_list" ]]
+          mapfile -t packages <<< "$package_list"
           printf 'Testing %s\n' "${packages[@]}"
-          # checkptr inside the pure-Go SQLite driver slows -race runs and checks none of our code.
-          go test -count=1 -race -gcflags='modernc.org/...=-d=checkptr=0' -timeout 20m "${packages[@]}"
-      - name: Save Go race build cache
-        if: ${{ matrix.postgres == '17-alpine' && steps.race-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v5
-        with:
-          path: |
-            ${{ steps.go.outputs.GOCACHE }}
-            ${{ steps.go.outputs.GOMODCACHE }}
-          key: ${{ steps.race-cache.outputs.cache-primary-key }}
+          go test -p 2 -parallel 2 -count=1 -race -gcflags='modernc.org/...=-d=checkptr=0' -timeout 20m "${packages[@]}"
 
   # Dedicated job for the VictoriaLogs provider integration tests. Kept separate
   # from the main `test` job so VL image/startup flakiness can never slow or
@@ -98,6 +137,8 @@ jobs:
   # we run it via `docker run` and poll /health from the runner instead of using a
   # services: block. The tag is pinned (not :latest) to keep runs reproducible.
   victorialogs-integration:
+    needs: go-build-cache
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # ClickHouse serves only the MCP step, which also checks one world that
     # holds a source on each backend.
@@ -117,10 +158,8 @@ jobs:
       LOGCHEF_TEST_VICTORIALOGS_URL: http://localhost:9428
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
+      - *setup-go-for-tests
+      - *restore-go-test-cache
       - name: Start VictoriaLogs
         run: |
           # The bucket alignment test ingests a fixed range that crosses a
@@ -141,9 +180,9 @@ jobs:
           docker logs victorialogs || true
           exit 1
       - name: Integration tests (VictoriaLogs)
-        run: go test ./internal/victorialogs/ -run Integration -v
+        run: go test ./internal/victorialogs/ -run Integration -count=1 -v
       - name: Alert conditions against VictoriaLogs
-        run: go test ./internal/alerts/ -run '^(TestLogchefQLConditionVictoriaLogs|TestGroupedRuleVictoriaLogs)$' -v
+        run: go test ./internal/alerts/ -run '^(TestLogchefQLConditionVictoriaLogs|TestGroupedRuleVictoriaLogs)$' -count=1 -v
       # The test job runs the rest of these packages; these are the tests that
       # skip there for lack of a VictoriaLogs URL. Add new ones here.
       - name: Escaping and server responses against VictoriaLogs
@@ -159,15 +198,15 @@ jobs:
   # config (auth_enabled, filesystem storage). The image is distroless, so the
   # runner polls /ready instead of a container health check.
   loki-integration:
+    needs: go-build-cache
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     env:
       LOGCHEF_TEST_LOKI_URL: http://localhost:3100
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
+      - *setup-go-for-tests
+      - *restore-go-test-cache
       - name: Start Loki
         run: |
           docker run -d --name loki -p 3100:3100 \
@@ -187,11 +226,11 @@ jobs:
           docker logs loki || true
           exit 1
       - name: Integration tests (Loki)
-        run: go test ./internal/loki/ -run Integration -v
+        run: go test ./internal/loki/ -run Integration -count=1 -v
       - name: Alert conditions against Loki
-        run: go test ./internal/alerts/ -run '^TestLogchefQLConditionLoki$' -v
+        run: go test ./internal/alerts/ -run '^TestLogchefQLConditionLoki$' -count=1 -v
       - name: MCP log context against Loki
-        run: go test ./internal/mcp/ -run '^TestLokiLogContextUsesStreamLabels$' -v
+        run: go test ./internal/mcp/ -run '^TestLokiLogContextUsesStreamLabels$' -count=1 -v
       # The test job runs the rest of internal/server; these are the tests that
       # skip there for lack of a Loki URL. Add new ones here.
       - name: Server responses against Loki
@@ -200,6 +239,8 @@ jobs:
           -run '^(TestLokiConditionAlertTests)$'
 
   clickhouse-integration:
+    needs: go-build-cache
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -237,10 +278,8 @@ jobs:
       LOGCHEF_TEST_CLICKHOUSE_UDF: '1'
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
+      - *setup-go-for-tests
+      - *restore-go-test-cache
       # The single-send regression needs an executable function with a side
       # effect. A service container cannot mount files from the checkout, so
       # copy them in and reload.
