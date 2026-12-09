@@ -142,6 +142,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- A failed Alertmanager delivery no longer keeps the Alertmanager's response
+  body in the server log or the rule's delivery history, for any destination.
+  The error names each failed host with its HTTP status or request error. To
+  see why an Alertmanager refused an alert, check that Alertmanager's logs.
 - The server and web app reject sign-in redirect paths containing ASCII
   control characters, preventing redirects to another site after sign-in.
   Thanks to [@b2pacific](https://github.com/b2pacific)

@@ -300,10 +300,10 @@ func TestAlertmanagerSenderFailures(t *testing.T) {
 		t.Errorf("recent resolve refused with 400 = %v, want a permanent error", err)
 	}
 	err = sender.Send(t.Context(), amDest("", "", unavailable.URL, invalid.URL), "", 1, fresh(EventFiring))
-	if err == nil || !IsPermanent(err) || !strings.Contains(err.Error(), "bad alert") {
-		t.Errorf("one 503 and one 400 = %v, want a permanent error", err)
+	if err == nil || !IsPermanent(err) || !strings.Contains(err.Error(), "status 503") || !strings.Contains(err.Error(), "status 400") || strings.Contains(err.Error(), "bad alert") {
+		t.Errorf("one 503 and one 400 = %v, want a permanent error with both statuses and no body", err)
 	}
-	// An authenticated destination's errors carry the status only.
+	// Authenticated destinations follow the same rules.
 	err = sender.Send(t.Context(), amDest(models.AlertmanagerAuthBasic, "user:hunter2", invalid.URL, unauthorized.URL), "", 1, fresh(EventResolved))
 	if err == nil || !IsPermanent(err) || !strings.Contains(err.Error(), "status 401") || !strings.Contains(err.Error(), "status 400") || strings.Contains(err.Error(), "bad alert") {
 		t.Errorf("two permanent failures = %v, want a permanent error with both statuses and no body", err)
@@ -591,9 +591,6 @@ func TestAlertmanagerResolveRetryWindow(t *testing.T) {
 	}
 }
 
-// TestAlertmanagerFailureNamesEveryURL: long answers do not push a later
-// failed URL out of the stored error, and the destination's error leaves
-// the answers out.
 func TestAlertmanagerFailureNamesEveryURL(t *testing.T) {
 	sender := testAlertmanagerSender(t, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	echo := `{"error":"invalid label value tenant=secret-tenant ` + strings.Repeat("x", 300) + `"}`
@@ -606,12 +603,13 @@ func TestAlertmanagerFailureNamesEveryURL(t *testing.T) {
 	stored, summary := outcome(1, err).Error, DestinationError(err)
 	for _, r := range receivers {
 		host := r.Listener.Addr().String()
-		if !strings.Contains(stored, host) || !strings.Contains(summary, host+": status 400") {
-			t.Errorf("stored %q / summary %q, want %s in both", stored, summary, host)
+		status := host + ": status 400"
+		if !strings.Contains(stored, status) || !strings.Contains(summary, status) {
+			t.Errorf("stored %q / summary %q, want %q in both", stored, summary, status)
 		}
 	}
-	if !strings.Contains(stored, "secret-tenant") || len(stored) > maxDeliveryErrorBytes {
-		t.Errorf("stored error = %q (%d bytes), want each answer cut within the limit", stored, len(stored))
+	if strings.Contains(stored, "secret-tenant") || len(stored) > maxDeliveryErrorBytes {
+		t.Errorf("stored error = %q (%d bytes), want a bounded error without response bodies", stored, len(stored))
 	}
 	if strings.Contains(summary, "secret-tenant") || strings.Contains(summary, "xxx") {
 		t.Errorf("destination error = %q, want no answer body", summary)
