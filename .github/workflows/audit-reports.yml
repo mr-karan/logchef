@@ -14,6 +14,7 @@ permissions:
 jobs:
   go-deadcode:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -42,6 +43,7 @@ jobs:
 
   frontend-knip:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -56,15 +58,20 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p ../audit-reports
+          rc=0
           if bun -e 'const p = await Bun.file("package.json").json(); process.exit(p.scripts?.["check:unused:all"] ? 0 : 1)'; then
-            bun run check:unused:all 2>&1 | tee ../audit-reports/frontend-knip.txt
+            bun run check:unused:all 2>&1 | tee ../audit-reports/frontend-knip.txt || rc=$?
           else
-            bunx knip@6.53.0 2>&1 | tee ../audit-reports/frontend-knip.txt
+            bunx knip@6.53.0 2>&1 | tee ../audit-reports/frontend-knip.txt || rc=$?
           fi
           {
             echo "## Frontend knip"
+            echo "- Exit code: ${rc} (1 = unused findings reported)"
             echo "- Report lines: $(wc -l < ../audit-reports/frontend-knip.txt)"
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -gt 1 ]; then
+            exit "$rc"
+          fi
       - name: Upload frontend knip report
         if: always()
         uses: actions/upload-artifact@v7
