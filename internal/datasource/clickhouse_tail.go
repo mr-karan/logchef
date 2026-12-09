@@ -64,10 +64,11 @@ func (p *ClickHouseProvider) TailLogs(ctx context.Context, source *models.Source
 		return fmt.Errorf("source %d does not have a timestamp field configured", source.ID)
 	}
 
-	client, err := p.manager.GetConnection(source.ID)
+	client, release, err := p.manager.AcquireConnection(source.ID)
 	if err != nil {
 		return fmt.Errorf("error getting database connection for source %d: %w", source.ID, err)
 	}
+	defer release()
 
 	// The poll SQL composes the filter, and SETTINGS in it could end a poll
 	// early without an error. The tail would skip the rest of that page.

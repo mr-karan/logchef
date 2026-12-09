@@ -16,10 +16,10 @@ func (p *Provider) CachedSourceConnectionStatus(sourceID models.SourceID) bool {
 	return p.health[sourceID]
 }
 
-func (p *Provider) recordHealth(sourceID models.SourceID, connected bool) {
+func (p *Provider) recordHealth(sourceID models.SourceID, conn *cachedConnection, connected bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if _, exists := p.sources[sourceID]; exists && !p.closed {
+	if p.sources[sourceID] == conn && !p.closed {
 		p.health[sourceID] = connected
 	}
 }
@@ -50,12 +50,7 @@ func (p *Provider) StartBackgroundHealthChecks(interval time.Duration) {
 }
 
 func (p *Provider) checkAllSourcesHealth() {
-	p.mu.RLock()
-	ids := make([]models.SourceID, 0, len(p.sources))
-	for id := range p.sources {
-		ids = append(ids, id)
-	}
-	p.mu.RUnlock()
+	ids := p.CachedSourceIDs()
 	jobs := make(chan models.SourceID)
 	var workers sync.WaitGroup
 	for range min(32, len(ids)) {
@@ -81,11 +76,6 @@ func (p *Provider) checkAllSourcesHealth() {
 func (p *Provider) checkRegisteredSourceHealth(ctx context.Context, sourceID models.SourceID) {
 	ctx, cancel := context.WithTimeout(ctx, models.SourceHealthTimeout)
 	defer cancel()
-	unlock, err := p.opLocks.lockContext(ctx, sourceID)
-	if err != nil {
-		return
-	}
-	defer unlock()
 	p.mu.RLock()
 	conn, exists := p.sources[sourceID]
 	closed := p.closed
@@ -93,7 +83,21 @@ func (p *Provider) checkRegisteredSourceHealth(ctx context.Context, sourceID mod
 	if !exists || closed {
 		return
 	}
-	p.recordHealth(sourceID, p.checkHealth(ctx, sourceID, conn) == nil)
+	p.checkCachedHealth(ctx, sourceID, conn)
+}
+
+func (p *Provider) checkCachedHealth(ctx context.Context, id models.SourceID, conn *cachedConnection) bool {
+	return conn.health.Check(ctx, p.healthCtx, func(probeCtx context.Context) bool {
+		p.mu.RLock()
+		registered := !p.closed && p.sources[id] == conn
+		p.mu.RUnlock()
+		if !registered {
+			return false
+		}
+		ok := p.checkHealth(probeCtx, id, conn.config) == nil
+		p.recordHealth(id, conn, ok)
+		return ok
+	})
 }
 
 // Close cancels health checks and waits for their workers before clearing source state.
@@ -106,6 +110,7 @@ func (p *Provider) Close() error {
 	p.client.CloseIdleConnections()
 	p.mu.Lock()
 	clear(p.sources)
+	clear(p.removed)
 	clear(p.health)
 	p.mu.Unlock()
 	return nil

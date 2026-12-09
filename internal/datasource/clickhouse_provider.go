@@ -252,11 +252,11 @@ func (p *ClickHouseProvider) UpdateSource(ctx context.Context, source *models.So
 
 	if metaChanged || connectionChanged {
 		if client == nil {
-			existingClient, err := p.manager.GetConnection(source.ID)
+			client, err = p.manager.CreateTemporaryClient(ctx, source)
 			if err != nil {
 				return nil, fmt.Errorf("get connection for source %d: %w", source.ID, err)
 			}
-			client = existingClient
+			defer client.Close()
 		}
 
 		if err := p.validateColumnTypes(ctx, client, source.Connection.Database, source.Connection.TableName, source.MetaTSField, source.MetaSeverityField); err != nil {
@@ -290,11 +290,12 @@ func (p *ClickHouseProvider) PopulateSourceDetails(ctx context.Context, source *
 		return nil
 	}
 
-	client, err := p.manager.GetConnection(source.ID)
+	client, release, err := p.manager.AcquireConnection(source.ID)
 	if err != nil {
 		p.log.Warn("failed to get clickhouse connection for source details", "source_id", source.ID, "error", err)
 		return nil
 	}
+	defer release()
 
 	tableInfo, err := client.GetTableInfo(ctx, source.Connection.Database, source.Connection.TableName)
 	if err != nil {
@@ -311,10 +312,11 @@ func (p *ClickHouseProvider) PopulateSourceDetails(ctx context.Context, source *
 }
 
 func (p *ClickHouseProvider) QueryLogs(ctx context.Context, source *models.Source, req QueryRequest) (*models.QueryResult, error) {
-	client, sql, opts, err := p.buildQuery(source, req)
+	client, release, sql, opts, err := p.buildQuery(source, req)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	result, err := client.QueryWithOptions(ctx, sql, opts)
 	return result, queryError(req, err)
 }
@@ -336,10 +338,11 @@ func queryError(req QueryRequest, err error) error {
 // a memory mitigation for the buffered []map, which streaming removes; row
 // count is still bounded by the applied limit / max_result_rows.
 func (p *ClickHouseProvider) QueryLogsStream(ctx context.Context, source *models.Source, req QueryRequest, w StreamWriter) (models.QueryStats, error) {
-	client, sql, opts, err := p.buildQuery(source, req)
+	client, release, sql, opts, err := p.buildQuery(source, req)
 	if err != nil {
 		return models.QueryStats{}, err
 	}
+	defer release()
 	// Warnings are known at build time (LIMIT_APPLIED / LIMIT_CAPPED); deliver
 	// them up front so the writer can emit them alongside the streamed body.
 	w.SetWarnings(opts.Warnings)
@@ -351,9 +354,9 @@ func (p *ClickHouseProvider) QueryLogsStream(ctx context.Context, source *models
 // query with the caller's limit policy, returning the connection, the built
 // SQL, and the execution options (settings, limit, warnings) shared by the
 // buffered and streaming query paths.
-func (p *ClickHouseProvider) buildQuery(source *models.Source, req QueryRequest) (*clickhouse.Client, string, clickhouse.QueryOptions, error) {
+func (p *ClickHouseProvider) buildQuery(source *models.Source, req QueryRequest) (client *clickhouse.Client, release func(), sql string, opts clickhouse.QueryOptions, err error) {
 	if source == nil {
-		return nil, "", clickhouse.QueryOptions{}, fmt.Errorf("source is required")
+		return nil, nil, "", clickhouse.QueryOptions{}, fmt.Errorf("source is required")
 	}
 
 	if req.QueryTimeout == nil {
@@ -361,18 +364,19 @@ func (p *ClickHouseProvider) buildQuery(source *models.Source, req QueryRequest)
 		req.QueryTimeout = &defaultTimeout
 	}
 
-	client, err := p.manager.GetConnection(source.ID)
+	client, release, err = p.manager.AcquireConnection(source.ID)
 	if err != nil {
-		return nil, "", clickhouse.QueryOptions{}, fmt.Errorf("error getting database connection for source %d: %w", source.ID, err)
+		return nil, nil, "", clickhouse.QueryOptions{}, fmt.Errorf("error getting database connection for source %d: %w", source.ID, err)
 	}
 
 	qb := client.QueryBuilder(source.GetFullTableName(), req.MaxLimit)
 	buildResult, err := qb.BuildRawQueryWithLimitPolicy(req.RawQuery, req.Limit, req.DefaultLimit, req.MaxLimit)
 	if err != nil {
-		return nil, "", clickhouse.QueryOptions{}, &clickhouse.ValidationError{Message: err.Error()}
+		release()
+		return nil, nil, "", clickhouse.QueryOptions{}, &clickhouse.ValidationError{Message: err.Error()}
 	}
 
-	opts := buildResult.QueryOptions(*req.QueryTimeout)
+	opts = buildResult.QueryOptions(*req.QueryTimeout)
 	opts.MaxResponseBytes = req.MaxResponseBytes
 	opts.Warnings = queryWarningsForBuildResult(buildResult, req.Aggregation != nil)
 	if req.Aggregation != nil {
@@ -381,7 +385,7 @@ func (p *ClickHouseProvider) buildQuery(source *models.Source, req QueryRequest)
 			opts.AggregationMaxMemoryBytes = DefaultAggregationMaxMemoryBytes
 		}
 	}
-	return client, buildResult.SQL, opts, nil
+	return client, release, buildResult.SQL, opts, nil
 }
 
 // An aggregated result gets no LIMIT_APPLIED: the row probe proves a cut, and
@@ -408,10 +412,11 @@ func (p *ClickHouseProvider) GetSourceSchema(ctx context.Context, source *models
 		return nil, fmt.Errorf("source is required")
 	}
 
-	client, err := p.manager.GetConnection(source.ID)
+	client, release, err := p.manager.AcquireConnection(source.ID)
 	if err != nil {
 		return nil, fmt.Errorf("error getting database connection for source %d: %w", source.ID, err)
 	}
+	defer release()
 
 	tableInfo, err := client.GetTableInfo(ctx, source.Connection.Database, source.Connection.TableName)
 	if err != nil {
@@ -441,10 +446,11 @@ func (p *ClickHouseProvider) Histogram(ctx context.Context, source *models.Sourc
 		return nil, err
 	}
 
-	client, err := p.manager.GetConnection(source.ID)
+	client, release, err := p.manager.AcquireConnection(source.ID)
 	if err != nil {
 		return nil, fmt.Errorf("error getting database connection for source %d: %w", source.ID, err)
 	}
+	defer release()
 
 	result, err := client.GetHistogramData(ctx, source.GetFullTableName(), source.MetaTSField, clickhouse.HistogramParams{
 		Window:       window,
@@ -487,10 +493,11 @@ func (p *ClickHouseProvider) GetFieldValues(ctx context.Context, source *models.
 		req.TimestampField = source.MetaTSField
 	}
 
-	client, err := p.manager.GetConnection(source.ID)
+	client, release, err := p.manager.AcquireConnection(source.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to source %d: %w", source.ID, err)
 	}
+	defer release()
 
 	result, err := client.GetFieldDistinctValues(ctx, source.Connection.Database, source.Connection.TableName, clickhouse.FieldValuesParams{
 		FieldName:      req.FieldName,
@@ -547,10 +554,11 @@ func (p *ClickHouseProvider) GetAllFieldValues(ctx context.Context, source *mode
 		req.TimestampField = source.MetaTSField
 	}
 
-	client, err := p.manager.GetConnection(source.ID)
+	client, release, err := p.manager.AcquireConnection(source.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to source %d: %w", source.ID, err)
 	}
+	defer release()
 
 	result, err := client.GetAllFilterableFieldValues(ctx, source.Connection.Database, source.Connection.TableName, clickhouse.AllFieldValuesParams{
 		TimestampField: req.TimestampField,
@@ -595,10 +603,11 @@ func (p *ClickHouseProvider) InspectSource(ctx context.Context, source *models.S
 		return nil, fmt.Errorf("source is required")
 	}
 
-	client, err := p.manager.GetConnection(source.ID)
+	client, release, err := p.manager.AcquireConnection(source.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get client for source %d: %w", source.ID, err)
 	}
+	defer release()
 
 	tableInfo, err := client.GetTableInfo(ctx, source.Connection.Database, source.Connection.TableName)
 	if err != nil {
@@ -625,10 +634,11 @@ func (p *ClickHouseProvider) InspectSourceActivity(ctx context.Context, source *
 	if source == nil {
 		return nil, fmt.Errorf("source is required")
 	}
-	client, err := p.manager.GetConnection(source.ID)
+	client, release, err := p.manager.AcquireConnection(source.ID)
 	if err != nil {
 		return nil, fmt.Errorf("get client for source %d: %w", source.ID, err)
 	}
+	defer release()
 	info, err := client.GetTableInfo(ctx, source.Connection.Database, source.Connection.TableName)
 	if err != nil {
 		return nil, fmt.Errorf("inspect activity table metadata: %w", err)
@@ -794,10 +804,11 @@ func (p *ClickHouseProvider) EvaluateAlert(ctx context.Context, source *models.S
 		req.QueryTimeout = &defaultTimeout
 	}
 
-	client, err := p.manager.GetConnection(source.ID)
+	client, release, err := p.manager.AcquireConnection(source.ID)
 	if err != nil {
 		return nil, fmt.Errorf("error getting database connection for source %d: %w", source.ID, err)
 	}
+	defer release()
 
 	result, err := client.QueryWithOptions(ctx, query, clickhouse.QueryOptions{
 		TimeoutSeconds:   req.QueryTimeout,
@@ -820,6 +831,43 @@ func (p *ClickHouseProvider) InitializeSource(ctx context.Context, source *model
 	return p.manager.AddSource(ctx, source)
 }
 
+func (p *ClickHouseProvider) CacheSourceConnection(ctx context.Context, source *models.Source) error {
+	install, discard, err := p.prepareSourceConnection(ctx, source, false)
+	if err != nil {
+		return err
+	}
+	defer discard()
+	return install()
+}
+
+func (p *ClickHouseProvider) prepareSourceConnection(ctx context.Context, source *models.Source, verify bool) (install func() error, discard func(), err error) {
+	if verify {
+		// New sources still dial on first use. A replacement must connect
+		// before it can displace an existing pool.
+		_, err := p.manager.GetConnection(source.ID)
+		verify = err == nil
+	}
+	client, err := p.manager.PrepareSource(ctx, source, verify)
+	if err != nil {
+		return nil, nil, err
+	}
+	return func() error {
+			if err := p.manager.ReplaceSource(client); err != nil {
+				return err
+			}
+			client = nil
+			return nil
+		}, func() {
+			if client != nil {
+				_ = client.Close()
+			}
+		}, nil
+}
+
+func (p *ClickHouseProvider) CachedSourceIDs() []models.SourceID {
+	return p.manager.CachedSourceIDs()
+}
+
 func (p *ClickHouseProvider) RemoveSource(sourceID models.SourceID) error {
 	return p.manager.RemoveSource(sourceID)
 }
@@ -830,10 +878,11 @@ func (p *ClickHouseProvider) CachedSourceConnectionStatus(sourceID models.Source
 }
 
 func (p *ClickHouseProvider) CheckSourceConnectionStatus(ctx context.Context, source *models.Source) bool {
-	client, err := p.manager.GetConnection(source.ID)
+	client, release, err := p.manager.AcquireConnection(source.ID)
 	if err != nil {
 		return false
 	}
+	defer release()
 	return client.Ping(ctx, source.Connection.Database, source.Connection.TableName) == nil
 }
 
@@ -1131,10 +1180,11 @@ func (p *ClickHouseProvider) GetLogContext(ctx context.Context, source *models.S
 		req.QueryTimeout = &defaultTimeout
 	}
 
-	client, err := p.manager.GetConnection(source.ID)
+	client, release, err := p.manager.AcquireConnection(source.ID)
 	if err != nil {
 		return nil, fmt.Errorf("error getting database connection for source %d: %w", source.ID, err)
 	}
+	defer release()
 
 	targetTime := time.UnixMilli(req.TargetTimestamp)
 	if req.TargetTime != nil {

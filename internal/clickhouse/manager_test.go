@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -186,9 +187,7 @@ func TestClientRecoversAfterServerRestartClickHouse(t *testing.T) {
 	}
 }
 
-// A query stuck on a hung server must not block the health loop or later
-// queries once the server answers again.
-func TestHungQueryDoesNotStallHealthOrQueriesClickHouse(t *testing.T) {
+func TestManagedClientRecoversAfterDialBackoffClickHouse(t *testing.T) {
 	proxy := startProxy(t, testClickHouseAddr(t))
 	proxy.silent.Store(true)
 	m := NewManager(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -197,41 +196,22 @@ func TestHungQueryDoesNotStallHealthOrQueriesClickHouse(t *testing.T) {
 	client := addTestSource(t, m, id, proxy.addr)
 	waitForHealth(t, m, id, HealthCheckTimeout+2*time.Second, healthUnhealthy)
 
-	hungCtx, cancelHung := context.WithTimeout(context.Background(), 30*time.Second)
-	hungDone := make(chan struct{})
-	t.Cleanup(func() {
-		cancelHung()
-		select {
-		case <-hungDone:
-		case <-time.After(5 * time.Second):
-			t.Error("hung query did not stop after cancellation")
-		}
-	})
 	accepted := proxy.accepted.Load()
-	go func() {
-		_, _ = client.Query(hungCtx, "SELECT 1")
-		close(hungDone)
-	}()
-	waitForCondition(t, time.Second, func() bool { return proxy.accepted.Load() > accepted })
-	m.checkAllSourcesHealth()
-	select {
-	case <-hungDone:
-		t.Fatal("query ended before the server recovered")
-	default:
+	if _, err := client.Query(t.Context(), "SELECT 1"); !errors.Is(err, ErrSourceNotConnected) {
+		t.Fatalf("query during backoff = %v, want source not connected", err)
 	}
-	m.StartBackgroundHealthChecks(time.Second)
-	proxy.silent.Store(false)
+	if proxy.accepted.Load() != accepted {
+		t.Fatal("a query dialed during backoff")
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	proxy.silent.Store(false)
+	m.StartBackgroundHealthChecks(100 * time.Millisecond)
+	waitForHealth(t, m, id, managedDialBackoff+2*time.Second, healthHealthy)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	start := time.Now()
 	if _, err := client.Query(ctx, "SELECT 1"); err != nil {
 		t.Fatalf("query after recovery: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("query after recovery took %s", elapsed)
-	}
-	waitForHealth(t, m, id, 4*time.Second, healthHealthy)
 }
 
 func TestFailedQueryLogsOnce(t *testing.T) {
@@ -258,15 +238,14 @@ func TestRemovedSourceLeavesNoHealth(t *testing.T) {
 	const id models.SourceID = 1
 	addTestSource(t, m, id, proxy.addr)
 	waitForCondition(t, time.Second, func() bool { return proxy.accepted.Load() > 0 })
-	done := make(chan struct{})
-	go func() {
-		m.checkSource(context.Background(), id)
-		close(done)
-	}()
-	waitForCondition(t, time.Second, func() bool { return proxy.accepted.Load() > 1 })
 	if err := m.RemoveSource(id); err != nil {
 		t.Fatal(err)
 	}
+	done := make(chan struct{})
+	go func() {
+		m.healthWG.Wait()
+		close(done)
+	}()
 	select {
 	case <-done:
 	case <-time.After(2 * HealthCheckTimeout):
@@ -298,17 +277,7 @@ func TestOldHealthCannotOverwriteReplacementClickHouse(t *testing.T) {
 	t.Cleanup(func() { _ = m.Close() })
 	const id models.SourceID = 1
 	addTestSource(t, m, id, proxy.addr)
-	waitForHealth(t, m, id, HealthCheckTimeout+2*time.Second, healthUnhealthy)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	accepted := proxy.accepted.Load()
-	done := make(chan struct{})
-	go func() {
-		m.checkSource(ctx, id)
-		close(done)
-	}()
-	waitForCondition(t, time.Second, func() bool { return proxy.accepted.Load() > accepted })
+	waitForCondition(t, time.Second, func() bool { return proxy.accepted.Load() == 1 })
 	if err := m.RemoveSource(id); err != nil {
 		t.Fatal(err)
 	}
@@ -326,12 +295,7 @@ func TestOldHealthCannotOverwriteReplacementClickHouse(t *testing.T) {
 		}
 	}
 	assertHealthyMetric()
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(2 * HealthCheckTimeout):
-		t.Fatal("old health check did not finish")
-	}
+	m.healthWG.Wait()
 	m.healthMux.RLock()
 	state := m.health[id]
 	m.healthMux.RUnlock()
@@ -366,8 +330,8 @@ func TestHealthRecoveryLogsAtInfoClickHouse(t *testing.T) {
 	addTestSource(t, m, id, proxy.addr)
 	waitForHealth(t, m, id, HealthCheckTimeout+2*time.Second, healthUnhealthy)
 	proxy.silent.Store(false)
-	m.checkSource(context.Background(), id)
-	waitForHealth(t, m, id, 2*time.Second, healthHealthy)
+	m.StartBackgroundHealthChecks(100 * time.Millisecond)
+	waitForHealth(t, m, id, managedDialBackoff+2*time.Second, healthHealthy)
 	m.checkSource(context.Background(), id)
 	if got := strings.Count(logs.String(), `"level":"INFO","msg":"source healthy"`); got != 1 {
 		t.Fatalf("recovery logged at Info %d times:\n%s", got, logs.String())

@@ -152,10 +152,6 @@ func Reconcile(ctx context.Context, cfg *config.ProvisioningConfig, db store.Sto
 
 	// Post-commit: establish datasource connections for new/updated sources.
 	for i := range sourcesToConnect {
-		if err := ds.RemoveSource(&sourcesToConnect[i]); err != nil {
-			log.Debug("failed to clear existing datasource connection during provisioning",
-				"source_id", sourcesToConnect[i].ID, "name", sourcesToConnect[i].Name, "error", err)
-		}
 		if err := ds.InitializeSource(ctx, &sourcesToConnect[i]); err != nil {
 			log.Warn("failed to establish datasource connection for provisioned source",
 				"source_id", sourcesToConnect[i].ID, "name", sourcesToConnect[i].Name, "error", err)

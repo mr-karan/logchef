@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mr-karan/logchef/internal/metrics"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -56,7 +57,7 @@ func NewManager(log *slog.Logger, hooks ...QueryHook) *Manager {
 
 // StartBackgroundHealthChecks launches a goroutine to periodically check
 // the health of all managed connections.
-func (m *Manager) StartBackgroundHealthChecks(interval time.Duration) {
+func (m *Manager) StartBackgroundHealthChecks(interval time.Duration, beforeSweep ...func(context.Context)) {
 	m.clientsMux.Lock()
 	defer m.clientsMux.Unlock()
 	if m.healthStarted || m.healthStopped {
@@ -69,11 +70,13 @@ func (m *Manager) StartBackgroundHealthChecks(interval time.Duration) {
 	m.healthWG.Go(func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		m.checkAllSourcesHealth()
 		for {
+			for _, before := range beforeSweep {
+				before(m.healthCtx)
+			}
+			m.checkAllSourcesHealth()
 			select {
 			case <-ticker.C:
-				m.checkAllSourcesHealth()
 			case <-m.healthCtx.Done():
 				return
 			}
@@ -96,15 +99,20 @@ func (m *Manager) CachedSourceConnectionStatus(sourceID models.SourceID) bool {
 	return m.health[sourceID] == healthHealthy
 }
 
+// CachedSourceIDs returns the IDs of the managed pools.
+func (m *Manager) CachedSourceIDs() []models.SourceID {
+	m.clientsMux.RLock()
+	defer m.clientsMux.RUnlock()
+	ids := make([]models.SourceID, 0, len(m.clients))
+	for id := range m.clients {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 // checkAllSourcesHealth iterates through managed clients and updates their health status.
 func (m *Manager) checkAllSourcesHealth() {
-	m.clientsMux.RLock() // Lock clients map for reading.
-	// Create a snapshot of IDs to check to avoid holding the lock during checks.
-	idsToCheck := make([]models.SourceID, 0, len(m.clients))
-	for id := range m.clients {
-		idsToCheck = append(idsToCheck, id)
-	}
-	m.clientsMux.RUnlock()
+	idsToCheck := m.CachedSourceIDs()
 
 	jobs := make(chan models.SourceID)
 	var wg sync.WaitGroup
@@ -163,93 +171,146 @@ func (m *Manager) updateHealthStatus(sourceID models.SourceID, client *Client, e
 
 // checkSource only records health: the driver pool redials dead connections itself.
 func (m *Manager) checkSource(ctx context.Context, sourceID models.SourceID) {
-	client, err := m.GetConnection(sourceID)
+	client, release, err := m.AcquireConnection(sourceID)
 	if err != nil {
 		return
 	}
+	defer release()
 
 	pingCtx, cancel := context.WithTimeout(ctx, HealthCheckTimeout)
 	defer cancel()
 	m.updateHealthStatus(sourceID, client, client.Ping(pingCtx, client.source.Connection.Database, client.source.Connection.TableName))
 }
 
-// AddSource creates a managed client and schedules its first health check.
-func (m *Manager) AddSource(ctx context.Context, source *models.Source) error {
-	m.clientsMux.Lock() // Lock clients map for writing.
-	defer m.clientsMux.Unlock()
-	m.healthMux.Lock() // Lock health map for writing.
-	defer m.healthMux.Unlock()
-
-	if m.healthStopped {
-		return fmt.Errorf("clickhouse manager is closed")
-	}
-
-	m.logger.Debug("adding source",
-		"source_id", source.ID,
-		"database", source.Connection.Database,
-		"table", source.Connection.TableName,
-	)
-
-	// Check if client already exists to prevent overwriting.
-	if _, exists := m.clients[source.ID]; exists {
-		m.logger.Warn("source already exists in manager, skipping add", "source_id", source.ID)
-		return nil
-	}
-
-	// Create new client without initial ping validation
+// PrepareSource builds an unpublished pool. Verification for a replacement
+// happens on the candidate, so a failed handshake leaves the live pool alone.
+func (m *Manager) PrepareSource(ctx context.Context, source *models.Source, verify bool) (*Client, error) {
 	client, err := NewClient(ClientOptions{
 		Host:          source.Connection.Host,
 		Database:      source.Connection.Database,
 		Username:      source.Connection.Username,
 		Password:      source.Connection.Password,
-		SourceID:      strconv.FormatInt(int64(source.ID), 10), // Convert SourceID to string for metrics
-		Source:        source,                                  // Pass source for enhanced metrics
+		SourceID:      strconv.FormatInt(int64(source.ID), 10),
+		Source:        source,
 		TLSEnable:     source.Connection.TLSEnable,
-		QuerySettings: source.Connection.Settings.ToSettingsMap(), // Per-source query settings.
+		QuerySettings: source.Connection.Settings.ToSettingsMap(),
 		QueryHooks:    m.hooks,
+		deferMetrics:  true,
 	}, m.logger)
-
 	if err != nil {
-		// If client creation fails completely (not just connection), log and return error
-		m.logger.Error("failed to create client instance",
-			"source_id", source.ID,
-			"error", err)
-		return fmt.Errorf("creating client: %w", err)
+		return nil, fmt.Errorf("creating client: %w", err)
 	}
+	if verify {
+		if err := client.Ping(ctx, source.Connection.Database, source.Connection.TableName); err != nil {
+			_ = client.Close()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, fmt.Errorf("%w: %s", ErrSourceNotConnected, err.Error())
+		}
+	}
+	return client, nil
+}
 
-	m.clients[source.ID] = client
-	m.health[source.ID] = healthPending
-
-	// Trigger an immediate check for the newly added source in the background
-	m.healthWG.Go(func() { m.checkSource(m.healthCtx, source.ID) })
-
+// AddSource creates a managed client if the ID has no pool.
+func (m *Manager) AddSource(ctx context.Context, source *models.Source) error {
+	client, err := m.PrepareSource(ctx, source, false)
+	if err != nil {
+		return err
+	}
+	if installed, err := m.install(client, false); !installed {
+		_ = client.Close()
+		return err
+	}
 	return nil
 }
 
-// RemoveSource closes the connection for the given source ID and removes it from the manager.
-func (m *Manager) RemoveSource(sourceID models.SourceID) error {
-	m.logger.Debug("removing source", "source_id", sourceID)
+// ReplaceSource installs a prepared client and transfers ownership to the
+// manager on success. Existing leases keep the old pool open.
+func (m *Manager) ReplaceSource(client *Client) error {
+	_, err := m.install(client, true)
+	return err
+}
 
+func (m *Manager) install(client *Client, replace bool) (bool, error) {
+	id := client.source.ID
 	m.clientsMux.Lock()
-	client, exists := m.clients[sourceID]
-	delete(m.clients, sourceID)
+	if m.healthStopped {
+		m.clientsMux.Unlock()
+		return false, fmt.Errorf("clickhouse manager is closed")
+	}
+	old := m.clients[id]
+	if old != nil && !replace {
+		m.clientsMux.Unlock()
+		return false, nil
+	}
+	if old != nil && old.metrics != nil {
+		old.metrics.Unregister()
+	}
+	client.metrics = metrics.NewClickHouseMetrics(client.source)
+	m.clients[id] = client
 	m.healthMux.Lock()
-	delete(m.health, sourceID)
+	m.health[id] = healthPending
 	m.healthMux.Unlock()
+	m.healthWG.Go(func() { m.checkSource(m.healthCtx, id) })
 	m.clientsMux.Unlock()
 
-	if exists && client != nil {
-		if err := client.Close(); err != nil {
-			m.logger.Error("error closing client during removal",
-				"source_id", sourceID,
-				"error", err,
-			)
-		}
-	} else {
-		m.logger.Warn("attempted to remove source not found in manager", "source_id", sourceID)
+	if old != nil {
+		old.retire()
 	}
+	return true, nil
+}
 
+// RemoveSource detaches the pool for id. Its last lease closes it.
+func (m *Manager) RemoveSource(id models.SourceID) error {
+	m.clientsMux.Lock()
+	client := m.clients[id]
+	delete(m.clients, id)
+	m.healthMux.Lock()
+	delete(m.health, id)
+	m.healthMux.Unlock()
+	m.clientsMux.Unlock()
+	if client != nil {
+		if client.metrics != nil {
+			client.metrics.Unregister()
+		}
+		client.retire()
+	}
 	return nil
+}
+
+// AcquireConnection borrows the current pool until the caller releases it.
+func (m *Manager) AcquireConnection(id models.SourceID) (*Client, func(), error) {
+	m.clientsMux.RLock()
+	defer m.clientsMux.RUnlock()
+	client := m.clients[id]
+	if client == nil {
+		return nil, nil, fmt.Errorf("%w: %d", ErrSourceNotConnected, id)
+	}
+	client.leaseMu.Lock()
+	client.leases++
+	client.leaseMu.Unlock()
+	return client, sync.OnceFunc(client.release), nil
+}
+
+func (c *Client) release() {
+	c.leaseMu.Lock()
+	c.leases--
+	closeNow := c.retired && c.leases == 0
+	c.leaseMu.Unlock()
+	if closeNow {
+		_ = c.Close()
+	}
+}
+
+func (c *Client) retire() {
+	c.leaseMu.Lock()
+	c.retired = true
+	closeNow := c.leases == 0
+	c.leaseMu.Unlock()
+	if closeNow {
+		_ = c.Close()
+	}
 }
 
 // GetConnection returns the managed client connection for a given source ID.

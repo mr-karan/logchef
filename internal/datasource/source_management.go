@@ -18,7 +18,7 @@ func (s *Service) LoadSource(ctx context.Context, sourceID models.SourceID) (*mo
 }
 
 func (s *Service) GetSource(ctx context.Context, sourceID models.SourceID) (*models.Source, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -131,13 +131,17 @@ func (s *Service) UpdateSource(ctx context.Context, sourceID models.SourceID, re
 func (s *Service) publishUpdate(ctx context.Context, provider Provider, after *models.Source, seq uint64, action publishAction) *models.Source {
 	written := cloneSource(after)
 	if s.publishSource(ctx, provider, cloneSource(after), seq, action) {
-		s.describeSource(ctx, provider, after)
-		if s.published.newest(after.ID, seq) {
-			return after
+		_, tracked := provider.(connectionCacher)
+		connection := s.published.connection(after.ID)
+		if !tracked || connection.matches(after) {
+			s.describeSource(ctx, provider, after)
+			if s.published.newest(after.ID, seq) && s.published.connection(after.ID) == connection {
+				return after
+			}
+			after = written
 		}
-		after = written
 	}
-	current, err := s.loadSource(ctx, after.ID)
+	current, currentProvider, err := s.sourceWithConnection(ctx, after.ID)
 	if err != nil {
 		if !errors.Is(err, models.ErrNotFound) {
 			s.log.Warn("failed to reload a source after a newer write", "source_id", after.ID, "error", err)
@@ -147,7 +151,7 @@ func (s *Service) publishUpdate(ctx context.Context, provider Provider, after *m
 		}
 		return after
 	}
-	s.describeSource(ctx, provider, current)
+	s.describeSource(ctx, currentProvider, current)
 	return current
 }
 

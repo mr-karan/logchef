@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -43,6 +44,10 @@ const (
 // Client represents a connection to a ClickHouse database using the native protocol.
 // It provides methods for executing queries and retrieving metadata.
 type Client struct {
+	leaseMu sync.Mutex
+	leases  int
+	retired bool
+
 	conn       driver.Conn // Driver pool; it redials dead connections itself.
 	logger     *slog.Logger
 	queryHooks []QueryHook    // Hooks to execute before/after queries; fixed at construction.
@@ -64,6 +69,8 @@ type Client struct {
 
 // ClientOptions holds configuration for establishing a new ClickHouse client connection.
 type ClientOptions struct {
+	deferMetrics bool
+
 	Host      string         // Hostname or IP address.
 	Database  string         // Target database name.
 	Username  string         // Username for authentication.
@@ -159,6 +166,10 @@ func NewClient(opts ClientOptions, logger *slog.Logger) (*Client, error) {
 		"tls", opts.TLSEnable,
 	)
 
+	if opts.Source != nil {
+		options.DialStrategy = (&managedDial{}).connect
+	}
+
 	conn, err := clickhouse.Open(options)
 	if err != nil {
 		return nil, fmt.Errorf("creating clickhouse connection: %w", err)
@@ -169,7 +180,7 @@ func NewClient(opts ClientOptions, logger *slog.Logger) (*Client, error) {
 	}
 
 	// Execution metrics are recorded once by executeQueryWithHooks.
-	if opts.Source != nil {
+	if opts.Source != nil && !opts.deferMetrics {
 		client.metrics = metrics.NewClickHouseMetrics(opts.Source)
 	}
 

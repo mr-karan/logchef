@@ -119,6 +119,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Replicas open newly added ClickHouse sources and pick up connection edits and deletions for ClickHouse, Loki, and VictoriaLogs without restarting.
 - A background job that fails on its own, for example an alert evaluation
   that hits its timeout, is recorded as failed even when the server begins
   shutting down before the job returns. The run was handed back, so another

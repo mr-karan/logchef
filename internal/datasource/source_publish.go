@@ -30,10 +30,12 @@ func checkCandidate(ctx context.Context, provider Provider, source *models.Sourc
 // applied is skipped: it can only reach the provider after a newer commit,
 // whose state already stands.
 type sourcePublisher struct {
-	mu      sync.Mutex
-	seq     uint64
-	locks   map[models.SourceID]*sync.Mutex
-	applied map[models.SourceID]uint64
+	mu              sync.Mutex
+	seq             uint64
+	locks           map[models.SourceID]*sync.Mutex
+	applied         map[models.SourceID]uint64
+	connections     map[models.SourceID]*sourceConnection
+	failedRefreshes map[models.SourceID]refreshFailure
 	// pending holds the sequence numbers of writes that change the
 	// connection and are neither applied nor rolled back. A later write
 	// that does not reinitialize still has to, when it supersedes one.
@@ -44,10 +46,12 @@ type sourcePublisher struct {
 
 func newSourcePublisher() *sourcePublisher {
 	return &sourcePublisher{
-		locks:   map[models.SourceID]*sync.Mutex{},
-		applied: map[models.SourceID]uint64{},
-		pending: map[models.SourceID]map[uint64]struct{}{},
-		deleted: map[models.SourceID]bool{},
+		locks:           map[models.SourceID]*sync.Mutex{},
+		applied:         map[models.SourceID]uint64{},
+		connections:     map[models.SourceID]*sourceConnection{},
+		failedRefreshes: map[models.SourceID]refreshFailure{},
+		pending:         map[models.SourceID]map[uint64]struct{}{},
+		deleted:         map[models.SourceID]bool{},
 	}
 }
 
@@ -105,6 +109,10 @@ func (p *sourcePublisher) publish(id models.SourceID, seq uint64, action publish
 	l := p.lockFor(id)
 	l.Lock()
 	defer l.Unlock()
+	return p.publishLocked(id, seq, action, apply, evict)
+}
+
+func (p *sourcePublisher) publishLocked(id models.SourceID, seq uint64, action publishAction, apply, evict func()) bool {
 	p.mu.Lock()
 	applied := p.applied[id]
 	superseded := false

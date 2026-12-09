@@ -88,7 +88,7 @@ type StreamFieldsProvider interface {
 }
 
 func (s *Service) StreamFields(ctx context.Context, sourceID models.SourceID) ([]string, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ func (s *Service) StreamFields(ctx context.Context, sourceID models.SourceID) ([
 }
 
 func (s *Service) PrepareWindowedQuery(ctx context.Context, sourceID models.SourceID, req WindowedRequest) (*WindowedPlan, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func (s *Service) PrepareWindowedQuery(ctx context.Context, sourceID models.Sour
 }
 
 func (s *Service) StreamWindowedQuery(ctx context.Context, sourceID models.SourceID, plan *WindowedPlan, emit func(WindowedEvent) error) error {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, provider, err := s.sourceWithConnection(ctx, sourceID)
 	if err != nil {
 		return err
 	}
