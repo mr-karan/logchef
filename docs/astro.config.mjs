@@ -56,7 +56,7 @@ Key areas of the docs:
 
 - Getting Started: install, configure, and understand the architecture.
 - Querying Logs: LogchefQL syntax and aggregations, SQL examples, LogsQL and LogQL queries, time macros, the query interface, and the field sidebar.
-- Features: collections/saved queries, saved views, dashboards, alerting, scheduled reports, AI SQL generation, the ClickHouse schema advisor, user management, service tokens, and declarative provisioning.
+- Features: collections/saved queries, saved views, dashboards, alerting, scheduled reports, AI query generation, the ClickHouse schema advisor, user management, service tokens, and declarative provisioning.
 - Integration: CLI, MCP server (for AI assistants), and schema design guidance.
 - Tutorials: connecting VictoriaLogs and Grafana Loki, ingesting via Vector/OTEL, and a worked NGINX logs example.
 - Operations: database backends (SQLite vs Postgres), reverse proxy and subpath setup, the Prometheus metrics reference, and the audit log.`,
@@ -203,7 +203,7 @@ Key areas of the docs:
             { label: "Dashboard Gallery", link: "/features/dashboard-gallery/" },
             { label: "Alerting", link: "/features/alerting/" },
             { label: "Scheduled Reports", link: "/features/scheduled-reports/" },
-            { label: "AI SQL Generation", link: "/features/ai-sql-generation/" },
+            { label: "AI Query Generation", link: "/features/ai-sql-generation/" },
             { label: "Schema Advisor", link: "/features/schema-advisor/" },
             { label: "User Management", link: "/core/user-management/" },
             { label: "Service Tokens", link: "/features/service-tokens/" },
@@ -264,6 +264,7 @@ Key areas of the docs:
             { label: "Metrics Reference", link: "/operations/metrics/" },
             { label: "Audit Log", link: "/operations/audit-log/" },
             { label: "Contributing", link: "/contributing/setup/" },
+            { label: "Roadmap", link: "/contributing/roadmap/" },
           ],
         },
       ],

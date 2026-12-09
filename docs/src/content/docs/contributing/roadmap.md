@@ -13,8 +13,9 @@ committed direction, not dated promises. Timelines shift as we learn.
 
 - **Grafana Loki as a datasource** (v2.8): LogchefQL compiles to LogQL, with a native LogQL editor, the histogram, field sidebar, live tail, log context, dashboards, alerts, the CLI and MCP. See [Using Grafana Loki with Logchef](/tutorials/loki/).
 - **LogchefQL aggregations** (v2.8): `level=error | count() by service` counts, groups and computes percentiles on ClickHouse and VictoriaLogs, as a table or a chart. See [aggregations](/guide/aggregations/).
-- **Alerting v2** (v2.8): per-group alerts, no-data policies, silences, backtests, and reusable email, webhook, Slack and PagerDuty destinations. See [alerting](/features/alerting/).
-- **Audit log and Query Activity** (v2.8): every query run is recorded with its full text, and Query Activity shows adoption, busy and slow sources, and costly query patterns.
+- **Alerting v2** (v2.8; Alertmanager on `main` / next release): per-group alerts, no-data policies, silences, backtests, multi-replica scheduling via the background job runner, and reusable email, webhook, Slack, PagerDuty, and (next release) Alertmanager destinations. See [alerting](/features/alerting/).
+- **Audit log and Query Activity** (v2.8; transactional fail-closed audit writes on `main` / next release): query runs are recorded with their query text (capped at 8 KiB), configuration and access changes store their audit events transactionally on `main`, and Query Activity shows adoption, busy and slow sources, and costly query patterns.
+- **Scheduled reports, saved views, and schema advisor** (v2.8): email dashboards or saved queries on a schedule, save reusable Explorer column/filter layouts, and get ClickHouse index/column advice from real query shapes.
 - **Dashboards v2** (v2.7): panels run SQL and LogsQL as written and draw the result as stats with comparisons and sparklines, line, area and bar charts, toplists, pies, or tables with rules and formats. Dashboards gain tabs, free panel sizes, per-panel ranges and bucket sizes, thresholds, and built-in time macros. See [dashboards](/features/dashboards/).
 - **Dashboards** (v2.0): grids of panels with a shared time range and auto-refresh. Panels can mix ClickHouse and VictoriaLogs sources.
 - **VictoriaLogs as a first-class datasource** (v2.0): LogchefQL compiles to LogsQL as well as ClickHouse SQL, with a native LogsQL editor and a capability-driven UI that adapts to what each backend supports.
@@ -34,13 +35,11 @@ committed direction, not dated promises. Timelines shift as we learn.
 Near-term direction we're committed to:
 
 - **Explore performance**: virtualized rendering for very large result sets.
-- **Alert-scheduler leader election**: so alerting runs correctly across multiple replicas.
 
 ## Later / exploring
 
 Directions we're interested in but haven't committed to:
 
-- Server-side persistent query history.
 - Additional datasource backends: the provider interface is designed to accommodate them.
 
 ## Get involved

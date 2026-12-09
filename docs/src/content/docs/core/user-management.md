@@ -24,23 +24,24 @@ automatically as a regular member, optionally joining a set of default teams.
 
 ## Sources
 
-A Source in Logchef represents a distinct datasource-backed log scope that users can query independently. Depending on the backend, a source may map to a ClickHouse table or to a VictoriaLogs connection plus optional tenant/scope boundaries.
+A Source in Logchef represents a distinct datasource-backed log scope that users can query independently. Depending on the backend, a source maps to a ClickHouse table, a VictoriaLogs connection with optional tenant and scope boundaries, or a Grafana Loki tenant with a default stream selector.
 
-### Key Aspects of Sources
+### Key aspects of sources
 
 - Each Source belongs to a specific datasource backend
 - ClickHouse sources map to a specific `database.table`
 - VictoriaLogs sources map to a base URL plus optional tenant and scope configuration
+- Grafana Loki sources map to a base URL, optional tenant or pipe-separated tenant list (`X-Scope-OrgID`), default stream selector, and parser; a Loki source grants linked teams read access to every tenant configured on that source
 - Sources can represent different applications, services, or environments
 - Sources have their own schema and configuration
 - Access to Sources is controlled through Team assignments
 
-### Example Sources
+### Example sources
 
 ```
 app-production-logs   → Production application logs in ClickHouse
 nginx-access-logs     → Web server access logs in VictoriaLogs
-kubernetes-events     → Cluster events scoped to a specific source
+payments-loki         → Application logs in Grafana Loki
 ```
 
 ## Teams
@@ -93,7 +94,7 @@ This produces a few important guarantees:
 - Joining a collection, directly or through a team it is shared with, never grants
   access to its logs. A team share grants only the collection Member role.
 - Team membership only exposes sources explicitly assigned to that team.
-- Team admins can manage members and source assignments without becoming global admins.
+- Team admins can manage members and link sources they already have access to without becoming global admins. Global admins can link any source.
 - Scoped service tokens can be limited by both action and source access.
 - Teams, memberships, and source assignments can be reconciled from
   [version-controlled provisioning](/getting-started/provisioning/).

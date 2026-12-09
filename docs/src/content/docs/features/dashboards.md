@@ -66,8 +66,8 @@ Each panel picks its own team and source, so a single dashboard can mix panels f
 different backends: a ClickHouse time series next to a VictoriaLogs stat or a
 Loki table. LogchefQL
 compiles to whatever the panel's source speaks, so the same filter works across
-backends. The panel builder offers **ClickHouse SQL** for ClickHouse sources
-**LogsQL** for VictoriaLogs sources and **LogQL** for
+backends. The panel builder offers **ClickHouse SQL** for ClickHouse sources,
+**LogsQL** for VictoriaLogs sources, and **LogQL** for
 [Loki sources](/tutorials/loki/). Selecting ClickHouse SQL starts a
 result query. Existing SQL count panels continue to work.
 
@@ -271,6 +271,7 @@ otherwise. Chips in the panel header show what applies.
 | :--- | :--- |
 | LogchefQL | Always |
 | LogsQL | Always |
+| LogQL | Always (sent as Loki `start` and `end`) |
 | ClickHouse SQL | Only when the text uses `{{__time_filter}}`, or both `{{__from}}` and `{{__to}}` |
 
 A ClickHouse SQL panel without those [time macros](/guide/time-macros/) keeps the
@@ -365,7 +366,7 @@ Open a dashboard and choose **Edit** to enter a direct-manipulation canvas:
   any width from 2 to 12 columns and from 1 to 12 rows tall.
 - **Add a panel**: click an empty grid slot, or the "+ Add panel" tile. This opens
   the **panel builder**, a full-height drawer. Pick the team and source, then
-  write the query in LogchefQL, ClickHouse SQL, or LogsQL, and check it in the
+  write the query in LogchefQL, ClickHouse SQL, LogsQL, or LogQL, and check it in the
   live preview. Choose the panel type and its options:
   - Count mode: a group-by field and chart style for time series, a required
     group-by and the view for breakdowns.

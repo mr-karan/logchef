@@ -14,9 +14,9 @@ Logchef separates configuration into two categories:
 
 **Essential (Bootstrap) Settings** - Required in `config.toml`:
 - Server connection details (port, host)
-- SQLite database path
-- OIDC authentication credentials
-- Admin user emails and API token secrets
+- Metadata database (`sqlite` or `postgres`)
+- Authentication (`[oidc]` or `[auth.local]`)
+- Admin user emails and API token secret
 - Logging configuration
 
 **Runtime Settings** - Managed via Admin Settings UI:
@@ -48,8 +48,13 @@ host = "0.0.0.0"
 # "https://example.com/logchef". See Operations → Reverse Proxy.
 frontend_url = ""
 
-# HTTP server timeout for requests (default: 30s)
-http_server_timeout = "30s"
+# HTTP server timeout for requests (default: 15m). Must exceed preview and
+# export execution ceilings.
+http_server_timeout = "15m"
+
+# Send session cookies only over HTTPS (default: true). Set to false when
+# serving Logchef over plain HTTP, otherwise browsers drop the cookie.
+secure_cookie = true
 
 # Trusted reverse-proxy IPs/CIDRs for client-IP resolution. Empty (default)
 # trusts no proxy — the client IP is the direct connection peer. Set to your
@@ -186,31 +191,39 @@ redirects. It reads at most 16 KiB of the answer.
 Air-gapped servers start and run normally. A failed check writes one debug log
 line and has no effect on the health endpoint.
 
-## Database Configuration
+## Database configuration
 
-SQLite database settings for storing metadata:
+Logchef stores application metadata in SQLite (default) or Postgres. See
+[Database Backends](/operations/database-backends/) for Postgres configuration,
+multi-replica setup, and the UTF-8 encoding requirement.
 
 ```toml
+[database]
+# "sqlite" (default) or "postgres"
+driver = "sqlite"
+
 [sqlite]
-# Path to the SQLite database file
-path = "logchef.db"
+# Path to the SQLite database file (default: "local.db")
+path = "local.db"
 ```
 
 ## Authentication
 
 ### OpenID Connect (OIDC)
 
-Configure your SSO provider (example using Dex):
+Configure your SSO provider (example using Dex). When `[auth.local]` is enabled,
+the `[oidc]` section is optional; once `provider_url` is set, `auth_url`,
+`token_url`, `client_id`, and `redirect_url` are all required.
 
 ```toml
 [oidc]
 # URL of your OIDC provider
 provider_url = "http://dex:5556/dex"
 
-# Authentication endpoint URL (Optional: often discovered via provider_url)
+# Authentication endpoint URL (required when OIDC is configured)
 auth_url = "http://dex:5556/dex/auth"
 
-# Token endpoint URL (Optional: often discovered via provider_url)
+# Token endpoint URL (required when OIDC is configured)
 token_url = "http://dex:5556/dex/token"
 
 # OIDC client credentials
@@ -228,6 +241,10 @@ scopes = ["openid", "email", "profile"]
 # email addresses by other means. Missing/null email_verified is allowed only
 # when this is true; explicit email_verified=false is always rejected.
 skip_email_verified_check = false
+
+# Optional override of accepted ID-token issuers (empty accepts only the
+# issuer from provider_url discovery).
+allowed_issuers = []
 ```
 
 `oidc.skip_email_verified_check` is useful for providers such as Cloudflare Access that do not emit
@@ -518,7 +535,7 @@ Configure application logging:
 level = "info"
 ```
 
-### Query Settings
+### Query settings
 
 Control interactive query limits separately from streaming downloads.
 
@@ -529,7 +546,7 @@ default_preview_limit = 1000
 max_preview_limit = 100000
 max_response_bytes = 67108864
 default_timeout_seconds = 30
-max_timeout_seconds = 120
+max_timeout_seconds = 300
 # Whole-call limit for one MCP tool call. Default 60. Capped by max_timeout_seconds.
 mcp_call_timeout_seconds = 60
 max_concurrent_per_user = 3
@@ -564,8 +581,9 @@ The UI uses preview limits for Run and export limits for Download.
 ### Live tail settings
 
 Controls the `/logs/tail` SSE streams that power the explorer's **Live** toggle.
-ClickHouse sources are polled every `poll_interval`; VictoriaLogs sources stream
-natively. The other settings are admission guardrails shared by both backends.
+ClickHouse and Grafana Loki sources are polled every `poll_interval`;
+VictoriaLogs sources stream natively. The other settings are admission
+guardrails shared by all three backends.
 
 ```toml
 [tail]
@@ -576,6 +594,9 @@ max_global = 20
 # caps any single response, tails included. Clients re-arm on end.
 session_ttl = "14m"
 max_rows_per_sec = 100
+# Trailing window re-scanned on each ClickHouse and Grafana Loki poll to catch
+# late-ingested rows (values <= 0 fall back to 5s on both backends).
+lookback_margin = "5s"
 ```
 
 **Environment variables:** `LOGCHEF_TAIL__MAX_PER_USER=4`, `LOGCHEF_TAIL__SESSION_TTL=20m`
@@ -602,6 +623,15 @@ query_per_user_per_minute = 120    # /logs/query, /logs/histogram, field values
 **Environment variables:** `LOGCHEF_RATE_LIMIT__ENABLED=true`, `LOGCHEF_RATE_LIMIT__AUTH_PER_IP_PER_MINUTE=30`
 
 Rejections return HTTP 429 and increment the `logchef_rate_limit_rejections_total{scope}` metric.
+
+:::caution[Behind a reverse proxy]
+The per-IP limiter keys on the resolved client IP. Behind a reverse proxy, set
+`server.trusted_proxies` to the proxy's exact IP or CIDR and ensure the proxy
+overwrites `server.proxy_header` (default `X-Forwarded-For`). Logchef ignores
+the forwarding header from untrusted peers, preventing callers from spoofing
+their address. Leave per-IP limiting off until trusted-proxy resolution is
+configured; the global auth cap and per-user query limit remain usable.
+:::
 
 ### Public demo read-only mode
 
@@ -685,14 +715,18 @@ max_concurrent_fills = 8
 
 **Environment variables:** `LOGCHEF_DASHBOARD_CACHE__ENABLED=false`, `LOGCHEF_DASHBOARD_CACHE__MAX_TTL=30m`
 
-:::caution[Behind a reverse proxy]
-The per-IP limiter keys on the resolved client IP. Behind a reverse proxy, set
-`server.trusted_proxies` to the proxy's exact IP or CIDR and ensure the proxy
-overwrites `server.proxy_header` (default `X-Forwarded-For`). Logchef ignores
-the forwarding header from untrusted peers, preventing callers from spoofing
-their address. Leave per-IP limiting off until trusted-proxy resolution is
-configured; the global auth cap and per-user query limit remain usable.
-:::
+### Audit log
+
+Bounds the `audit_events` table and controls the `audit` JSON log line. These
+keys live in `config.toml` or `LOGCHEF_AUDIT__*` variables, not in the Admin
+Settings UI. See [Audit Log](/operations/audit-log/#configuration) for details.
+
+```toml
+[audit]
+retention_days = 30
+max_rows = 1000000
+log_events = true
+```
 
 ### Background jobs
 
@@ -738,18 +772,21 @@ The following settings are managed through the web interface at **Administration
 
 ### AI SQL Generation
 
-Configure AI-powered SQL generation through the Admin Settings UI:
+Configure AI-powered query generation through **Administration → System Settings → AI** and the static `[ai]` provider settings in `config.toml`:
 
-**Settings available:**
-- **Enabled**: Enable/disable AI features
-- **Provider**: AI transport to use — `openai` (default) or `bedrock`
-- **Region**: AWS region for the `bedrock` provider (e.g. `us-east-1`); required when `provider = "bedrock"`
+**Settings managed in the Admin Settings UI (seeded from `config.toml` on first boot):**
+- **Enabled**: Enable/disable AI features (default: `true`)
 - **API Key**: OpenAI API key (marked as sensitive, hidden in UI); used by the `openai` provider
-- **Base URL**: OpenAI-compatible API endpoint (default: https://api.openai.com/v1); used by the `openai` provider
-- **Model**: Model name (default for OpenAI: "gpt-6-luna"; a Bedrock model id / inference-profile ARN such as "anthropic.claude-3-5-sonnet-20241022-v2:0" for Bedrock)
-- **Max Tokens**: Maximum tokens to generate (default: 1024)
-- **Temperature**: Generation temperature 0.0-1.0 (default: 0.1)
+- **Base URL**: OpenAI-compatible API endpoint (default: `https://api.openai.com/v1`); used by the `openai` provider
+- **Model**: Model name (default for OpenAI: `"gpt-6-luna"`; a Bedrock model id / inference-profile ARN such as `"anthropic.claude-3-5-sonnet-20241022-v2:0"` for Bedrock)
+- **Max Tokens**: Maximum tokens to generate (default: `1024`)
+- **Temperature**: Generation temperature `0.0`–`1.0` (default: `0.1`)
 - **Reasoning Effort**: `none`, `low`, `medium`, `high`, `xhigh` or `max` for reasoning-capable models (default: empty)
+
+**Static settings read from `config.toml` or environment variables on every start:**
+- **Provider** (`ai.provider`): AI transport to use — `openai` (default) or `bedrock`
+- **Region** (`ai.region`): AWS region for the `bedrock` provider (e.g. `us-east-1`); required when `provider = "bedrock"`
+- **Ask Chef Model** (`ai.ask_chef_model`): Model for Ask Chef; empty disables it
 
 **Supported Providers:**
 - **OpenAI** (`provider = "openai"`): Use default base URL (https://api.openai.com/v1)
@@ -758,13 +795,13 @@ Configure AI-powered SQL generation through the Admin Settings UI:
 - **Local Models**: OpenAI provider pointed at your local OpenAI-compatible server
 - **AWS Bedrock** (`provider = "bedrock"`): Native Bedrock via the unified Converse API. Works across Claude/Llama/Titan/Nova/Mistral. Authenticates through the standard AWS credential chain (environment, shared config, or an IAM role) — no API key is stored in Logchef.
 
-**Optional `config.toml` seeding (first boot only):**
+**Optional `config.toml` seeding (first boot only for UI-managed keys):**
 
 OpenAI (or OpenAI-compatible):
 ```toml
 [ai]
-enabled = false
-provider = "openai"  # default when omitted
+enabled = true  # default: true
+provider = "openai"  # static; default when omitted
 base_url = "https://api.openai.com/v1"
 api_key = ""  # Set via Admin UI after first boot
 model = "gpt-6-luna"
@@ -877,7 +914,7 @@ Ask Chef asks the model for no reasoning (`reasoning_effort = "none"`) and caps
 each answer with `max_completion_tokens`. A model or endpoint that rejects either
 parameter fails every Ask Chef answer with an error.
 
-**Note:** After first boot, changes to `[ai]` section in `config.toml` are ignored, except `ask_chef_model`. Manage settings via the UI.
+**Note:** At startup, stored values in **Administration → System Settings → AI** override `[ai]` keys in `config.toml` and environment variables, falling back to static config for any key not stored in the database. `provider`, `region`, and `ask_chef_model` are static-only and are always read from `config.toml` or environment variables at startup.
 
 ### Alerting
 
@@ -886,7 +923,7 @@ Create reusable notification destinations and select them in each alert rule.
 See [Alerting](/features/alerting/#notification-destinations).
 
 **Settings available:**
-- **Enabled**: Enable/disable alert evaluation and delivery
+- **Enabled**: Enable/disable alert evaluation and delivery (default: `true`)
 - **SMTP Host**: Email server hostname
 - **SMTP Port**: Email server port
 - **SMTP Username**: SMTP auth username (optional)
@@ -904,7 +941,7 @@ See [Alerting](/features/alerting/#notification-destinations).
 **Optional `config.toml` settings for first boot:**
 ```toml
 [alerts]
-enabled = false
+enabled = true  # default: true
 default_lookback = "5m"
 history_limit = 50
 ```
@@ -915,7 +952,7 @@ evaluate rules and deliver notifications. At startup, a stored
 `alerts.enabled` setting takes precedence over the configuration file and
 environment.
 
-Webhook, Slack and PagerDuty requests reject private, loopback, link-local, CGNAT, unspecified, and IPv6 translation (NAT64 local-use, SIIT, 6to4, Teredo) destination addresses by default. Redirects are not followed. Failed delivery history records the HTTP status only, and the server log names the destination and the status, never the response body. `request_timeout` bounds each webhook, Slack, PagerDuty and SMTP request.
+Webhook, Slack, PagerDuty, and Alertmanager requests reject private, loopback, link-local, CGNAT, unspecified, and IPv6 translation (NAT64 local-use, SIIT, 6to4, Teredo) destination addresses by default. Redirects are not followed. Failed deliveries are logged with the destination name and stored on the delivery record. For webhook and authenticated Alertmanager destinations, the error holds the HTTP status only, never the response body. Slack adds its response error code. PagerDuty adds its parsed response message and errors, with the routing key masked. For an unauthenticated Alertmanager destination, the error includes a bounded excerpt of the response body. `request_timeout` bounds each webhook, Slack, PagerDuty, Alertmanager, and SMTP request.
 
 To use an internal receiver, add its exact hostname or IP address to the static configuration and restart Logchef:
 
@@ -1006,7 +1043,7 @@ This example shows the **essential configuration** required to run Logchef. All 
 [server]
 port = 8125
 host = "0.0.0.0"
-http_server_timeout = "30s"
+http_server_timeout = "15m"
 
 [sqlite]
 path = "/data/logchef.db"

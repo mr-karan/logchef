@@ -8,8 +8,8 @@ description: "Choose SQLite or Postgres for Logchef metadata. Configure the defa
 
 Logchef stores its **application metadata** (users, teams, sources, sessions,
 saved queries, collections, alerts, API tokens, settings, export jobs, and query
-shares) in a relational database. (Your **logs** always live in ClickHouse and
-are unaffected by this choice.)
+shares) in a relational database. (Your **logs** always live in ClickHouse,
+VictoriaLogs, or Grafana Loki and are unaffected by this choice.)
 
 Two backends are supported:
 
@@ -56,6 +56,7 @@ The Postgres database must use UTF-8 encoding (`CREATE DATABASE logchef ENCODING
 the official Postgres images default to it). Logchef's text functions, such as
 the name truncation in dashboard lists, count characters only in UTF-8; a
 `SQL_ASCII` database truncates by bytes and can cut a name mid-character.
+Postgres 17 and 18 are tested in CI.
 
 ### Migrations
 
@@ -87,8 +88,9 @@ An evaluation sends nothing itself. It writes its notifications as delivery
 rows in the same transaction as the rule's state, and the `notify.deliver` job
 sends them. Each row is reserved by one replica at a time, and rows for the
 same group go out in order. A replica that stalls or dies after a webhook,
-Slack or PagerDuty request was accepted and before its result was written
-sends that message again once the reservation ends; an email is never sent
+Slack, PagerDuty, or Alertmanager request was accepted and before its result was written
+sends that message again once the reservation ends (Alertmanager skips a firing
+alert whose validity window has already expired); an email is never sent
 twice and is marked `unknown` instead. See
 [Delivery and retries](/features/alerting/#delivery-and-retries).
 
@@ -114,10 +116,14 @@ uses job age only.
 
 ### Source-cache is per-replica
 
-Each replica maintains its own in-memory cache of ClickHouse source connections.
-A source added or edited on one replica is not instantly reflected on the others;
-they pick up the change on their next cache refresh. Plan source changes
-accordingly.
+Each replica caches source connections in memory by source ID (ClickHouse,
+VictoriaLogs, and Grafana Loki), loaded at startup and updated only on the
+replica that handles a source create, edit, or delete request. Other replicas
+do not refresh cached connection settings for an existing source ID, so edited
+connection settings take effect on other replicas only after they restart.
+Newly added VictoriaLogs and Loki sources populate on cache miss when queried
+on another replica; newly added ClickHouse sources also require restarting the
+other replicas. Plan source changes around a rolling restart.
 
 ### Sessions and writes are shared
 

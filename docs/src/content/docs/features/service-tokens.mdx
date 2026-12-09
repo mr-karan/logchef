@@ -11,7 +11,7 @@ and lets you issue **scoped API tokens** for each one. Use them for log
 shippers, CI checks, dashboards, alert pipelines, or any automation that needs
 read or write access without a real person behind it.
 
-A service account never logs in via OIDC. It exists only to own tokens and
+A service account never logs in via OIDC or local password auth. It exists only to own tokens and
 appear as a team member.
 
 ## Concepts
@@ -64,9 +64,9 @@ account** and the picker filters to service principals only.
 |--------|--------|----------|
 | **Read-only** | the `:read` scopes except `audit:read` | Default for log shippers and dashboards |
 | **Logs viewer** | `profile:read`, `sources:read`, `logs:read`, `saved_queries:read`, `collections:read` | Smallest footprint for "just run queries" |
-| **Logs analyst** | Logs viewer + `saved_queries:write`, `collections:write`, `query_shares:*` | Read logs and save/share queries |
-| **Alerts manager** | `alerts:*`, `logs:read`, `sources:read`, `saved_queries:read`, `profile:read` | Manage alert definitions end-to-end |
-| **Source admin** | `sources:*`, `settings:read`, `profile:read` | Provision/update sources |
+| **Logs analyst** | Logs viewer + `saved_queries:write`, `collections:write`, `query_shares:read`, `query_shares:write` | Read logs and save/share queries |
+| **Alerts manager** | `alerts:read`, `alerts:write`, `destinations:read`, `destinations:write`, `logs:read`, `sources:read`, `saved_queries:read`, `profile:read` | Manage alert rules, silences, and notification destinations end-to-end |
+| **Source admin** | `sources:read`, `sources:write`, `settings:read`, `profile:read` | Provision/update sources |
 | **Full access** | `*` | Equivalent to a logged-in session; last resort |
 
 Saved Explorer views have their own scopes: `saved_views:read` to list and
@@ -135,7 +135,7 @@ curl -sS -X POST \
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `401 Invalid or expired token` | Token revoked, expired, or wrong value | Check `Service Tokens` page; reissue if needed |
-| `403 API token does not have the required scope` | Token is missing the scope the route requires | Reissue with the right preset or add specific scopes |
+| `403 API token does not have the required scope <scope>` | Token is missing the named scope that the route requires | Reissue with the right preset or add the named scope |
 | `403 Team membership required` | Service account is not in the team owning the source | **Manage teams** on the account card; add to the team |
 | `404` on `/admin/users/<svc-id>` | Service accounts are managed via the dedicated endpoint | Use `/admin/service-accounts/<id>` |
 | All teams listed for the account but queries still 403 | Token scope does not include `logs:read` | Reissue with Read-only or Logs viewer preset |
