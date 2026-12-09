@@ -15,7 +15,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/mr-karan/logchef/internal/audit"
-	"github.com/mr-karan/logchef/internal/auth"
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
@@ -417,10 +416,7 @@ func userState(email string) func(*testing.T, *auditRouteEnv) string {
 
 func setLocalPassword(t *testing.T, e *auditRouteEnv, u *models.User, password string) {
 	t.Helper()
-	hash, err := auth.HashLocalPassword(password)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := fixturePasswordHash(t, password)
 	if err := e.db.SetUserPasswordHash(context.Background(), u.ID, hash); err != nil {
 		t.Fatal(err)
 	}

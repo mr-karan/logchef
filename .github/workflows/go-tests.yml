@@ -24,12 +24,15 @@ on:
       - 'internal/**/queries.sql'
       - '.github/workflows/go-tests.yml'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
-    # Postgres service so the store conformance suite runs against BOTH backends
-    # (SQLite via temp files, Postgres via this service), on each supported
-    # Postgres major version.
+    # The first lane runs the full suite. The second repeats the packages
+    # that exercise Postgres on the other supported major version.
     strategy:
       fail-fast: false
       matrix:
@@ -53,16 +56,40 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
+        id: go
         with:
           go-version-file: go.mod
-          cache: true
-      - name: Build
-        run: go build ./...
-      - name: Vet
-        run: go vet ./...
-      - name: Test (SQLite + Postgres conformance)
-        # checkptr inside the pure-Go SQLite driver slows -race runs and checks none of our code.
-        run: go test -race -gcflags='modernc.org/...=-d=checkptr=0' -timeout 20m ./...
+          cache: false
+      - name: Restore Go race build cache
+        id: race-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ steps.go.outputs.GOCACHE }}
+            ${{ steps.go.outputs.GOMODCACHE }}
+          key: go-race-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Run race tests
+        shell: bash
+        env:
+          POSTGRES_VERSION: ${{ matrix.postgres }}
+        run: |
+          packages=(./...)
+          if [[ "$POSTGRES_VERSION" == '18-alpine' ]]; then
+            matching_files=$(git grep -l -F -e 'internal/store/postgres/postgrestest' -e 'LOGCHEF_TEST_POSTGRES_DSN' -- '*.go')
+            mapfile -t packages < <(printf '%s\n' "$matching_files" | xargs -d '\n' -n1 dirname | sort -u | sed 's@^@./@')
+            packages+=(./internal/store/storetest)
+          fi
+          printf 'Testing %s\n' "${packages[@]}"
+          # checkptr inside the pure-Go SQLite driver slows -race runs and checks none of our code.
+          go test -count=1 -race -gcflags='modernc.org/...=-d=checkptr=0' -timeout 20m "${packages[@]}"
+      - name: Save Go race build cache
+        if: ${{ matrix.postgres == '17-alpine' && steps.race-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ${{ steps.go.outputs.GOCACHE }}
+            ${{ steps.go.outputs.GOMODCACHE }}
+          key: ${{ steps.race-cache.outputs.cache-primary-key }}
 
   # Dedicated job for the VictoriaLogs provider integration tests. Kept separate
   # from the main `test` job so VL image/startup flakiness can never slow or
@@ -265,6 +292,8 @@ jobs:
           # Pinned: each release can add checks that fail CI with no code change.
           # `just lint` refuses to run with a different local version.
           version: v2.15.0
+      - name: Vet
+        run: go vet ./...
 
   sqlc:
     runs-on: ubuntu-latest

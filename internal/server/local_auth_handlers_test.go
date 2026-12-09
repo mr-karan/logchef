@@ -144,10 +144,7 @@ func TestSessionCookieAttributes(t *testing.T) {
 			s.config.Server.SecureCookie = &secure
 			s.localLoginLimiter = auth.NewLoginRateLimiter(time.Minute, 10, 5)
 			secret := rand.Text()
-			hash, err := auth.HashLocalPassword(secret)
-			if err != nil {
-				t.Fatal(err)
-			}
+			hash := fixturePasswordHash(t, secret)
 			user := &models.User{Email: "local@example.com", FullName: "Local", Role: models.UserRoleMember, Status: models.UserStatusActive,
 				AccountType: models.UserAccountTypeHuman}
 			if err := db.CreateUser(t.Context(), user); err != nil {

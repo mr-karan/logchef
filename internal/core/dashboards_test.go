@@ -66,6 +66,7 @@ func seedTeamWithSource(t *testing.T, db *sqlite.DB, name string, members ...*mo
 // TestCreateDashboardDanglingAndForeignRefs covers B4 (nonexistent / unlinked
 // team+source refs are rejected) and B2 (a non-member is forbidden).
 func TestCreateDashboardDanglingAndForeignRefs(t *testing.T) {
+	t.Parallel()
 	db := newTestDB(t)
 	log := discardLogger()
 	ctx := context.Background()
@@ -114,6 +115,7 @@ func TestCreateDashboardDanglingAndForeignRefs(t *testing.T) {
 // TestUpdateDashboardRejectsForeignTeam covers B2 on the edit path: the creator
 // cannot add a panel targeting a team they do not belong to.
 func TestUpdateDashboardRejectsForeignTeam(t *testing.T) {
+	t.Parallel()
 	db := newTestDB(t)
 	log := discardLogger()
 	ctx := context.Background()
@@ -148,6 +150,7 @@ func TestUpdateDashboardRejectsForeignTeam(t *testing.T) {
 // TestListDashboardsVisibility covers B1: a dashboard is visible to its creator,
 // to members of any referenced team, and to global admins — but not to outsiders.
 func TestListDashboardsVisibility(t *testing.T) {
+	t.Parallel()
 	db := newTestDB(t)
 	log := discardLogger()
 	ctx := context.Background()
@@ -209,6 +212,7 @@ func TestListDashboardsVisibility(t *testing.T) {
 // delete a dashboard how many reports the delete removes (RFC 0008), and
 // tells a viewer who cannot nothing.
 func TestListDashboardsReportCount(t *testing.T) {
+	t.Parallel()
 	db := newTestDB(t)
 	log := discardLogger()
 	ctx := context.Background()
@@ -303,6 +307,7 @@ func decodePanels(t *testing.T, raw json.RawMessage) map[string]decodedPanel {
 // list summary still counts the locked panel, and the STORED blob is never
 // mutated.
 func TestBuildDashboardResponseRedaction(t *testing.T) {
+	t.Parallel()
 	db := newTestDB(t)
 	log := discardLogger()
 	ctx := context.Background()
@@ -425,6 +430,7 @@ func TestBuildDashboardResponseRedaction(t *testing.T) {
 // schema 2 client and as the stub to a schema 1 client; a row with a feature
 // this server does not know is the stub for everyone.
 func TestBuildDashboardResponseSchemas(t *testing.T) {
+	t.Parallel()
 	db := newTestDB(t)
 	log := discardLogger()
 	ctx := context.Background()
@@ -483,6 +489,7 @@ func TestBuildDashboardResponseSchemas(t *testing.T) {
 // refused, and a stored feature the writer did not declare is refused and
 // named. A refused save leaves the row byte for byte as it was.
 func TestUpdateDashboardClientContract(t *testing.T) {
+	t.Parallel()
 	db, dbPath := newTestDBWithPath(t)
 	log := discardLogger()
 	ctx := context.Background()
@@ -573,6 +580,7 @@ func panelBlobV2(teamID models.TeamID, sourceID models.SourceID) json.RawMessage
 // TestDashboardTextBounds covers the name and description bounds in code
 // points: 200 and 2,000 pass, one more fails with a validation error.
 func TestDashboardTextBounds(t *testing.T) {
+	t.Parallel()
 	db := newTestDB(t)
 	log := discardLogger()
 	ctx := context.Background()
@@ -599,6 +607,7 @@ func TestDashboardTextBounds(t *testing.T) {
 // as corrupt with no counts, kept from a team member, and valid rows still
 // come back.
 func TestListDashboardsCorruptRowIsolated(t *testing.T) {
+	t.Parallel()
 	db := newTestDB(t)
 	log := discardLogger()
 	ctx := context.Background()
@@ -674,6 +683,7 @@ func TestListDashboardsCorruptRowIsolated(t *testing.T) {
 // list repair: rows an older writer left stale are repaired before visibility
 // applies, a second backfill writes nothing, and the list never needs a blob.
 func TestListDashboardsRepairsStaleSummaries(t *testing.T) {
+	t.Parallel()
 	db, dbPath := newTestDBWithPath(t)
 	log := discardLogger()
 	ctx := context.Background()
@@ -746,6 +756,7 @@ func openRawSQLite(t *testing.T, dbPath string) *sql.DB {
 // revision is refused, the loaded revision wins once and moves the row on, and
 // a second save from that same revision is a conflict that writes nothing.
 func TestUpdateDashboardRevisions(t *testing.T) {
+	t.Parallel()
 	db := newTestDB(t)
 	log := discardLogger()
 	ctx := context.Background()
@@ -805,6 +816,7 @@ func (s *dashboardListRaceStore) ListDashboardSummaries(ctx context.Context) ([]
 	return s.StoreOps.ListDashboardSummaries(ctx)
 }
 func TestDashboardListConcurrentOldWriter(t *testing.T) {
+	t.Parallel()
 	for _, continuous := range []bool{false, true} {
 		t.Run(fmt.Sprint(continuous), func(t *testing.T) {
 			db, path := newTestDBWithPath(t)

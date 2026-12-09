@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/mr-karan/logchef/internal/auth"
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/core"
@@ -42,16 +44,23 @@ func mkLocalUser(t *testing.T, e *auditRouteEnv, email string, role models.UserR
 	t.Helper()
 	u := mkTestUser(t, e.db, email, role)
 	if password != "" {
-		hash, err := auth.HashLocalPassword(password)
-		if err != nil {
-			t.Fatal(err)
-		}
+		hash := fixturePasswordHash(t, password)
 		if err := e.db.SetUserPasswordHash(context.Background(), u.ID, hash); err != nil {
 			t.Fatal(err)
 		}
 		u.PasswordHash = hash
 	}
 	return u
+}
+
+// fixturePasswordHash seeds accounts for tests that exercise the HTTP routes.
+func fixturePasswordHash(t *testing.T, password string) string {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(hash)
 }
 
 func (e *auditRouteEnv) login(email, password string) auditResp {
@@ -600,10 +609,7 @@ func TestLocalLoginRaceWithReset(t *testing.T) {
 		return racing
 	}))
 	user := mkLocalUser(t, e, "user@example.com", models.UserRoleMember, "old-password-12")
-	newHash, err := auth.HashLocalPassword("new-password-34")
-	if err != nil {
-		t.Fatal(err)
-	}
+	newHash := fixturePasswordHash(t, "new-password-34")
 	racing.arm(func() {
 		if err := e.db.SetUserPasswordHash(context.Background(), user.ID, newHash); err != nil {
 			t.Error(err)
@@ -640,10 +646,7 @@ func TestChangeOwnPasswordRechecksInsideTheTransaction(t *testing.T) {
 		message string
 	}{
 		{"another change committed first", func(t *testing.T, e *auditRouteEnv, user, _ *models.User, _ *http.Cookie) {
-			hash, err := auth.HashLocalPassword("other-password-33")
-			if err != nil {
-				t.Error(err)
-			}
+			hash := fixturePasswordHash(t, "other-password-33")
 			if err := e.db.SetUserPasswordHash(context.Background(), user.ID, hash); err != nil {
 				t.Error(err)
 			}
