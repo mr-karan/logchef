@@ -9,9 +9,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/VictoriaMetrics/metrics"
 
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/config"
@@ -132,6 +135,17 @@ func TestActionRegistry(t *testing.T) {
 	for _, name := range []string{"", "source", "source.frobnicate", "Source.update", "source.update.x", "source.update "} {
 		if _, ok := audit.Lookup(name); ok {
 			t.Errorf("Lookup(%q) accepted an unregistered name", name)
+		}
+	}
+}
+
+func TestHasResource(t *testing.T) {
+	if !audit.HasResource("source") {
+		t.Error("registered source resource was rejected")
+	}
+	for _, name := range []string{"source.update", "unknown"} {
+		if audit.HasResource(name) {
+			t.Errorf("unregistered resource %q was accepted", name)
 		}
 	}
 }
@@ -286,6 +300,83 @@ func TestQueryRecordsTextInFull(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "a = 1 AND b = 2") {
 		t.Error("the log line does not hold the query text")
 	}
+
+	exact := "SELECT * FROM logs -- " + strings.Repeat("x", 8192-len("SELECT * FROM logs -- "))
+	e.Detail = audit.NewFields().Query("query", exact)
+	h.rec.Record(t.Context(), e)
+	if got := decode(t, h.store.events[1].Detail)["query"]; got != exact {
+		t.Error("the 8192-byte query was truncated")
+	}
+}
+
+func TestPayloadCapRetainsFittingFields(t *testing.T) {
+	primary := strings.Repeat("a", 8192)
+	// With the primary field and the truncation marker, a secondary
+	// value of 8143 bytes keeps the encoded event just under 16 KiB.
+	for _, tc := range []struct {
+		name      string
+		secondary string
+		wantKept  bool
+	}{
+		{"fits", strings.Repeat("b", 8143), true},
+		{"overflows", strings.Repeat("b", 8145), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newMemHarness()
+			e := event(audit.QueryRun)
+			e.Detail = audit.NewFields().Query("primary", primary).
+				Query("secondary", tc.secondary).Set("x", 0).Set("discard", true)
+			h.rec.Record(t.Context(), e)
+
+			ev := h.store.events[0]
+			if size := len(ev.Changes) + len(ev.Detail); size > 16*1024 {
+				t.Errorf("encoded payload is %d bytes, over 16 KiB", size)
+			}
+			detail := decode(t, ev.Detail)
+			if detail["primary"] != primary || detail["truncated"] != true {
+				t.Error("expected the first field intact and a truncation marker")
+			}
+			if got, kept := detail["secondary"]; kept != tc.wantKept || (kept && got != tc.secondary) {
+				t.Errorf("secondary present = %v, want %v with the full value when present", kept, tc.wantKept)
+			}
+			for _, key := range []string{"x", "discard"} {
+				if _, kept := detail[key]; kept {
+					t.Errorf("field %q survived after the payload reached its cap", key)
+				}
+			}
+		})
+	}
+}
+
+func TestRecorderCountsRedactionsAndKeepsEvent(t *testing.T) {
+	counter := metrics.GetOrCreateCounter("logchef_audit_redactions_total")
+	before := counter.Get()
+	h := newMemHarness()
+	e := event(audit.SourceUpdate)
+	e.Detail = audit.NewFields().
+		Set("authorization", "synthetic").
+		Set("endpoint", "https://docs.example.com/path").
+		Set("latency", math.Inf(1)).
+		Set("name", "logs")
+	h.rec.Record(t.Context(), e)
+
+	if got := counter.Get() - before; got != 3 {
+		t.Errorf("redactions counter increased by %d, want 3", got)
+	}
+	if len(h.store.events) != 1 {
+		t.Fatalf("stored %d events, want 1", len(h.store.events))
+	}
+	got := decode(t, h.store.events[0].Detail)
+	for key, want := range map[string]string{
+		"authorization": "[redacted]",
+		"endpoint":      "https://docs.example.com",
+		"latency":       "[redacted]",
+		"name":          "logs",
+	} {
+		if got[key] != want {
+			t.Errorf("detail[%q] = %v, want %q", key, got[key], want)
+		}
+	}
 }
 
 func TestPayloadCapSetsTruncated(t *testing.T) {
@@ -403,6 +494,81 @@ func TestRecordLogLineCarriesTheEnvelope(t *testing.T) {
 	quiet.Record(context.Background(), event(audit.SourceUpdate))
 	if lines := auditLines(t, buf); len(lines) != 0 {
 		t.Errorf("log_events false wrote %v", lines)
+	}
+}
+
+func TestUserAgentFitsByteLimitWithoutSplittingRunes(t *testing.T) {
+	exact := strings.Repeat("a", 252) + "🙂"
+	split := strings.Repeat("a", 253)
+	for _, tc := range []struct {
+		name, agent, want string
+	}{
+		{"exact fit", exact, exact},
+		{"rune ends at limit", exact + "x", exact},
+		{"rune crosses limit", split + "🙂x", split},
+		// Header bytes need not be UTF-8: no rune starts in the first 256
+		// bytes, so nothing fits.
+		{"malformed UTF-8", strings.Repeat("\x80", 257), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newMemHarness()
+			e := event(audit.SourceUpdate)
+			e.Request.UserAgent = tc.agent
+			h.rec.Record(t.Context(), e)
+			if got := h.store.events[0].UserAgent; got != tc.want {
+				t.Errorf("stored agent suffix %q at %d bytes, want suffix %q at %d bytes",
+					strings.TrimPrefix(got, strings.Repeat("a", 252)), len(got),
+					strings.TrimPrefix(tc.want, strings.Repeat("a", 252)), len(tc.want))
+			}
+		})
+	}
+}
+
+// A user-supplied string longer than the cap with no rune start in it is
+// cut to the marker alone rather than sliced at a negative index.
+func TestMalformedUTF8StringTruncatesToMarker(t *testing.T) {
+	h := newMemHarness()
+	e := event(audit.DashboardUpdate)
+	e.Detail = audit.NewFields().Set("label", strings.Repeat("\x80", 1025))
+	h.rec.Record(t.Context(), e)
+	if len(h.store.events) != 1 {
+		t.Fatalf("stored %d events, want 1", len(h.store.events))
+	}
+	if got := decode(t, h.store.events[0].Detail)["label"]; got != "..." {
+		t.Errorf("detail.label = %q, want %q", got, "...")
+	}
+}
+
+func TestRecordLimitedLogsWithoutStoring(t *testing.T) {
+	h := newMemHarness()
+	e := event(audit.SessionLogin)
+	e.Outcome = models.AuditOutcomeFailure
+	h.rec.RecordLimited(t.Context(), e)
+	if len(h.store.events) != 0 {
+		t.Errorf("stored %d rate-limited events, want none", len(h.store.events))
+	}
+	lines := auditLines(t, h.logs)
+	if len(lines) != 1 || lines[0]["action"] != "session.login" || lines[0]["stored"] != false {
+		t.Errorf("audit lines = %v, want one unstored login event", lines)
+	}
+}
+
+func TestFieldsCloneKeepsSnapshot(t *testing.T) {
+	var absent *audit.Fields
+	if got := absent.Clone(); got != nil {
+		t.Error("cloning absent fields returned a snapshot")
+	}
+	fields := audit.NewFields().Set("name", "original")
+	snapshot := fields.Clone()
+	fields.Set("name", "updated").Set("later", true)
+
+	h := newMemHarness()
+	e := event(audit.SourceUpdate)
+	e.Detail = snapshot
+	h.rec.Record(t.Context(), e)
+	detail := decode(t, h.store.events[0].Detail)
+	if len(detail) != 1 || detail["name"] != "original" {
+		t.Errorf("snapshot = %v, want only the original name", detail)
 	}
 }
 
