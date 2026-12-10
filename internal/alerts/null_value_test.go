@@ -40,3 +40,30 @@ func TestNullValueIsNoSample(t *testing.T) {
 		t.Error("an empty string value in ClickHouse SQL is no error, want one")
 	}
 }
+
+func TestSamplesRejectRowsWithoutColumns(t *testing.T) {
+	result := &models.QueryResult{Logs: []map[string]any{{"value": 1}}}
+	if samples, err := SamplesFromResult(result, nil, models.QueryLanguageClickHouseSQL); err == nil || len(samples) != 0 {
+		t.Errorf("samples = %v, err = %v, want a missing columns error", samples, err)
+	}
+}
+
+func TestVictoriaLogsDistinguishesNoSampleFromNumericText(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want int
+	}{
+		{"", 0},
+		{"NaN", 0},
+		{"1.2", 1},
+	} {
+		result := &models.QueryResult{
+			Columns: []models.ColumnInfo{{Name: "value"}},
+			Logs:    []map[string]any{{"value": tc.text}},
+		}
+		samples, err := SamplesFromResult(result, nil, models.QueryLanguageLogsQL)
+		if err != nil || len(samples) != tc.want {
+			t.Errorf("value %q gave %d samples, %v, want %d samples", tc.text, len(samples), err, tc.want)
+		}
+	}
+}

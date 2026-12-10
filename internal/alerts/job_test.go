@@ -338,3 +338,11 @@ func TestEvaluationWindowEndsAtTheDueOccurrence(t *testing.T) {
 		t.Errorf("evaluation window ends at %v, want the due occurrence %v", got, job.At)
 	}
 }
+
+func TestEvaluationTimeoutLeavesTimeAfterTheQueryDeadline(t *testing.T) {
+	queryTimeout := time.Duration(models.DefaultQueryTimeoutSeconds) * time.Second
+	timeout := (&Manager{}).EvaluationKind().Timeout
+	if timeout <= queryTimeout || timeout > queryTimeout+time.Minute {
+		t.Errorf("evaluation timeout = %s, want more than %s and at most one minute of headroom", timeout, queryTimeout)
+	}
+}

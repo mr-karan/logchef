@@ -625,3 +625,29 @@ func TestManualResolveRollsBackWithItsRecordHook(t *testing.T) {
 		t.Errorf("the resolve enqueued %d notifications and kicked %d times, want 2 and a kick", len(sent), kicks.kicks.Load())
 	}
 }
+
+func TestSamplesAcceptExactlyOneHundredGroups(t *testing.T) {
+	var rows []map[string]any
+	for i := range 100 {
+		rows = append(rows, row(fmt.Sprintf("service-%d", i), i))
+	}
+	samples, err := SamplesFromResult(groupedResult(rows...), []string{"service"}, models.QueryLanguageClickHouseSQL)
+	if err != nil || len(samples) != 100 {
+		t.Fatalf("got %d groups, %v, want all 100 groups", len(samples), err)
+	}
+}
+
+func TestGroupedSamplesUseNamedValueAndKeep512ByteKey(t *testing.T) {
+	group := strings.Repeat("x", 508)
+	result := &models.QueryResult{
+		Columns: []models.ColumnInfo{{Name: "service"}, {Name: "other"}, {Name: "value"}},
+		Logs:    []map[string]any{{"service": group, "other": 2, "value": 9}},
+	}
+	got, err := SamplesFromResult(result, []string{"service"}, models.QueryLanguageClickHouseSQL)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("samples = %v, %v, want one group", got, err)
+	}
+	if got[0].Value != 9 || got[0].GroupKey != `["`+group+`"]` {
+		t.Errorf("group value = %g, key length = %d, want value 9 and a 512-byte JSON key", got[0].Value, len(got[0].GroupKey))
+	}
+}

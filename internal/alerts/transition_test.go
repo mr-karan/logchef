@@ -175,8 +175,8 @@ func TestTransitionPolicyTable(t *testing.T) {
 // empty key, nothing is forgotten.
 func TestTransitionForget(t *testing.T) {
 	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
-	stale := now.Add(-ForgetAfter)
-	fresh := now.Add(-ForgetAfter + time.Second)
+	stale := now.Add(-24 * time.Hour)
+	fresh := stale.Add(time.Second)
 	rule := func(policy models.AlertNoDataPolicy) Rule {
 		return Rule{Operator: models.AlertThresholdGreaterThan, Threshold: 10, NoData: policy, Grouped: true}
 	}

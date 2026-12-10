@@ -302,3 +302,14 @@ func TestSilenceHoldsBackMovedEpisode(t *testing.T) {
 	wantSent(t, "after the silence", f.evalAt(t, at.Add(11*time.Minute), groupedResult()), "no_data checkout")
 	wantSent(t, "the tick after", f.evalAt(t, at.Add(12*time.Minute), groupedResult()))
 }
+
+func TestParseClockRejectsClockOverflow(t *testing.T) {
+	if h, m, err := ParseClock("23:59"); err != nil || h != 23 || m != 59 {
+		t.Errorf("23:59 = %d:%d, %v, want the last valid minute", h, m, err)
+	}
+	for _, input := range []string{"24:00", "23:60"} {
+		if _, _, err := ParseClock(input); err == nil {
+			t.Errorf("ParseClock(%q) accepted a time outside the clock", input)
+		}
+	}
+}
