@@ -6,6 +6,8 @@ head:
 description: Query ClickHouse, VictoriaLogs, and Grafana Loki logs from the terminal with the Logchef CLI, built for scripting and quick investigations.
 ---
 
+import AgentSetupPrompt from '../../../components/AgentSetupPrompt.astro';
+
 A Rust CLI for querying logs from the terminal. Supports LogchefQL across supported sources, raw native queries (SQL for ClickHouse, LogsQL for VictoriaLogs, LogQL for Grafana Loki), syntax highlighting (via [tailspin](https://github.com/bensadeh/tailspin)), multi-context management (dev/staging/prod), and browser sign-in through Logchef OAuth.
 
 ## Quick Start
@@ -44,6 +46,12 @@ In the Logchef web UI, click the terminal icon (next to the share button) in the
 :::
 
 ## Installation
+
+### Set up with your agent
+
+Paste this prompt into a coding agent such as Claude Code, Codex, or Cursor.
+
+<AgentSetupPrompt />
 
 ### Pre-built Binaries (Recommended)
 
