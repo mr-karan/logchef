@@ -1,8 +1,11 @@
 {{- if .Values.clickhouse.enabled }}
 {{- $schemaName := include "logchef.suffixedName" (dict "name" (include "logchef.fullname" .) "suffix" "-clickhouse-schema") }}
 {{- $jobRev := .Values.clickhouse.schemaJobRevision | default "1" | toString }}
-{{- $sqlHash := .Values.clickhouse.initSql | sha256sum | trunc 8 }}
+{{- $initSql := include "logchef.clickhouseInitSql" . }}
+{{- $sqlHash := $initSql | sha256sum | trunc 8 }}
 {{- $jobName := include "logchef.suffixedName" (dict "name" (include "logchef.fullname" .) "suffix" (printf "-ch-schema-%s-%s" $jobRev $sqlHash)) }}
+{{- $chAuth := .Values.clickhouse.auth | default dict }}
+{{- $chAuthSecret := $chAuth.existingSecret | default "" }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -16,7 +19,7 @@ metadata:
   {{- end }}
 data:
   01-logchef.sql: |
-{{ .Values.clickhouse.initSql | nindent 4 }}
+{{ $initSql | nindent 4 }}
 ---
 # Regular Job (not a Helm hook). Bump clickhouse.schemaJobRevision to re-run after a failure.
 apiVersion: batch/v1
@@ -56,6 +59,18 @@ spec:
           env:
             - name: CH_HOST
               value: {{ include "logchef.clickhouseServiceName" . | quote }}
+            {{- if $chAuthSecret }}
+            - name: CLICKHOUSE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chAuthSecret | quote }}
+                  key: {{ $chAuth.userKey | default "clickhouse-user" | quote }}
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chAuthSecret | quote }}
+                  key: {{ $chAuth.passwordKey | default "clickhouse-password" | quote }}
+            {{- end }}
           command:
             - /bin/bash
             - -ec
@@ -79,6 +94,17 @@ spec:
               echo "======================="
 
               # clickhouse-client is in the server image; --multiquery runs the full file.
+              {{- if $chAuthSecret }}
+              clickhouse-client \
+                --host "${CH_HOST}" \
+                --port 9000 \
+                --user "${CLICKHOUSE_USER}" \
+                --password "${CLICKHOUSE_PASSWORD}" \
+                --multiquery \
+                --queries-file /sql/01-logchef.sql
+
+              EXISTS="$(clickhouse-client --host "${CH_HOST}" --port 9000 --user "${CLICKHOUSE_USER}" --password "${CLICKHOUSE_PASSWORD}" --query "EXISTS TABLE default.logs")"
+              {{- else }}
               clickhouse-client \
                 --host "${CH_HOST}" \
                 --port 9000 \
@@ -87,6 +113,7 @@ spec:
                 --queries-file /sql/01-logchef.sql
 
               EXISTS="$(wget -q -O- "http://${CH_HOST}:8123/?query=EXISTS%20TABLE%20default.logs")"
+              {{- end }}
               echo "EXISTS TABLE default.logs => ${EXISTS}"
               if [ "${EXISTS}" != "1" ]; then
                 echo "Schema apply failed: default.logs still missing" >&2

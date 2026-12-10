@@ -1,0 +1,147 @@
+{{- if (.Values.vector | default dict).enabled }}
+{{- $persistence := .Values.vector.persistence | default dict }}
+{{- $persistEnabled := $persistence.enabled | default false }}
+{{- $rwx := has "ReadWriteMany" ($persistence.accessModes | default list) }}
+{{- if and $persistEnabled (not $rwx) (gt (int (.Values.vector.replicaCount | default 1)) 1) }}
+{{- fail "Multiple Vector replicas with vector.persistence.enabled=true require a ReadWriteMany volume (or set vector.persistence.enabled=false)." }}
+{{- end }}
+{{- $chAuth := .Values.clickhouse.auth | default dict }}
+{{- $chAuthSecret := $chAuth.existingSecret | default "" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "logchef.vectorServiceName" . }}
+  labels:
+    {{- include "logchef.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vector
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.vector.replicaCount | default 1 }}
+  strategy:
+    type: {{ ternary "Recreate" "RollingUpdate" $persistEnabled }}
+  selector:
+    matchLabels:
+      {{- include "logchef.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: vector
+  template:
+    metadata:
+      labels:
+        {{- include "logchef.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: vector
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/vector-configmap.yaml") . | sha256sum }}
+        {{- with .Values.commonAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "logchef.serviceAccountName" . }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.vector.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: vector
+          image: "{{ .Values.vector.image.repository }}:{{ .Values.vector.image.tag }}"
+          imagePullPolicy: {{ .Values.vector.image.pullPolicy | default "IfNotPresent" }}
+          args:
+            - "-c"
+            - "/etc/vector/vector.toml"
+          env:
+            - name: VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION
+              value: "true"
+            {{- if $chAuthSecret }}
+            - name: CLICKHOUSE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chAuthSecret | quote }}
+                  key: {{ $chAuth.userKey | default "clickhouse-user" | quote }}
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chAuthSecret | quote }}
+                  key: {{ $chAuth.passwordKey | default "clickhouse-password" | quote }}
+            {{- else }}
+            - name: CLICKHOUSE_USER
+              value: "default"
+            - name: CLICKHOUSE_PASSWORD
+              value: ""
+            {{- end }}
+            {{- with .Values.vector.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+              protocol: TCP
+            - name: otlp-http
+              containerPort: 4318
+              protocol: TCP
+            - name: http-json
+              containerPort: 8080
+              protocol: TCP
+            - name: syslog-tcp
+              containerPort: 5514
+              protocol: TCP
+            - name: syslog-udp
+              containerPort: 5514
+              protocol: UDP
+          volumeMounts:
+            - name: config
+              mountPath: /etc/vector/vector.toml
+              subPath: vector.toml
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/vector
+          livenessProbe:
+            exec:
+              command:
+                - /usr/bin/bash
+                - -c
+                - "exec 3<>/dev/tcp/127.0.0.1/8686 && printf 'GET /health HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - /usr/bin/bash
+                - -c
+                - "exec 3<>/dev/tcp/127.0.0.1/8686 && printf 'GET /health HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.vector.resources | nindent 12 }}
+          {{- with .Values.vector.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "logchef.vectorServiceName" . }}-config
+        - name: data
+          {{- if (.Values.vector.persistence | default dict).enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "logchef.vectorServiceName" . }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+{{- end }}

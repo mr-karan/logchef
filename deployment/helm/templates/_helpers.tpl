@@ -160,6 +160,58 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- .Values.clickhouse.name | default (include "logchef.suffixedName" (dict "name" (include "logchef.fullname" .) "suffix" "" "maxLength" 52)) -}}
 {{- end }}
 
+{{- define "logchef.clickhouseMode" -}}
+{{- .Values.clickhouse.mode | default "operator" -}}
+{{- end }}
+
+{{- define "logchef.vectorServiceName" -}}
+{{- include "logchef.suffixedName" (dict "name" (include "logchef.fullname" .) "suffix" "-vector") }}
+{{- end }}
+
+{{- define "logchef.clickhouseOtelInitSql" -}}
+{{- $ttl := int (.Values.clickhouse.ttlDays | default 30) -}}
+CREATE DATABASE IF NOT EXISTS default;
+
+CREATE TABLE IF NOT EXISTS default.logs
+(
+    timestamp DateTime64(3) CODEC(DoubleDelta, LZ4),
+    trace_id String CODEC(ZSTD(1)),
+    span_id String CODEC(ZSTD(1)),
+    trace_flags UInt32 CODEC(ZSTD(1)),
+    severity_text LowCardinality(String) CODEC(ZSTD(1)),
+    severity_number Int32 CODEC(ZSTD(1)),
+    service_name LowCardinality(String) CODEC(ZSTD(1)),
+    namespace LowCardinality(String) CODEC(ZSTD(1)),
+    body String CODEC(ZSTD(1)),
+    log_attributes Map(LowCardinality(String), String) CODEC(ZSTD(1)),
+
+    INDEX idx_trace_id trace_id TYPE bloom_filter(0.001) GRANULARITY 1,
+    INDEX idx_severity_text severity_text TYPE set(100) GRANULARITY 4,
+    INDEX idx_log_attributes_keys mapKeys(log_attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
+    INDEX idx_log_attributes_values mapValues(log_attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
+    INDEX idx_body body TYPE text(tokenizer = splitByNonAlpha)
+)
+ENGINE = MergeTree()
+PARTITION BY toDate(timestamp)
+ORDER BY (namespace, service_name, timestamp)
+TTL toDateTime(timestamp) + INTERVAL {{ $ttl }} DAY
+SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1;
+{{- end }}
+
+{{- define "logchef.clickhouseInitSql" -}}
+{{- $mode := include "logchef.clickhouseMode" . -}}
+{{- $sql := .Values.clickhouse.initSql | default "" -}}
+{{- if eq $mode "standalone" -}}
+{{- if or (eq (trim $sql) "") (and (contains "CREATE TABLE IF NOT EXISTS default.logs" $sql) (not (contains "trace_id" $sql))) -}}
+{{- include "logchef.clickhouseOtelInitSql" . -}}
+{{- else -}}
+{{- $sql -}}
+{{- end -}}
+{{- else -}}
+{{- $sql -}}
+{{- end -}}
+{{- end }}
+
 {{- /* TOML inline tables preserve arbitrary nested configuration maps. */ -}}
 {{- define "logchef.tomlValue" -}}
 {{- if kindIs "map" . -}}

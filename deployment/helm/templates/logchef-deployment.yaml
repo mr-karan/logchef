@@ -7,6 +7,18 @@
 {{- if and $singleNodeVolume (gt (int .Values.logchef.replicaCount) 1) }}
 {{- fail "Multiple Logchef replicas require logchef.persistence.enabled=false or a ReadWriteMany volume." }}
 {{- end }}
+{{- $localCfg := ((.Values.logchef.config.auth | default dict).local | default dict) }}
+{{- if and ($localCfg.enabled | default false) (not ((.Values.logchef.localAuth | default dict).existingSecret | default "")) (not ($localCfg.admin_password | default "")) }}
+{{- $hasEnvPass := false }}
+{{- range .Values.logchef.extraEnv }}
+{{- if eq .name "LOGCHEF_AUTH__LOCAL__ADMIN_PASSWORD" }}
+{{- $hasEnvPass = true }}
+{{- end }}
+{{- end }}
+{{- if not $hasEnvPass }}
+{{- fail "logchef.config.auth.local.enabled requires logchef.localAuth.existingSecret (or LOGCHEF_AUTH__LOCAL__ADMIN_PASSWORD in logchef.extraEnv)." }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -38,6 +50,9 @@ spec:
         app.kubernetes.io/component: logchef
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/logchef-config-secret.yaml") . | sha256sum }}
+        {{- if (.Values.logchef.provisioning | default dict).enabled }}
+        checksum/provisioning: {{ include (print $.Template.BasePath "/logchef-provisioning-cm.yaml") . | sha256sum }}
+        {{- end }}
         {{- with .Values.commonAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -92,12 +107,30 @@ spec:
           imagePullPolicy: {{ .Values.logchef.image.pullPolicy }}
           {{- $aiCfg := .Values.logchef.config.ai | default dict }}
           {{- $aiSecret := .Values.logchef.ai.existingSecret | default "" }}
+          {{- $localAuth := .Values.logchef.localAuth | default dict }}
+          {{- $localAuthSecret := $localAuth.existingSecret | default "" }}
+          {{- $chAuth := .Values.clickhouse.auth | default dict }}
+          {{- $chAuthSecret := $chAuth.existingSecret | default "" }}
           env:
             - name: LOGCHEF_AUTH__API_TOKEN_SECRET
               valueFrom:
                 secretKeyRef:
                   name: {{ include "logchef.apiTokenSecretName" . | quote }}
                   key: {{ include "logchef.apiTokenSecretKey" . | quote }}
+            {{- if $localAuthSecret }}
+            - name: LOGCHEF_AUTH__LOCAL__ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $localAuthSecret | quote }}
+                  key: {{ $localAuth.adminPasswordKey | default "admin-password" | quote }}
+            {{- end }}
+            {{- if $chAuthSecret }}
+            - name: LOGCHEF_CH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chAuthSecret | quote }}
+                  key: {{ $chAuth.passwordKey | default "clickhouse-password" | quote }}
+            {{- end }}
             {{- if .Values.logchef.oidc.existingSecret }}
             - name: LOGCHEF_OIDC__CLIENT_SECRET
               valueFrom:
@@ -144,6 +177,12 @@ spec:
               mountPath: /etc/logchef/config.toml
               subPath: config.toml
               readOnly: true
+            {{- if (.Values.logchef.provisioning | default dict).enabled }}
+            - name: provisioning
+              mountPath: /etc/logchef/provisioning.toml
+              subPath: provisioning.toml
+              readOnly: true
+            {{- end }}
             - name: data
               mountPath: /data
           livenessProbe:
@@ -172,6 +211,11 @@ spec:
         - name: config
           secret:
             secretName: {{ .Values.logchef.existingSecret | default (printf "%s-config" (include "logchef.logchefServiceName" .)) | quote }}
+        {{- if (.Values.logchef.provisioning | default dict).enabled }}
+        - name: provisioning
+          configMap:
+            name: {{ (.Values.logchef.provisioning.existingConfigMap | default "") | default (printf "%s-provisioning" (include "logchef.logchefServiceName" .)) | quote }}
+        {{- end }}
         - name: data
           {{- if .Values.logchef.persistence.enabled }}
           persistentVolumeClaim:

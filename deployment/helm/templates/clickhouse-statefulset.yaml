@@ -1,0 +1,134 @@
+{{- if and .Values.clickhouse.enabled (eq (include "logchef.clickhouseMode" .) "standalone") }}
+{{- $chAuth := .Values.clickhouse.auth | default dict }}
+{{- $chAuthSecret := $chAuth.existingSecret | default "" }}
+{{- if not $chAuthSecret }}
+{{- fail "clickhouse.mode=standalone requires clickhouse.auth.existingSecret (a Secret containing clickhouse-user and clickhouse-password)." }}
+{{- end }}
+{{- $configName := include "logchef.suffixedName" (dict "name" (include "logchef.fullname" .) "suffix" "-clickhouse-config") }}
+{{- $schemaName := include "logchef.suffixedName" (dict "name" (include "logchef.fullname" .) "suffix" "-clickhouse-schema") }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "logchef.clickhouseName" . }}
+  labels:
+    {{- include "logchef.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clickhouse
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  serviceName: {{ include "logchef.clickhouseServiceName" . }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "logchef.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: clickhouse
+  template:
+    metadata:
+      labels:
+        {{- include "logchef.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: clickhouse
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/clickhouse-configmap.yaml") . | sha256sum }}
+        {{- with .Values.commonAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "logchef.serviceAccountName" . }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: clickhouse
+          image: {{ .Values.clickhouse.image | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: CLICKHOUSE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chAuthSecret | quote }}
+                  key: {{ $chAuth.userKey | default "clickhouse-user" | quote }}
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chAuthSecret | quote }}
+                  key: {{ $chAuth.passwordKey | default "clickhouse-password" | quote }}
+            - name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT
+              value: "1"
+            - name: CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 8123
+              protocol: TCP
+            - name: tcp
+              containerPort: 9000
+              protocol: TCP
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/clickhouse
+            - name: config
+              mountPath: /etc/clickhouse-server/config.d/logchef.xml
+              subPath: config.xml
+              readOnly: true
+            - name: config
+              mountPath: /etc/clickhouse-server/users.d/logchef-profile.xml
+              subPath: users-profile.xml
+              readOnly: true
+            - name: initdb
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.clickhouse.resources | nindent 12 }}
+          securityContext:
+            capabilities:
+              add:
+                - SYS_NICE
+                - IPC_LOCK
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $configName }}
+        - name: initdb
+          configMap:
+            name: {{ $schemaName }}
+            defaultMode: 0555
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          {{- toYaml .Values.clickhouse.storage.accessModes | nindent 10 }}
+        {{- with .Values.clickhouse.storage.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.clickhouse.storage.size | quote }}
+{{- end }}

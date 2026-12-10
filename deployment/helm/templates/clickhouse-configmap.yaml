@@ -1,0 +1,16 @@
+{{- if and .Values.clickhouse.enabled (eq (include "logchef.clickhouseMode" .) "standalone") }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "logchef.suffixedName" (dict "name" (include "logchef.fullname" .) "suffix" "-clickhouse-config") }}
+  labels:
+    {{- include "logchef.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clickhouse
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  config.xml: |{{- .Files.Get "files/clickhouse/config.xml" | nindent 4 }}
+  users-profile.xml: |{{- .Files.Get "files/clickhouse/users-profile.xml" | nindent 4 }}
+{{- end }}

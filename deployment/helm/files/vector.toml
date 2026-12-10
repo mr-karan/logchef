@@ -1,0 +1,318 @@
+data_dir = "/var/lib/vector"
+
+[api]
+enabled = true
+address = "127.0.0.1:8686"
+
+# --- Sources -----------------------------------------------------------------
+
+[sources.otlp]
+type = "opentelemetry"
+grpc.address = "0.0.0.0:4317"
+http.address = "0.0.0.0:4318"
+
+[sources.http_json]
+type = "http_server"
+address = "0.0.0.0:8080"
+path = "/logs"
+method = "POST"
+framing.method = "newline_delimited"
+decoding.codec = "json"
+
+[sources.syslog_tcp]
+type = "syslog"
+address = "0.0.0.0:5514"
+mode = "tcp"
+
+[sources.syslog_udp]
+type = "syslog"
+address = "0.0.0.0:5514"
+mode = "udp"
+
+# --- Transforms (normalize to Logchef's 10-column OTEL schema) ---------------
+
+[transforms.remap_otlp]
+type = "remap"
+inputs = ["otlp.logs"]
+source = '''
+  ts = now()
+  if is_timestamp(.timestamp) && (to_unix_timestamp(.timestamp) ?? 0) > 0 {
+    ts = .timestamp
+  } else if is_timestamp(.observed_timestamp) && (to_unix_timestamp(.observed_timestamp) ?? 0) > 0 {
+    ts = .observed_timestamp
+  }
+
+  body = if is_string(.message) {
+    .message
+  } else if is_null(.message) {
+    ""
+  } else {
+    encode_json(.message)
+  }
+
+  res = object(.resources) ?? {}
+  attrs = object(.attributes) ?? {}
+
+  service_name = string(res."service.name") ?? string(res.service.name) ?? "unknown"
+  namespace = string(res."service.namespace") ?? string(res."k8s.namespace.name") ?? string(res.service.namespace) ?? "default"
+
+  sev_num = to_int(.severity_number) ?? 0
+  sev_txt = upcase(string(.severity_text) ?? "")
+  if sev_txt == "" && sev_num > 0 {
+    sev_txt = if sev_num <= 4 { "TRACE" } else if sev_num <= 8 { "DEBUG" } else if sev_num <= 12 { "INFO" } else if sev_num <= 16 { "WARN" } else if sev_num <= 20 { "ERROR" } else { "FATAL" }
+  }
+  if sev_txt == "" { sev_txt = "INFO" }
+  if sev_num == 0 {
+    sev_num = if sev_txt == "TRACE" { 1 } else if sev_txt == "DEBUG" { 5 } else if sev_txt == "WARN" || sev_txt == "WARNING" { 13 } else if sev_txt == "ERROR" || sev_txt == "ERR" { 17 } else if sev_txt == "FATAL" || sev_txt == "CRITICAL" { 21 } else { 9 }
+  }
+
+  # Flatten nested resource and log attributes with "." separator; JSON-encode
+  # arrays/objects and stringify scalars so every entry fits Map(LowCardinality(String), String).
+  log_attrs = {}
+  flat_res = flatten(res, ".")
+  for_each(flat_res) -> |k, v| {
+    if !is_null(v) {
+      val = if is_string(v) { v } else if is_array(v) || is_object(v) { encode_json(v) } else { to_string!(v) }
+      log_attrs = set!(log_attrs, [k], val)
+    }
+  }
+  flat_attrs = flatten(attrs, ".")
+  for_each(flat_attrs) -> |k, v| {
+    if !is_null(v) {
+      val = if is_string(v) { v } else if is_array(v) || is_object(v) { encode_json(v) } else { to_string!(v) }
+      log_attrs = set!(log_attrs, [k], val)
+    }
+  }
+
+  . = {
+    "timestamp": format_timestamp!(ts, format: "%Y-%m-%d %H:%M:%S.%3f"),
+    "trace_id": string(.trace_id) ?? "",
+    "span_id": string(.span_id) ?? "",
+    "trace_flags": to_int(.flags) ?? 0,
+    "severity_text": sev_txt,
+    "severity_number": sev_num,
+    "service_name": service_name,
+    "namespace": namespace,
+    "body": body,
+    "log_attributes": log_attrs,
+  }
+'''
+
+[transforms.remap_json]
+type = "remap"
+inputs = ["http_json"]
+source = '''
+  # Prefer explicit payload timestamps (RFC3339 or numeric epoch in s/ms/us/ns)
+  # over Vector's auto-populated receive timestamp.
+  raw_ts = if exists(.timestamp) && !is_timestamp(.timestamp) {
+    .timestamp
+  } else if exists(.time) {
+    .time
+  } else if exists(.ts) {
+    .ts
+  } else if exists(."@timestamp") {
+    ."@timestamp"
+  } else {
+    .timestamp
+  }
+
+  ts = now()
+  if is_timestamp(raw_ts) {
+    ts = raw_ts
+  } else if is_string(raw_ts) {
+    parsed, err = parse_timestamp(raw_ts, "%+")
+    if err == null {
+      ts = parsed
+    } else {
+      num, nerr = parse_float(raw_ts)
+      if nerr == null {
+        if num >= 100000000000000000.0 {
+          ts = from_unix_timestamp(to_int(num), unit: "nanoseconds") ?? ts
+        } else if num >= 100000000000000.0 {
+          ts = from_unix_timestamp(to_int(num), unit: "microseconds") ?? ts
+        } else if num >= 100000000000.0 {
+          ts = from_unix_timestamp(to_int(num), unit: "milliseconds") ?? ts
+        } else {
+          ts = from_unix_timestamp(to_int(round(num * 1000.0)), unit: "milliseconds") ?? ts
+        }
+      }
+    }
+  } else if is_integer(raw_ts) || is_float(raw_ts) {
+    num = to_float!(raw_ts)
+    if num >= 100000000000000000.0 {
+      ts = from_unix_timestamp(to_int!(raw_ts), unit: "nanoseconds") ?? ts
+    } else if num >= 100000000000000.0 {
+      ts = from_unix_timestamp(to_int!(raw_ts), unit: "microseconds") ?? ts
+    } else if num >= 100000000000.0 {
+      ts = from_unix_timestamp(to_int!(raw_ts), unit: "milliseconds") ?? ts
+    } else {
+      ts = from_unix_timestamp(to_int(round(num * 1000.0)), unit: "milliseconds") ?? ts
+    }
+  }
+
+  raw_body = if !is_null(.body) { .body } else if !is_null(.message) { .message } else { .msg }
+  body = if is_string(raw_body) {
+    raw_body
+  } else if is_null(raw_body) {
+    ""
+  } else {
+    encode_json(raw_body)
+  }
+
+  raw_sev = upcase(string(.severity_text) ?? string(.level) ?? string(.severity) ?? string(.lvl) ?? "INFO")
+  sev_txt = if includes(["FATAL", "CRIT", "CRITICAL", "EMERG", "PANIC"], raw_sev) {
+    "FATAL"
+  } else if includes(["ERROR", "ERR"], raw_sev) {
+    "ERROR"
+  } else if includes(["WARN", "WARNING"], raw_sev) {
+    "WARN"
+  } else if raw_sev == "DEBUG" {
+    "DEBUG"
+  } else if raw_sev == "TRACE" {
+    "TRACE"
+  } else {
+    "INFO"
+  }
+  sev_num = to_int(.severity_number) ?? 0
+  if sev_num == 0 {
+    sev_num = if sev_txt == "FATAL" { 21 } else if sev_txt == "ERROR" { 17 } else if sev_txt == "WARN" { 13 } else if sev_txt == "DEBUG" { 5 } else if sev_txt == "TRACE" { 1 } else { 9 }
+  }
+
+  service_name = string(.service_name) ?? string(.service) ?? "unknown"
+  namespace = string(.namespace) ?? string(.env) ?? "default"
+  trace_id = string(.trace_id) ?? ""
+  span_id = string(.span_id) ?? ""
+  trace_flags = to_int(.trace_flags) ?? 0
+
+  # Put remaining fields (plus any explicit log_attributes/attributes object) into log_attributes.
+  extras = .
+  del(extras.timestamp)
+  del(extras.time)
+  del(extras.ts)
+  del(extras."@timestamp")
+  del(extras.body)
+  del(extras.message)
+  del(extras.msg)
+  del(extras.severity_text)
+  del(extras.severity_number)
+  del(extras.level)
+  del(extras.severity)
+  del(extras.lvl)
+  del(extras.service_name)
+  del(extras.service)
+  del(extras.namespace)
+  del(extras.env)
+  del(extras.trace_id)
+  del(extras.span_id)
+  del(extras.trace_flags)
+  del(extras.source_type)
+  del(extras.path)
+
+  explicit_attrs = object(extras.log_attributes) ?? object(extras.attributes) ?? {}
+  del(extras.log_attributes)
+  del(extras.attributes)
+
+  log_attrs = {}
+  flat_extras = flatten(extras, ".")
+  for_each(flat_extras) -> |k, v| {
+    if !is_null(v) {
+      val = if is_string(v) { v } else if is_array(v) || is_object(v) { encode_json(v) } else { to_string!(v) }
+      log_attrs = set!(log_attrs, [k], val)
+    }
+  }
+  flat_explicit = flatten(explicit_attrs, ".")
+  for_each(flat_explicit) -> |k, v| {
+    if !is_null(v) {
+      val = if is_string(v) { v } else if is_array(v) || is_object(v) { encode_json(v) } else { to_string!(v) }
+      log_attrs = set!(log_attrs, [k], val)
+    }
+  }
+
+  . = {
+    "timestamp": format_timestamp!(ts, format: "%Y-%m-%d %H:%M:%S.%3f"),
+    "trace_id": trace_id,
+    "span_id": span_id,
+    "trace_flags": trace_flags,
+    "severity_text": sev_txt,
+    "severity_number": sev_num,
+    "service_name": service_name,
+    "namespace": namespace,
+    "body": body,
+    "log_attributes": log_attrs,
+  }
+'''
+
+[transforms.remap_syslog]
+type = "remap"
+inputs = ["syslog_tcp", "syslog_udp"]
+source = '''
+  ts = if is_timestamp(.timestamp) { .timestamp } else { now() }
+
+  raw_sev = downcase(string(.severity) ?? "info")
+  sev_txt = if includes(["emerg", "alert", "crit"], raw_sev) {
+    "FATAL"
+  } else if includes(["err", "error"], raw_sev) {
+    "ERROR"
+  } else if includes(["warning", "warn"], raw_sev) {
+    "WARN"
+  } else if raw_sev == "debug" {
+    "DEBUG"
+  } else {
+    "INFO"
+  }
+  sev_num = if sev_txt == "FATAL" { 21 } else if sev_txt == "ERROR" { 17 } else if sev_txt == "WARN" { 13 } else if sev_txt == "DEBUG" { 5 } else { 9 }
+
+  log_attrs = {}
+  if exists(.hostname) && !is_null(.hostname) { log_attrs."syslog.hostname" = to_string!(.hostname) }
+  if exists(.facility) && !is_null(.facility) { log_attrs."syslog.facility" = to_string!(.facility) }
+  if exists(.procid) && !is_null(.procid) { log_attrs."syslog.procid" = to_string!(.procid) }
+  if exists(.version) && !is_null(.version) { log_attrs."syslog.version" = to_string!(.version) }
+  if exists(.msgid) && !is_null(.msgid) { log_attrs."syslog.msgid" = to_string!(.msgid) }
+
+  . = {
+    "timestamp": format_timestamp!(ts, format: "%Y-%m-%d %H:%M:%S.%3f"),
+    "trace_id": "",
+    "span_id": "",
+    "trace_flags": 0,
+    "severity_text": sev_txt,
+    "severity_number": sev_num,
+    "service_name": string(.appname) ?? "syslog",
+    "namespace": "syslog",
+    "body": string(.message) ?? "",
+    "log_attributes": log_attrs,
+  }
+'''
+
+# --- Sink --------------------------------------------------------------------
+
+[sinks.clickhouse]
+type = "clickhouse"
+inputs = ["remap_otlp", "remap_json", "remap_syslog"]
+endpoint = "http://clickhouse:8123"
+database = "default"
+table = "logs"
+compression = "gzip"
+skip_unknown_fields = true
+date_time_best_effort = true
+healthcheck.enabled = true
+
+[sinks.clickhouse.auth]
+strategy = "basic"
+user = "${CLICKHOUSE_USER}"
+password = "${CLICKHOUSE_PASSWORD}"
+
+[sinks.clickhouse.batch]
+max_bytes = 1048576
+max_events = 5000
+timeout_secs = 2
+
+[sinks.clickhouse.buffer]
+type = "disk"
+max_size = 536870912
+when_full = "block"
+
+[sinks.clickhouse.request]
+concurrency = "adaptive"
+retry_attempts = 10
+retry_initial_backoff_secs = 1
+retry_max_duration_secs = 30

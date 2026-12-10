@@ -145,6 +145,21 @@ logchef:
   oidc:
     existingSecret: ""
     clientSecretKey: client-secret
+  # Bootstrap local-auth admin password from an existing Secret.
+  localAuth:
+    existingSecret: ""
+    adminPasswordKey: admin-password
+  # Declarative provisioning mounted at /etc/logchef/provisioning.toml.
+  provisioning:
+    enabled: false
+    existingConfigMap: ""
+    teamName: Default
+    sourceName: Logs
+    # Must match the clickhouse-user key in clickhouse.auth.existingSecret:
+    # provisioning.toml reads only the password via secret_ref, not the username.
+    clickhouseUser: logchef
+    # Optional full provisioning.toml override; empty renders Default team + Logs source.
+    config: ""
   extraEnv: []
   existingSecret: ""
   probes:
@@ -245,14 +260,24 @@ dex:
       failureThreshold: 3
 
 # ---------------------------------------------------------------------------
-# ClickHouse (Altinity ClickHouseInstallation)
-# Requires altinity-clickhouse-operator CRDs in the cluster.
+# ClickHouse (Altinity ClickHouseInstallation or standalone StatefulSet)
+# mode: "operator" requires altinity-clickhouse-operator CRDs in the cluster.
+# mode: "standalone" deploys a single-node StatefulSet + PVC + Service.
 # ---------------------------------------------------------------------------
 clickhouse:
   enabled: true
+  mode: operator
   # Empty uses a release-specific name. Set logchef when upgrading legacy installs.
   name: ""
   image: clickhouse/clickhouse-server:26.8.2.7
+  # Retention (days) used by the standalone 10-column OTEL schema.
+  ttlDays: 30
+  # Authenticated user Secret shared by ClickHouse, schema Job, Logchef, and Vector.
+  # Required in standalone mode.
+  auth:
+    existingSecret: ""
+    userKey: clickhouse-user
+    passwordKey: clickhouse-password
   cluster:
     name: logchef
     shards: 1
@@ -315,3 +340,39 @@ clickhouse:
     ORDER BY (namespace, service_name, timestamp)
     TTL toDateTime(timestamp) + INTERVAL 30 DAY
     SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1;
+
+# ---------------------------------------------------------------------------
+# Vector (optional log collector: OTLP, JSON/NDJSON HTTP, Syslog TCP+UDP)
+# ---------------------------------------------------------------------------
+vector:
+  enabled: false
+  image:
+    repository: docker.io/timberio/vector
+    tag: "0.63.0-debian"
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  service:
+    type: ClusterIP
+    otlpGrpcPort: 4317
+    otlpHttpPort: 4318
+    httpJsonPort: 8080
+    syslogPort: 5514
+  # When disabled, /var/lib/vector (the disk buffer's data_dir) uses an emptyDir.
+  # When enabled, the Deployment switches to strategy: Recreate so a single-node
+  # ReadWriteOnce PVC detaches cleanly; replicaCount > 1 requires ReadWriteMany.
+  persistence:
+    enabled: false
+    size: 2Gi
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+  podSecurityContext: {}
+  securityContext: {}
+  extraEnv: []

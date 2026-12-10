@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<!-- Merged with the ClickHouse entrypoint's user XML (no replace="true"). -->
+<clickhouse>
+    <profiles>
+        <default>
+            <max_memory_usage>1000000000</max_memory_usage>
+            <use_uncompressed_cache>0</use_uncompressed_cache>
+            <load_balancing>in_order</load_balancing>
+            <log_queries>1</log_queries>
+        </default>
+    </profiles>
+</clickhouse>

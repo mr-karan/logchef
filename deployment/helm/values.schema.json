@@ -61,6 +61,44 @@
             }
           }
         },
+        "localAuth": {
+          "type": "object",
+          "properties": {
+            "existingSecret": {
+              "type": "string"
+            },
+            "adminPasswordKey": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "provisioning": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "existingConfigMap": {
+              "type": "string"
+            },
+            "teamName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sourceName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "clickhouseUser": {
+              "type": "string",
+              "minLength": 1
+            },
+            "config": {
+              "type": "string"
+            }
+          }
+        },
         "config": {
           "type": "object",
           "additionalProperties": {
@@ -140,6 +178,32 @@
     "clickhouse": {
       "type": "object",
       "properties": {
+        "mode": {
+          "enum": [
+            "operator",
+            "standalone"
+          ]
+        },
+        "ttlDays": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "auth": {
+          "type": "object",
+          "properties": {
+            "existingSecret": {
+              "type": "string"
+            },
+            "userKey": {
+              "type": "string",
+              "minLength": 1
+            },
+            "passwordKey": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
         "name": {
           "type": "string",
           "maxLength": 52,
@@ -163,6 +227,43 @@
           "minLength": 1,
           "maxLength": 10,
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+        }
+      }
+    },
+    "vector": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "replicaCount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "otlpGrpcPort": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "otlpHttpPort": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "httpJsonPort": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "syslogPort": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
         }
       }
     }

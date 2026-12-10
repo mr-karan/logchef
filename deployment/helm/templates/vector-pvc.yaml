@@ -1,0 +1,22 @@
+{{- if and (.Values.vector | default dict).enabled (.Values.vector.persistence | default dict).enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "logchef.vectorServiceName" . }}-data
+  labels:
+    {{- include "logchef.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vector
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  accessModes:
+    {{- toYaml .Values.vector.persistence.accessModes | nindent 4 }}
+  {{- with .Values.vector.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.vector.persistence.size | quote }}
+{{- end }}
