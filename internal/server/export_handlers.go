@@ -151,7 +151,7 @@ func (s *Server) handleExportLogs(c fiber.Ctx) error {
 	c.Set("X-LogChef-Query-ID", queryID)
 	c.Set("X-LogChef-Limit-Applied", strconv.Itoa(buildResult.AppliedLimit))
 
-	stream := newExportStream(cancel, finish, func(err error) {
+	stream := newExportStream(s.log, cancel, finish, func(err error) {
 		s.recordExportComplete(done, err, 0, 0)
 	}, func(w io.Writer) {
 		counter := &countingWriter{w: w}

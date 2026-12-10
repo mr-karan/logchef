@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 )
 
@@ -17,7 +19,7 @@ type exportStream struct {
 	cancel  context.CancelFunc
 }
 
-func newExportStream(cancel context.CancelFunc, finish func(), recordFailure func(error), write func(io.Writer)) *exportStream {
+func newExportStream(log *slog.Logger, cancel context.CancelFunc, finish func(), recordFailure func(error), write func(io.Writer)) *exportStream {
 	reader, writer := io.Pipe()
 	return &exportStream{
 		reader: reader,
@@ -26,6 +28,7 @@ func newExportStream(cancel context.CancelFunc, finish func(), recordFailure fun
 			defer func() { _ = writer.Close() }()
 			defer func() {
 				if recovered := recover(); recovered != nil {
+					log.Error("panic while streaming export", "panic", recovered, "stack", string(debug.Stack()))
 					err := fmt.Errorf("panic while streaming export: %v", recovered)
 					recordFailure(err)
 					_ = writer.CloseWithError(err)
