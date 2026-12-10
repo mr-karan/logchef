@@ -28,7 +28,7 @@ const MAX_HISTORY_TEXT = 8000;
 const MAX_EVIDENCE = 50;
 export const MAX_MESSAGE_LENGTH = 4000;
 
-export type AskChefSubject =
+type AskChefSubject =
   | { kind: "explorer" }
   | {
       kind: "alert";
@@ -51,7 +51,7 @@ export type ToolStep = { callId: string; tool: string } & (
   | { status: "ok" | "failed"; summary: string }
 );
 
-export interface UserTurn {
+interface UserTurn {
   role: "user";
   text: string;
 }
@@ -64,7 +64,7 @@ export interface AssistantTurn {
   done: DoneEvent | null;
 }
 
-export type Turn = UserTurn | AssistantTurn;
+type Turn = UserTurn | AssistantTurn;
 
 export type AskChefStatus =
   | { kind: "idle" }

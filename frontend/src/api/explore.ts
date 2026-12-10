@@ -9,26 +9,6 @@ import type { QueryLanguage } from "@/lib/queryMetadata";
 // tens of seconds, and the shared axios client otherwise aborts after 10s.
 const AI_GENERATE_TIMEOUT_SECONDS = 95;
 
-// Keep these for the UI filter builder
-export interface FilterCondition {
-  field: string;
-  operator:
-    | "="
-    | "!="
-    | "~"
-    | "!~"
-    | "contains"
-    | "not_contains"
-    | "icontains"
-    | "startswith"
-    | "endswith"
-    | "in"
-    | "not_in"
-    | "is_null"
-    | "is_not_null";
-  value: string;
-}
-
 // AI Query generation types
 export interface AIGenerateSQLRequest {
   natural_language_query: string;

@@ -31,10 +31,13 @@
         "zod": "4.6.5",
       },
       "devDependencies": {
+        "@juggle/resize-observer": "3.4.0",
         "@tailwindcss/vite": "^4.3.3",
         "@types/node": "^26.6.2",
         "@vitejs/plugin-vue": "^6.0.9",
         "@vitest/coverage-v8": "5.0.1",
+        "@volar/typescript": "2.4.28",
+        "@vue/language-core": "3.3.11",
         "@vue/tsconfig": "^0.9.1",
         "esbuild": "^0.28.2",
         "jsdom": "^30.1.1",

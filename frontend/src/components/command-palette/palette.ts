@@ -82,7 +82,7 @@ export type PaletteEffect =
   | { readonly kind: "signOut" }
   | { readonly kind: "retry"; readonly list: ListName };
 
-export type GroupId =
+type GroupId =
   | "run"
   | "ask"
   | "recent"
@@ -105,7 +105,7 @@ export interface MarkedText {
   readonly dim: readonly Span[];
 }
 
-export interface ExploreRun {
+interface ExploreRun {
   readonly team: TeamEntry;
   readonly source: SourceEntry;
   readonly query: string;
@@ -139,20 +139,20 @@ export type PaletteItem =
   | (ItemBase & { readonly shape: "blocked"; readonly icon: PaletteIcon; readonly label: string; readonly reason: string })
   | (ItemBase & { readonly shape: "status"; readonly state: "loading" | "failed"; readonly label: string });
 
-export interface PaletteGroup {
+interface PaletteGroup {
   readonly id: GroupId;
   readonly heading: string | null;
   readonly count: string | null;
   readonly items: readonly PaletteItem[];
 }
 
-export interface FooterHint {
+interface FooterHint {
   readonly keys: readonly KeyName[];
   readonly label: string;
   readonly detail: string | null;
 }
 
-export type FooterStatus =
+type FooterStatus =
   | { readonly kind: "syntax" }
   | { readonly kind: "completing"; readonly label: string; readonly syntax: string }
   | { readonly kind: "text"; readonly text: string };

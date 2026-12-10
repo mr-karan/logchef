@@ -11,7 +11,7 @@ import {
 } from '@/lib/sourceFields'
 
 // Field loading states
-export type FieldStatus = 'idle' | 'loading' | 'loaded' | 'error' | 'click-to-load'
+type FieldStatus = 'idle' | 'loading' | 'loaded' | 'error' | 'click-to-load'
 
 export interface FieldLoadingState {
   status: FieldStatus

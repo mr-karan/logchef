@@ -1,6 +1,6 @@
 import { isValueSuggestableField } from "./logchefql-autocomplete";
 
-export interface SQLValueCompletionContext {
+interface SQLValueCompletionContext {
   field: string;
   fieldType: string;
   partial: string;

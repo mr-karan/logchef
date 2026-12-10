@@ -9,6 +9,8 @@
     "src/**/*.{ts,tsx,vue,css}"
   ],
   "ignoreIssues": {
+    // Keep named types for HTTP and SSE payloads as part of the API contract.
+    "src/api/**/*.ts": ["types"],
     "src/components/ui/**": [
       "files",
       "exports",

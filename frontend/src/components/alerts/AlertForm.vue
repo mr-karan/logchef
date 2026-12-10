@@ -20,10 +20,6 @@ import { useAlertForm, type ExtendedUpdateAlertRequest, type FormCreatePayload }
 
 const { t } = useI18n();
 
-// Extended types for local usage until API types are updated.
-// The form doesn't include source_id — the parent adds it from context.
-export type { FormCreatePayload, ExtendedUpdateAlertRequest };
-
 const props = withDefaults(defineProps<{
   open: boolean;
   mode: "create" | "edit";

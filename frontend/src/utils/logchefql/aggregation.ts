@@ -63,20 +63,20 @@ function tokenize(query: string): Token[] {
   return tokens
 }
 
-export interface FieldRef {
+interface FieldRef {
   name: string
   baseName: string
   start: number
   end: number
 }
 
-export interface AggregateItem {
+interface AggregateItem {
   func: string
   field: FieldRef | null
   alias: string | null
 }
 
-export interface GroupKey {
+interface GroupKey {
   time: boolean
   window: string | null
   field: FieldRef | null

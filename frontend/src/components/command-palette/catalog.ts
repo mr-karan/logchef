@@ -29,25 +29,25 @@ export interface SourceEntry {
   readonly logchefql: boolean;
 }
 
-export interface SavedQueryEntry {
+interface SavedQueryEntry {
   readonly id: number;
   readonly name: string;
   readonly sourceName: string | null;
 }
 
-export interface DashboardEntry {
+interface DashboardEntry {
   readonly id: number;
   readonly name: string;
 }
 
-export interface AlertEntry {
+interface AlertEntry {
   readonly id: number;
   readonly name: string;
   readonly sourceId: number;
   readonly firing: boolean;
 }
 
-export interface CollectionEntry {
+interface CollectionEntry {
   readonly id: number;
   readonly name: string;
   readonly personal: boolean;

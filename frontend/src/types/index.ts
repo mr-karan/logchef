@@ -19,8 +19,3 @@ export interface Session {
   expires_at: string;
   created_at: string;
 }
-
-export interface ApiResponse<T = any> {
-  status: "success" | "error";
-  data: T;
-}

@@ -1,5 +1,4 @@
 import { apiClient, type RequestOptions } from "./apiUtils";
-import type { TeamSummary } from "./teams";
 import type { ColumnInfo } from "./explore";
 import type { QueryLanguage } from "@/lib/queryMetadata";
 import type { TemplateVariable } from "@/api/logchefql";
@@ -155,15 +154,6 @@ export interface Source {
   engine?: string;
   engine_params?: string[];
   sort_keys?: string[];
-}
-
-export interface SourceWithTeamsResponse {
-  source: Source;
-  teams: TeamSummary[];
-}
-
-export interface SourceWithTeams extends Source {
-  teams: SourceWithTeamsResponse["teams"];
 }
 
 export interface CreateSourcePayload {

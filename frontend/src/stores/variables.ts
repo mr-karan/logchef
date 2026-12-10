@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 
-export interface VariableOption {
+interface VariableOption {
     value: string;
     label?: string;
 }

@@ -9,7 +9,7 @@ import { useContextStore } from "@/stores/context";
 export type AIQueryMode = "logchefql" | "native";
 
 // A generated query and the editor mode it was written for.
-export interface GeneratedAIQuery {
+interface GeneratedAIQuery {
   query: string;
   mode: AIQueryMode;
 }
