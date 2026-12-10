@@ -18,13 +18,21 @@ import (
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
-type failingSourceRead struct {
+type sourceReadHook struct {
 	store.Store
-	err error
+	call       int
+	reads      int
+	beforeRead func(context.Context, models.SourceID) error
 }
 
-func (db failingSourceRead) GetSource(context.Context, models.SourceID) (*models.Source, error) {
-	return nil, db.err
+func (db *sourceReadHook) GetSource(ctx context.Context, id models.SourceID) (*models.Source, error) {
+	db.reads++
+	if db.reads == db.call {
+		if err := db.beforeRead(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	return db.Store.GetSource(ctx, id)
 }
 
 func TestTeamGetSourceAfterUnreachableRemoteEdit(t *testing.T) {
@@ -81,14 +89,32 @@ func TestTeamGetSourceAfterUnreachableRemoteEdit(t *testing.T) {
 			t.Fatalf("team source = %q at %q, connected=%v", result.Data.Name, conn.Host, result.Data.IsConnected)
 		}
 	})
-	t.Run("not found", func(t *testing.T) {
-		s.datasources = datasource.NewService(failingSourceRead{s.store, models.ErrNotFound}, s.log)
-		get(t, http.StatusNotFound)
-	})
-	t.Run("database failure", func(t *testing.T) {
-		s.datasources = datasource.NewService(failingSourceRead{s.store, errors.New("metadata database unavailable")}, s.log)
-		get(t, http.StatusInternalServerError)
-	})
+	databaseFailure := func(context.Context, models.SourceID) error {
+		return errors.New("metadata database unavailable")
+	}
+	// The metadata lookup and the connection refresh each read the source
+	// before the failed probe sends the request to the fallback reload.
+	const fallbackRead = 3
+	for _, tc := range []struct {
+		name       string
+		call       int
+		beforeRead func(context.Context, models.SourceID) error
+		status     int
+	}{
+		{"not found", 1, func(context.Context, models.SourceID) error { return models.ErrNotFound }, http.StatusNotFound},
+		{"database failure", 1, databaseFailure, http.StatusInternalServerError},
+		{"fallback reload database failure", fallbackRead, databaseFailure, http.StatusInternalServerError},
+		{"fallback reload after deletion", fallbackRead, s.store.DeleteSource, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := &sourceReadHook{Store: s.store, call: tc.call, beforeRead: tc.beforeRead}
+			s.datasources = datasource.NewService(db, s.log)
+			if tc.call == fallbackRead {
+				s.datasources.Register(datasource.NewClickHouseProvider(s.clickhouse, s.log))
+			}
+			get(t, tc.status)
+		})
+	}
 }
 
 func TestUpdateTeamMemberRoleHTTP(t *testing.T) {

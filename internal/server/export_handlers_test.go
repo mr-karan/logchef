@@ -263,32 +263,47 @@ func TestExportQueriesClickHouse(t *testing.T) {
 	}
 }
 
-type waitForExportCancellation struct {
-	stop <-chan struct{}
-}
+func TestExportStreamLogsWriterPanic(t *testing.T) {
+	const panicValue = "export writer failed"
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	_, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream := newExportStream(log, cancel, func() {}, func(error) {}, func(io.Writer) {
+		panic(panicValue)
+	})
+	defer stream.Close()
 
-func (h waitForExportCancellation) BeforeQuery(ctx context.Context, _ string) (context.Context, error) {
-	select {
-	case <-ctx.Done():
-		return ctx, ctx.Err()
-	case <-h.stop:
-		return ctx, context.Canceled
+	if _, err := io.ReadAll(stream); err == nil || !strings.Contains(err.Error(), panicValue) {
+		t.Fatalf("stream error = %v, want recovered panic", err)
+	}
+	for _, want := range []string{"level=ERROR", `panic="` + panicValue + `"`, "stack=", "export_handlers_test.go:"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("panic log missing %q: %s", want, &logs)
+		}
 	}
 }
 
-func (waitForExportCancellation) AfterQuery(context.Context, string, error, time.Duration) {}
+type exportQueryHook func(context.Context) error
+
+func (hook exportQueryHook) BeforeQuery(ctx context.Context, _ string) (context.Context, error) {
+	return ctx, hook(ctx)
+}
+
+func (exportQueryHook) AfterQuery(context.Context, string, error, time.Duration) {}
 
 type droppedExportClient struct{}
 
 func (droppedExportClient) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
-func TestExportHeaderWriteFailureReleasesRetiredPool(t *testing.T) {
+func newTestExportResponse(t *testing.T, hook exportQueryHook) (*fasthttp.Response, *clickhouse.Manager, *models.Source, *clickhouse.Client) {
+	t.Helper()
 	s := newDashboardTestServer(t)
 	s.config = &config.Config{Export: config.ExportConfig{
 		MaxRows: 100, DefaultTimeoutSeconds: 10, Formats: []string{"ndjson"},
 	}}
 	s.audit = testAuditRecorder(t, s.store)
-	s.clickhouse = clickhouse.NewManager(s.log, waitForExportCancellation{stop: t.Context().Done()})
+	s.clickhouse = clickhouse.NewManager(s.log, hook)
 	t.Cleanup(func() { _ = s.clickhouse.Close() })
 	s.datasources = datasource.NewService(s.store, s.log)
 	s.datasources.Register(datasource.NewClickHouseProvider(s.clickhouse, s.log))
@@ -317,22 +332,94 @@ func TestExportHeaderWriteFailureReleasesRetiredPool(t *testing.T) {
 	if !request.Response.IsBodyStream() {
 		t.Fatalf("expected stream, got status %d and body %s", request.Response.StatusCode(), request.Response.Body())
 	}
+	t.Cleanup(func() { _ = request.Response.CloseBodyStream() })
+	return &request.Response, s.clickhouse, source, client
+}
 
-	if err := s.clickhouse.RemoveSource(source.ID); err != nil {
+func TestExportHeaderWriteFailureReleasesRetiredPool(t *testing.T) {
+	response, manager, source, client := newTestExportResponse(t, func(ctx context.Context) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.Context().Done():
+			return context.Canceled
+		}
+	})
+	if err := manager.RemoveSource(source.ID); err != nil {
 		t.Fatal(err)
 	}
 	// Wait for the manager's initial health check so only the export can
 	// keep the retired pool open.
-	if err := s.clickhouse.Close(); err != nil {
+	if err := manager.Close(); err != nil {
 		t.Fatal(err)
 	}
-	request.Response.ImmediateHeaderFlush = true
-	if err := request.Response.Write(bufio.NewWriter(droppedExportClient{})); !errors.Is(err, io.ErrClosedPipe) {
+	response.ImmediateHeaderFlush = true
+	if err := response.Write(bufio.NewWriter(droppedExportClient{})); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("write response: %v, want a failed header write", err)
 	}
 	if err := client.Ping(t.Context(), "", ""); !errors.Is(err, ch.ErrConnectionClosed) {
 		t.Errorf("aborted export kept the retired pool open: %v", err)
 	}
+}
+
+func TestExportMidStreamCloseReleasesRetiredPoolAfterQueryReturns(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started := make(chan struct{})
+	canceled := make(chan error, 1)
+	allowReturn := make(chan struct{})
+	response, manager, source, client := newTestExportResponse(t, func(queryCtx context.Context) error {
+		close(started)
+		<-queryCtx.Done()
+		canceled <- queryCtx.Err()
+		select {
+		case <-allowReturn:
+		case <-ctx.Done():
+		}
+		return queryCtx.Err()
+	})
+	stream := response.BodyStream()
+	go func() { _, _ = stream.Read(make([]byte, 1)) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("export query did not start")
+	}
+
+	replacement, err := manager.PrepareSource(ctx, source, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.ReplaceSource(replacement); err != nil {
+		_ = replacement.Close()
+		t.Fatal(err)
+	}
+	// Drain health checks so the export holds the only lease on the old pool.
+	if err := manager.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := response.CloseBodyStream(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-canceled:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("query context error = %v, want cancellation", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("closing the stream did not cancel the query")
+	}
+
+	// A canceled ping checks whether the driver pool is closed without dialing.
+	probeCtx, cancelProbe := context.WithCancel(t.Context())
+	cancelProbe()
+	if err := client.Ping(probeCtx, "", ""); !errors.Is(err, context.Canceled) {
+		t.Errorf("retired pool closed before the canceled query returned: %v", err)
+	}
+	close(allowReturn)
+	waitFor(t, func() bool {
+		return errors.Is(client.Ping(probeCtx, "", ""), ch.ErrConnectionClosed)
+	})
 }
 
 // exportCapabilityProvider reports the exports capability only when exports is set.
