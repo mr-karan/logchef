@@ -10,32 +10,38 @@ This guide will help you get Logchef up and running quickly. We'll cover install
 
 ## Prerequisites
 
-- Docker (for the recommended setup) or a Linux/macOS system for binary installation
-- A ClickHouse, VictoriaLogs, or Grafana Loki instance. The Docker setup includes ClickHouse. Logchef's built-in ClickHouse schema needs 26.8 or later for its text index. Older versions work with tables you create yourself.
-- Optional: an OIDC/SSO provider (Dex is included in the Docker setup; built-in local email+password auth is also supported)
+- Docker Compose v2.23.1+ (for the recommended starter, on a host with at least 4 GB RAM) or a Linux/macOS system for binary installation
+- A ClickHouse, VictoriaLogs, or Grafana Loki instance. The Docker starter includes ClickHouse 26.8+ and Vector. Logchef's built-in ClickHouse schema needs 26.8 or later for its text index. Older versions work with tables you create yourself.
+- Optional: an OIDC/SSO provider (the Docker starter uses built-in local email+password auth out of the box)
 
 ## Installation Options
 
 ### Using Docker (Recommended)
 
-The Docker setup is the easiest way to get started with Logchef, as it includes everything you need: Logchef, ClickHouse, Dex SSO, and Vector for demo data.
+The Docker starter in `deployment/docker/` brings up Logchef (local auth + auto-provisioned `Default` team and `Logs` source), ClickHouse 26.8+ (memory-capped with a 30-day TTL), and Vector accepting OTLP, JSON HTTP, and Syslog:
 
 ```bash
-# Download the compose file
-curl -LO https://raw.githubusercontent.com/mr-karan/logchef/refs/heads/main/deployment/docker/docker-compose.yml
+# Download the starter directory
+git clone --depth 1 --filter=blob:none --sparse https://github.com/mr-karan/logchef.git
+cd logchef && git sparse-checkout set deployment/docker && cd deployment/docker
 
-# Start the services
+# Generate required secrets and start the services
+cp .env.example .env
+sed -i.bak \
+  -e "s|^LOGCHEF_API_TOKEN_SECRET=.*|LOGCHEF_API_TOKEN_SECRET=$(openssl rand -hex 32)|" \
+  -e "s|^LOGCHEF_ADMIN_PASSWORD=.*|LOGCHEF_ADMIN_PASSWORD=$(openssl rand -hex 16)|" \
+  -e "s|^CLICKHOUSE_PASSWORD=.*|CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)|" \
+  .env && rm -f .env.bak
 docker compose up -d
 ```
 
 This will start:
 
-- Logchef UI and API on port 8125 (accessible at http://localhost:8125)
-- ClickHouse for log storage (ports 8123 and 9000)
-- Dex SSO provider on port 5556
-- Vector for generating demo logs
+- Logchef UI and API on port 8125 (accessible at `http://localhost:8125`)
+- ClickHouse 26.8+ with `default.logs` initialized on first boot (loopback ports 8123 and 9000)
+- Vector accepting OTLP/gRPC (`:4317`), OTLP/HTTP (`:4318`), JSON HTTP (`:8080/logs`), and Syslog TCP/UDP (`:5514`) on loopback by default
 
-After starting, you can access the Logchef UI at `http://localhost:8125`.
+After starting, open `http://localhost:8125` and sign in with `LOGCHEF_ADMIN_EMAIL` (`admin@logchef.local`) and `LOGCHEF_ADMIN_PASSWORD` from `.env`. The `Default` team and `Logs` ClickHouse source are already provisioned — no manual UI setup is needed. See `deployment/docker/README.md` for curl examples to send your first OTLP, JSON, or Syslog event.
 
 The compose file demonstrates the ClickHouse path. The
 [VictoriaLogs tutorial](/tutorials/victorialogs/) and the
@@ -106,13 +112,19 @@ just run
 1. After starting Logchef, visit `http://localhost:8125` in your browser
 2. Sign in with email and password (local auth), or use the SSO button if
    you configured OIDC
-3. For the Docker setup, use the default credentials:
-   - Email: `admin@logchef.internal`
-   - Password: `password`
+3. For the Docker starter, use `LOGCHEF_ADMIN_EMAIL` (default `admin@logchef.local`) and `LOGCHEF_ADMIN_PASSWORD` from your `.env` file
 
 ## Initial Setup
 
-Before you can start querying logs, you need to set up a team, create a data source, and assign the source to your team.
+If you used the Docker starter above, the `Default` team, your admin membership, and the `Logs` ClickHouse data source are already provisioned automatically. Send a first log so the table is not empty, then skip directly to [Writing Your First Query](#writing-your-first-query):
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/logs \
+  -H 'Content-Type: application/json' \
+  -d '{"service":"billing","level":"warn","message":"retrying invoice","attempt":2}'
+```
+
+For binary or custom installations without provisioning, create a team, add a data source, and assign the source to your team:
 
 ### 1. Create a Team
 

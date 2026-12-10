@@ -1,0 +1,392 @@
+name: Starter Smoke Test
+
+on:
+  pull_request:
+    paths:
+      - 'deployment/docker/**'
+      - 'Dockerfile'
+      - 'internal/config/**'
+      - 'internal/provisioning/**'
+      - 'internal/auth/**'
+      - 'pkg/models/schema.go'
+      - '.github/workflows/starter-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'deployment/docker/**'
+      - 'Dockerfile'
+      - 'internal/config/**'
+      - 'internal/provisioning/**'
+      - 'internal/auth/**'
+      - 'pkg/models/schema.go'
+      - '.github/workflows/starter-smoke.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: starter-smoke-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: logchef-starter-ci
+      COMPOSE_FILE: deployment/docker/docker-compose.yml
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build Logchef PR image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          tags: logchef:ci
+          cache-from: type=gha,scope=starter-smoke
+          cache-to: type=gha,mode=max,scope=starter-smoke
+
+      - name: Verify Compose rejects missing secrets
+        run: |
+          set -euo pipefail
+          cp deployment/docker/.env.example deployment/docker/.env
+          if docker compose -f "$COMPOSE_FILE" config >/dev/null 2>&1; then
+            echo "::error::Compose accepted empty required secrets"
+            exit 1
+          fi
+          rm -f deployment/docker/.env
+
+      - name: Generate ephemeral .env and start stack
+        run: |
+          set -euo pipefail
+          cp deployment/docker/.env.example deployment/docker/.env
+          API_SECRET="$(openssl rand -hex 32)"
+          ADMIN_PASS="$(openssl rand -hex 16)"
+          CH_PASS="$(openssl rand -hex 16)"
+          sed -i \
+            -e "s|^LOGCHEF_API_TOKEN_SECRET=.*|LOGCHEF_API_TOKEN_SECRET=${API_SECRET}|" \
+            -e "s|^LOGCHEF_ADMIN_PASSWORD=.*|LOGCHEF_ADMIN_PASSWORD=${ADMIN_PASS}|" \
+            -e "s|^CLICKHOUSE_PASSWORD=.*|CLICKHOUSE_PASSWORD=${CH_PASS}|" \
+            -e "s|^LOGCHEF_IMAGE=.*|LOGCHEF_IMAGE=logchef:ci|" \
+            deployment/docker/.env
+          docker compose -f "$COMPOSE_FILE" up -d --wait --wait-timeout 120
+
+      - name: Run OTLP, JSON, and Syslog round-trip assertions
+        env:
+          RUN_MARKER: ci-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          set -a
+          source deployment/docker/.env
+          set +a
+          python3 - <<'PY'
+          import http.cookiejar
+          import json
+          import os
+          import socket
+          import struct
+          import time
+          import urllib.error
+          import urllib.request
+          from datetime import datetime, timedelta, timezone
+
+          marker = os.environ["RUN_MARKER"]
+          admin_email = os.environ["LOGCHEF_ADMIN_EMAIL"]
+          admin_password = os.environ["LOGCHEF_ADMIN_PASSWORD"]
+          base_url = "http://127.0.0.1:8125/api/v1"
+
+          now = datetime.now(timezone.utc)
+          ts_otlp = (now - timedelta(seconds=60)).replace(microsecond=456789)
+          ts_json_rfc = (now - timedelta(seconds=120)).replace(microsecond=321000)
+          ts_json_epoch_sec = (now - timedelta(seconds=90)).replace(microsecond=789000)
+          ts_json_epoch_ms = (now - timedelta(seconds=80)).replace(microsecond=234000)
+          ts_syslog_tcp = (now - timedelta(seconds=45)).replace(microsecond=654000)
+          ts_syslog_udp = (now - timedelta(seconds=30)).replace(microsecond=111000)
+
+          # Minimal stdlib OTLP/HTTP protobuf encoder (ExportLogsServiceRequest).
+          # Vector's opentelemetry HTTP source accepts application/x-protobuf.
+          def pb_varint(v):
+              out = bytearray()
+              while True:
+                  b = v & 0x7F
+                  v >>= 7
+                  if v:
+                      out.append(b | 0x80)
+                  else:
+                      out.append(b)
+                      return bytes(out)
+
+          def pb_tag(field, wire):
+              return pb_varint((field << 3) | wire)
+
+          def pb_bytes(field, data):
+              return pb_tag(field, 2) + pb_varint(len(data)) + data
+
+          def pb_str(field, s):
+              return pb_bytes(field, s.encode("utf-8"))
+
+          def pb_uint(field, v):
+              return pb_tag(field, 0) + pb_varint(v)
+
+          def pb_fixed64(field, v):
+              return pb_tag(field, 1) + struct.pack("<Q", v)
+
+          def pb_fixed32(field, v):
+              return pb_tag(field, 5) + struct.pack("<I", v)
+
+          def otlp_any(val):
+              if isinstance(val, bool):
+                  return pb_uint(2, 1 if val else 0)
+              if isinstance(val, int):
+                  return pb_uint(3, val)
+              if isinstance(val, str):
+                  return pb_str(1, val)
+              if isinstance(val, list):
+                  return pb_bytes(5, b"".join(pb_bytes(1, otlp_any(x)) for x in val))
+              if isinstance(val, dict):
+                  return pb_bytes(6, b"".join(pb_bytes(1, otlp_kv(k, v)) for k, v in val.items()))
+              raise TypeError(type(val))
+
+          def otlp_kv(k, v):
+              return pb_str(1, k) + pb_bytes(2, otlp_any(v))
+
+          def post_raw(url, data, content_type="application/json"):
+              if isinstance(data, str):
+                  data = data.encode("utf-8")
+              req = urllib.request.Request(
+                  url,
+                  data=data,
+                  headers={"Content-Type": content_type},
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=10) as resp:
+                      assert resp.status in (200, 202, 204), f"POST {url} -> {resp.status}"
+              except urllib.error.HTTPError as e:
+                  body = e.read().decode("utf-8", errors="replace")
+                  print(f"HTTP {e.code} from {url}: {body}", flush=True)
+                  raise
+
+          # 1. OTLP/HTTP protobuf log: nanosecond timestamp, trace fields, nested resource & log attributes.
+          trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
+          span_id = "00f067aa0ba902b7"
+          resource = b"".join([
+              pb_bytes(1, otlp_kv("service.name", "smoke-otlp")),
+              pb_bytes(1, otlp_kv("service.namespace", "smoke-prod")),
+              pb_bytes(1, otlp_kv("host", {"name": "web-1", "replicas": 3})),
+          ])
+          log_record = b"".join([
+              pb_fixed64(1, int(ts_otlp.timestamp() * 1_000_000) * 1_000 + 789),
+              pb_uint(2, 17),
+              pb_str(3, "ERROR"),
+              pb_bytes(5, otlp_any(f"{marker} otlp nested")),
+              pb_bytes(6, otlp_kv("http.status_code", 502)),
+              pb_bytes(6, otlp_kv("retry", True)),
+              pb_bytes(6, otlp_kv("user", {"id": "u-42", "meta": {"tier": "pro"}})),
+              pb_bytes(6, otlp_kv("tags", ["checkout", "v2"])),
+              pb_fixed32(8, 1),
+              pb_bytes(9, bytes.fromhex(trace_id)),
+              pb_bytes(10, bytes.fromhex(span_id)),
+          ])
+          otlp_pb = pb_bytes(1, pb_bytes(1, resource) + pb_bytes(2, pb_bytes(2, log_record)))
+          post_raw("http://127.0.0.1:4318/v1/logs", otlp_pb, "application/x-protobuf")
+
+          # 2. JSON/HTTP log with RFC3339 timestamp (+05:30 offset) and nested fields.
+          ist = timezone(timedelta(hours=5, minutes=30))
+          json_rfc_payload = {
+              "time": ts_json_rfc.astimezone(ist).isoformat(timespec="milliseconds"),
+              "service": "smoke-json",
+              "namespace": "smoke-prod",
+              "level": "warn",
+              "message": f"{marker} json rfc3339",
+              "request": {"id": "req-99", "retries": 2},
+              "ok": False,
+          }
+          post_raw("http://127.0.0.1:8080/logs", json.dumps(json_rfc_payload))
+
+          # 3. NDJSON/HTTP batch with epoch seconds (float) and epoch milliseconds (int).
+          ndjson_payload = "\n".join([
+              json.dumps({
+                  "ts": round(ts_json_epoch_sec.timestamp(), 3),
+                  "service": "smoke-json",
+                  "level": "info",
+                  "msg": f"{marker} json epoch-sec",
+              }),
+              json.dumps({
+                  "timestamp": int(ts_json_epoch_ms.timestamp() * 1000),
+                  "service": "smoke-json",
+                  "level": "debug",
+                  "msg": f"{marker} json epoch-ms",
+              }),
+          ])
+          post_raw("http://127.0.0.1:8080/logs", ndjson_payload, "application/x-ndjson")
+
+          # 4. Syslog TCP (RFC 5424, local0.err -> ERROR) & UDP (RFC 5424, local0.info -> INFO).
+          tcp_ts_str = ts_syslog_tcp.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+          syslog_tcp_line = f"<131>1 {tcp_ts_str} edge-01 smoke-syslog 4242 - - {marker} syslog tcp\n"
+          with socket.create_connection(("127.0.0.1", 5514), timeout=5) as sock:
+              sock.sendall(syslog_tcp_line.encode("utf-8"))
+
+          udp_ts_str = ts_syslog_udp.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+          syslog_udp_line = f"<134>1 {udp_ts_str} edge-02 smoke-syslog 4243 - - {marker} syslog udp"
+          with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+              sock.sendto(syslog_udp_line.encode("utf-8"), ("127.0.0.1", 5514))
+
+          # 5. Local login + mint API token with zero manual steps.
+          cj = http.cookiejar.CookieJar()
+          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+          login_req = urllib.request.Request(
+              f"{base_url}/auth/local/login",
+              data=json.dumps({"email": admin_email, "password": admin_password}).encode(),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with opener.open(login_req, timeout=10) as resp:
+              assert resp.status == 200, f"local login failed: {resp.status}"
+
+          tok_req = urllib.request.Request(
+              f"{base_url}/me/tokens",
+              data=json.dumps({
+                  "name": "ci-smoke",
+                  "scopes": ["teams:read", "sources:read", "logs:read"],
+              }).encode(),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with opener.open(tok_req, timeout=10) as resp:
+              assert resp.status == 201, f"token create failed: {resp.status}"
+              token = json.loads(resp.read().decode())["data"]["token"]
+              assert token.startswith("logchef_"), f"unexpected token prefix: {token[:12]}"
+
+          def api(method, path, body=None):
+              req = urllib.request.Request(
+                  f"{base_url}{path}",
+                  data=json.dumps(body).encode() if body is not None else None,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Content-Type": "application/json",
+                  },
+                  method=method,
+              )
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  return json.loads(resp.read().decode())
+
+          teams = api("GET", "/me/teams")["data"]
+          default_team = next((t for t in teams if t["name"] == "Default"), None)
+          assert default_team is not None, f"Default team missing: {teams}"
+          team_id = default_team["id"]
+
+          sources = api("GET", f"/teams/{team_id}/sources")["data"]
+          logs_src = next((s for s in sources if s["name"] == "Logs" and s["source_type"] == "clickhouse"), None)
+          assert logs_src is not None, f"Logs ClickHouse source missing: {sources}"
+          source_id = logs_src["id"]
+
+          tr = {
+              "start_time": (now - timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S"),
+              "end_time": (now + timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S"),
+          }
+
+          # Poll until all 6 smoke records flush from Vector (2s batch timeout) into ClickHouse.
+          rows = []
+          deadline = time.time() + 30
+          while time.time() < deadline:
+              res = api("POST", f"/teams/{team_id}/sources/{source_id}/logchefql/query", {
+                  "query": f'body~"{marker}"',
+                  "limit": 20,
+                  **tr,
+              })
+              rows = (res.get("data") or {}).get("logs") or []
+              if len(rows) >= 6:
+                  break
+              time.sleep(1)
+
+          assert len(rows) == 6, f"expected 6 smoke logs, got {len(rows)}: {json.dumps(rows, indent=2)}"
+          by_body = {r["body"]: r for r in rows}
+
+          def assert_ts_ms(actual_ts, expected_dt, label):
+              parsed = datetime.fromisoformat(actual_ts.replace("Z", "+00:00"))
+              if parsed.tzinfo is None:
+                  parsed = parsed.replace(tzinfo=timezone.utc)
+              want_ms = int(expected_dt.timestamp() * 1000)
+              got_ms = int(parsed.timestamp() * 1000)
+              assert got_ms == want_ms, f"{label}: timestamp mismatch got={actual_ts} ({got_ms}) want={expected_dt.isoformat()} ({want_ms})"
+
+          # Assert OTLP row
+          r = by_body[f"{marker} otlp nested"]
+          assert r["service_name"] == "smoke-otlp", r
+          assert r["namespace"] == "smoke-prod", r
+          assert r["severity_text"] == "ERROR", r
+          assert int(r["severity_number"]) == 17, r
+          assert r["trace_id"] == trace_id, r
+          assert r["span_id"] == span_id, r
+          assert int(r["trace_flags"]) == 1, r
+          assert_ts_ms(r["timestamp"], ts_otlp, "otlp")
+          attrs = r["log_attributes"]
+          assert isinstance(attrs, dict) and all(isinstance(v, str) for v in attrs.values()), attrs
+          for k, v in {
+              "host.name": "web-1",
+              "host.replicas": "3",
+              "http.status_code": "502",
+              "retry": "true",
+              "user.id": "u-42",
+              "user.meta.tier": "pro",
+              "tags": '["checkout","v2"]',
+          }.items():
+              assert attrs.get(k) == v, f"otlp attr {k}: got {attrs.get(k)!r}, want {v!r}; all={attrs}"
+
+          # Assert JSON RFC3339 row
+          r = by_body[f"{marker} json rfc3339"]
+          assert r["service_name"] == "smoke-json", r
+          assert r["namespace"] == "smoke-prod", r
+          assert r["severity_text"] == "WARN", r
+          assert int(r["severity_number"]) == 13, r
+          assert_ts_ms(r["timestamp"], ts_json_rfc, "json-rfc3339")
+          attrs = r["log_attributes"]
+          assert all(isinstance(v, str) for v in attrs.values()), attrs
+          assert attrs.get("request.id") == "req-99", attrs
+          assert attrs.get("request.retries") == "2", attrs
+          assert attrs.get("ok") == "false", attrs
+
+          # Assert JSON epoch seconds & milliseconds rows
+          r = by_body[f"{marker} json epoch-sec"]
+          assert r["severity_text"] == "INFO", r
+          assert_ts_ms(r["timestamp"], ts_json_epoch_sec, "json-epoch-sec")
+
+          r = by_body[f"{marker} json epoch-ms"]
+          assert r["severity_text"] == "DEBUG", r
+          assert_ts_ms(r["timestamp"], ts_json_epoch_ms, "json-epoch-ms")
+
+          # Assert Syslog TCP & UDP rows
+          r = by_body[f"{marker} syslog tcp"]
+          assert r["service_name"] == "smoke-syslog", r
+          assert r["namespace"] == "syslog", r
+          assert r["severity_text"] == "ERROR", r
+          assert int(r["severity_number"]) == 17, r
+          assert_ts_ms(r["timestamp"], ts_syslog_tcp, "syslog-tcp")
+          assert r["log_attributes"].get("syslog.hostname") == "edge-01", r
+          assert r["log_attributes"].get("syslog.procid") == "4242", r
+
+          r = by_body[f"{marker} syslog udp"]
+          assert r["service_name"] == "smoke-syslog", r
+          assert r["namespace"] == "syslog", r
+          assert r["severity_text"] == "INFO", r
+          assert_ts_ms(r["timestamp"], ts_syslog_udp, "syslog-udp")
+          assert r["log_attributes"].get("syslog.hostname") == "edge-02", r
+
+          print("PASS: all 6 OTLP (protobuf), JSON (RFC3339 + epoch), and Syslog (TCP + UDP) assertions succeeded")
+          PY
+
+      - name: Dump container status and logs on failure
+        if: failure()
+        run: |
+          docker compose -f "$COMPOSE_FILE" ps -a || true
+          docker compose -f "$COMPOSE_FILE" logs --tail=100 || true
+
+      - name: Tear down stack
+        if: always()
+        run: |
+          docker compose -f "$COMPOSE_FILE" down -v || true
+          rm -f deployment/docker/.env

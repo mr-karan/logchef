@@ -1336,7 +1336,7 @@ try {
       <div class="section-head">
         <span class="kicker">Deployment</span>
         <h2 class="section-title">One binary. Up in minutes.</h2>
-        <p class="section-desc">Logchef itself has no runtime dependencies. Start with the bundled local demo stack, or download the binary and configure it for the ClickHouse, VictoriaLogs or Loki backend you already run.</p>
+        <p class="section-desc">Logchef itself has no runtime dependencies. Start with the self-hosted Docker Compose starter, or download the binary and configure it for the ClickHouse, VictoriaLogs or Loki backend you already run.</p>
       </div>
 
       <div class="term">
@@ -1346,12 +1346,20 @@ try {
           <button class="copy-btn">Copy</button>
         </div>
         <div class="term-body" id="code-docker">
-          <pre><span class="code-comment"># Start the bundled Logchef + ClickHouse demo stack</span>
-curl -LO https://raw.githubusercontent.com/mr-karan/logchef/main/deployment/docker/docker-compose.yml
+          <pre><span class="code-comment"># Fetch the self-hosted starter (Logchef + ClickHouse + Vector)</span>
+git clone --depth 1 --filter=blob:none --sparse https://github.com/mr-karan/logchef.git
+cd logchef &amp;&amp; git sparse-checkout set deployment/docker &amp;&amp; cd deployment/docker
 
+<span class="code-comment"># Generate required secrets in .env and start</span>
+cp .env.example .env
+sed -i.bak \
+  -e <span class="code-string">"s|^LOGCHEF_API_TOKEN_SECRET=.*|LOGCHEF_API_TOKEN_SECRET=$(openssl rand -hex 32)|"</span> \
+  -e <span class="code-string">"s|^LOGCHEF_ADMIN_PASSWORD=.*|LOGCHEF_ADMIN_PASSWORD=$(openssl rand -hex 16)|"</span> \
+  -e <span class="code-string">"s|^CLICKHOUSE_PASSWORD=.*|CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)|"</span> \
+  .env &amp;&amp; rm -f .env.bak
 docker compose up -d
 
-<span class="code-comment"># Open http://localhost:8125</span></pre>
+<span class="code-comment"># Open http://localhost:8125 (credentials in .env)</span></pre>
         </div>
         <div class="term-body" id="code-binary" style="display: none;">
           <pre><span class="code-comment"># Set the latest release from GitHub, then download for your platform</span>
