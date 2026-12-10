@@ -403,8 +403,25 @@ func typeArguments(columnType, typeName string) (string, bool) {
 func splitTypeArguments(value string) []string {
 	var parts []string
 	start, depth := 0, 0
-	for i, r := range value {
-		switch r {
+	var quote byte
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if quote != 0 {
+			switch c {
+			case '\\':
+				i++
+			case quote:
+				if i+1 < len(value) && value[i+1] == quote {
+					i++
+				} else {
+					quote = 0
+				}
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"', '`':
+			quote = c
 		case '(':
 			depth++
 		case ')':

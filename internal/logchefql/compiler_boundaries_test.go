@@ -3,6 +3,7 @@ package logchefql
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -166,5 +167,49 @@ func TestValidateDistinguishesTrailingParentheses(t *testing.T) {
 		if got.Valid || got.Error == nil || got.Error.Message != tc.message {
 			t.Errorf("Validate(%q) = %+v, want %q", tc.query, got.Error, tc.message)
 		}
+	}
+}
+
+func TestTranslateFieldsUsedForDottedNames(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{`"http.status_code"=200`, "http.status_code"},
+		{`'http.status_code'=200`, "http.status_code"},
+		{`http.status_code=200`, "http"},
+		{`"http.headers".host="example.com"`, "http.headers"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			result := Translate(tc.query, nil)
+			if !result.Valid {
+				t.Fatalf("translation failed: %v", result.Error)
+			}
+			if want := []string{tc.want}; !slices.Equal(result.FieldsUsed, want) {
+				t.Errorf("fields_used = %q, want %q", result.FieldsUsed, want)
+			}
+		})
+	}
+}
+
+func TestTranslateSubstringOnMapOfEnums(t *testing.T) {
+	for _, tc := range []struct {
+		name, columnType string
+	}{
+		{"parenthesis", `Map(String, Enum8('a)b' = 1, 'c' = 2))`},
+		{"backslash-escaped quote", `Map(String, Enum8('a\'),b' = 1, 'c' = 2))`},
+		{"doubled quote", `Map(String, Enum8('a''),b' = 1, 'c' = 2))`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := &Schema{Columns: []ColumnInfo{{Name: "attrs", Type: tc.columnType}}}
+			result := Translate(`attrs.status~"b"`, schema)
+			if !result.Valid {
+				t.Fatalf("translation failed: %v", result.Error)
+			}
+			want := "positionCaseInsensitive(toString(`attrs`['status']), 'b') > 0"
+			if result.SQL != want {
+				t.Errorf("SQL = %q, want %q", result.SQL, want)
+			}
+		})
 	}
 }

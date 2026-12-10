@@ -50,6 +50,7 @@ func filterCorpusInputs() []struct {
 		{name: "quoted_nested_single", query: `attributes.'http.status_code'>=500 and env="prod"`},
 		{name: "deep_quoted_path", query: `body."user.meta".region="us-east-1"`},
 		{name: "quoted_top_level_hyphen", query: `"service-name"="api" and level="warn"`},
+		{name: "quoted_dotted_column_and_nested_path", query: `"http.status_code"=200 and http.status_code=200`},
 		{name: "at_prefixed_field", query: `@timestamp>"2025-01-01T00:00:00Z" and @metadata.env="prod"`},
 		{name: "escaped_double_quotes_and_backslash", query: `msg="a\"b\\c'd" and level="error"`},
 		{name: "escaped_single_quotes", query: `msg='it\'s "ok"' and status=200`},
