@@ -2,9 +2,11 @@ package audit_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -328,5 +330,97 @@ func TestSourceFieldsRecordLokiConnection(t *testing.T) {
 		if strings.Contains(string(h.store.events[0].Changes)+h.logs.String(), `"`+leak) {
 			t.Errorf("%q reached the event or the log line", leak)
 		}
+	}
+}
+
+func TestVictoriaLogsAuditRecordsOptimizerAndHeaderChanges(t *testing.T) {
+	source := models.Source{
+		SourceType:       models.SourceTypeVictoriaLogs,
+		ConnectionConfig: json.RawMessage(`{"base_url":"https://logs.example.com","optimizer":{"enabled":false},"headers":{"X-Account":"old"}}`),
+	}
+	e := event(audit.SourceUpdate)
+	e.Before = audit.SourceFields(&source)
+	source.ConnectionConfig = json.RawMessage(`{"base_url":"https://logs.example.com","optimizer":{"enabled":true},"headers":{"X-Account":"new"}}`)
+	e.After = audit.SourceFields(&source)
+
+	h := newMemHarness()
+	h.rec.Record(t.Context(), e)
+	got := decode(t, h.store.events[0].Changes)
+	want := `{"connection.headers":{"changed":true,"secret":true},"connection.optimizer.enabled":{"from":false,"to":true}}`
+	if mustJSON(t, got) != want {
+		t.Errorf("VictoriaLogs audit change = %v, want %s", got, want)
+	}
+}
+
+func TestVictoriaLogsAuditMarksUnreadableConnection(t *testing.T) {
+	h := newMemHarness()
+	e := event(audit.SourceUpdate)
+	e.After = audit.SourceFields(&models.Source{
+		SourceType:       models.SourceTypeVictoriaLogs,
+		ConnectionConfig: json.RawMessage(`{"base_url":false}`),
+	})
+	h.rec.Record(t.Context(), e)
+	changes := decode(t, h.store.events[0].Changes)
+	if got := mustJSON(t, changes["connection.unreadable"]); got != `{"to":true}` {
+		t.Errorf("connection.unreadable change = %s, want true", got)
+	}
+	if _, ok := changes["connection.base_url"]; ok {
+		t.Error("audit recorded a URL for an unreadable connection")
+	}
+}
+
+func TestSavedViewAuditRecordsFilterDigest(t *testing.T) {
+	view := models.SavedView{}
+	e := event(audit.SavedViewUpdate)
+	e.Before = audit.SavedViewFields(&view)
+	view.Definition.Filter = new(`service = "checkout"`)
+	e.After = audit.SavedViewFields(&view)
+
+	h := newMemHarness()
+	h.rec.Record(t.Context(), e)
+	ev := h.store.events[0]
+	got := decode(t, ev.Changes)
+	if change := mustJSON(t, got["filter_language"]); change != `{"from":null,"to":"logchefql"}` {
+		t.Errorf("filter language = %s, want LogchefQL", change)
+	}
+	sum := sha256.Sum256([]byte(*view.Definition.Filter))
+	want := fmt.Sprintf(`{"to":{"bytes":%d,"sha256":"%x"}}`, len(*view.Definition.Filter), sum)
+	if change := mustJSON(t, got["filter"]); change != want {
+		t.Errorf("filter = %s, want %s", change, want)
+	}
+}
+
+func TestAlertSilenceAuditRecordsWeeklySchedule(t *testing.T) {
+	h := newMemHarness()
+	e := event(audit.AlertSilenceCreate)
+	e.After = audit.AlertSilenceFields(&models.AlertSilence{
+		Weekly: &models.SilenceWeeklyWindow{
+			Weekdays: []int{1, 4}, Start: "17:00", DurationMinutes: 30, Timezone: "UTC",
+		},
+	})
+	h.rec.Record(t.Context(), e)
+
+	changes := decode(t, h.store.events[0].Changes)
+	for key, want := range map[string]string{
+		"weekly.weekdays":         `{"to":["1","4"]}`,
+		"weekly.start":            `{"to":"17:00"}`,
+		"weekly.duration_minutes": `{"to":30}`,
+		"weekly.timezone":         `{"to":"UTC"}`,
+	} {
+		if got := mustJSON(t, changes[key]); got != want {
+			t.Errorf("%s = %s, want %s", key, got, want)
+		}
+	}
+}
+
+func TestReportRecipientsKeepsRecipientKindsAndTargets(t *testing.T) {
+	rows := []models.ReportRecipient{
+		{Kind: models.ReportRecipientUser, UserID: new(models.UserID(42))},
+		{Kind: models.ReportRecipientEmail, Email: "oncall@example.com"},
+		{Kind: models.ReportRecipientTeam, TeamID: new(models.TeamID(17))},
+	}
+	want := []string{"email:oncall@example.com", "team:17", "user:42"}
+	if got := audit.ReportRecipients(rows); !slices.Equal(got, want) {
+		t.Errorf("recipients = %q, want %q", got, want)
 	}
 }
