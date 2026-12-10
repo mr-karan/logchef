@@ -216,19 +216,16 @@ Run the command in `fix` to sign in again. A script or agent can read `error.typ
 
 ### API Token Authentication
 
-For CI, scripts, and other automation where no one can approve a browser prompt, use an API token. A token passed with `--token` or `LOGCHEF_AUTH_TOKEN` takes precedence over a saved sign-in.
+For CI, scripts, and other automation where no one can approve a browser prompt, use an API token. Pass it with `--token` or `LOGCHEF_AUTH_TOKEN`. The CLI uses it for that invocation in place of any saved credential. API tokens already in the config file still work.
 
 ```bash
-# Set token via environment variable
+export LOGCHEF_SERVER_URL="https://logs.example.com"
 export LOGCHEF_AUTH_TOKEN="logchef_1_abc123..."
-logchef query ""
-
-# Or pass token as argument
-logchef --token "logchef_1_abc123..." query ""
-
-# Or save to config file
-logchef config set auth.token "logchef_1_abc123..."
+logchef doctor
+logchef query "" --team "<team>" --source "<source>"
 ```
+
+The CLI sends the token to the server selected by `--context` or `LOGCHEF_CONTEXT`. If neither is set, it uses `--server` or `LOGCHEF_SERVER_URL`, then falls back to the saved current context.
 
 Create an API token in the web UI under the user menu > **Profile** > **API tokens** (`/settings/profile`), or see
 [Service Tokens](/features/service-tokens/) for non-login automation accounts.
