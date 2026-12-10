@@ -36,6 +36,7 @@ func TestPrincipalRequire(t *testing.T) {
 		{"oauth with no scopes", OAuthPrincipal(nil, 1, "c", nil), false},
 		{"assistant holds logs:read", AssistantPrincipal(&models.User{}), true},
 		{"zero method", Principal{User: &models.User{Role: models.UserRoleAdmin}}, false},
+		{"zero method with matching scopes", Principal{scopes: []models.TokenScope{models.TokenScopeLogsRead}}, false},
 		{"unknown method", Principal{Method: AuthMethod(99), scopes: []models.TokenScope{models.TokenScopeLogsRead}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
