@@ -48,9 +48,9 @@
 
 ## Auth and contexts
 
-Logchef uses kubectl-style **contexts** — one per server. The token is stored in
-`~/.config/logchef/logchef.json` (created `0600`; exact dir follows the OS config
-convention / `$XDG_CONFIG_HOME`).
+Logchef uses kubectl-style **contexts** — one per server. `logchef auth` saves the
+OAuth grant in `~/.config/logchef/logchef.json` (created `0600`; exact dir follows the
+OS config convention / `$XDG_CONFIG_HOME`). Run `logchef config path` to see it.
 
 ```bash
 logchef auth --server https://logs.example.com   # Logchef OAuth browser login → creates/updates a context
