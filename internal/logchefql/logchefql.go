@@ -261,9 +261,12 @@ func extractFieldsFromAST(node ASTNode) []string {
 		}
 		switch v := n.(type) {
 		case *ExpressionNode:
-			fieldName := getFieldName(v.Key)
-			if idx := strings.Index(fieldName, "."); idx > 0 {
-				fieldName = fieldName[:idx]
+			var fieldName string
+			switch key := v.Key.(type) {
+			case string:
+				fieldName = key
+			case NestedField:
+				fieldName = key.Base
 			}
 			if fieldName != "" && !seen[fieldName] {
 				seen[fieldName] = true

@@ -89,6 +89,7 @@ func TestTypedContainerFieldResolution(t *testing.T) {
 		{"json typed regex", `payload.value~"1"`, "payload", "JSON(value UInt64)", "positionCaseInsensitive", "toString(`payload`.`value`)"},
 		{"map with nested key type", `attributes.value~"1"`, "attributes", "Map(LowCardinality(String), UInt64)", "positionCaseInsensitive", "toString(`attributes`['value'])"},
 		{"json string after a decimal type", `payload.code~"x"`, "payload", "JSON(price Decimal(18, 4), code String)", "positionCaseInsensitive", "positionCaseInsensitive(`payload`.`code`,"},
+		{"json string after a quoted path", `payload.code~"x"`, "payload", "JSON(`can't` String, code String)", "positionCaseInsensitive", "positionCaseInsensitive(`payload`.`code`,"},
 		{"json dynamic regex", `payload.value~"x"`, "payload", "JSON", "positionCaseInsensitive", "toString(`payload`.`value`)"},
 		{"nullable json dynamic regex", `payload.value~"x"`, "payload", "Nullable(JSON)", "positionCaseInsensitive", "toString(assumeNotNull(`payload`).`value`)"},
 		{"nullable low cardinality string", `payload~"x"`, "payload", "LowCardinality(Nullable(String))", "positionCaseInsensitive", "`payload`"},

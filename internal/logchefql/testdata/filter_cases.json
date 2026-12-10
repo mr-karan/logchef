@@ -411,6 +411,42 @@
       "has_pipe": false
     },
     {
+      "name": "quoted_dotted_column_and_nested_path",
+      "query": "\"http.status_code\"=200 and http.status_code=200",
+      "fields_used": [
+        "http.status_code",
+        "http"
+      ],
+      "all_fields": [
+        {
+          "name": "http.status_code",
+          "base_name": "http.status_code"
+        },
+        {
+          "name": "http.status_code",
+          "base_name": "http"
+        }
+      ],
+      "conditions": [
+        {
+          "field": "http.status_code",
+          "operator": "=",
+          "value": "200",
+          "is_regex": false
+        },
+        {
+          "field": "http.status_code",
+          "operator": "=",
+          "value": "200",
+          "is_regex": false
+        }
+      ],
+      "filtered_columns": [
+        "http.status_code"
+      ],
+      "has_pipe": false
+    },
+    {
       "name": "at_prefixed_field",
       "query": "@timestamp>\"2025-01-01T00:00:00Z\" and @metadata.env=\"prod\"",
       "fields_used": [
