@@ -1,0 +1,139 @@
+---
+title: Sending Logs
+head:
+  - tag: title
+    content: "Sending Logs to the Logchef Starter (OTLP, JSON, Syslog) | Logchef"
+description: "Ship logs to the self-hosted Logchef starter's Vector pipeline over OTLP/gRPC, OTLP/HTTP protobuf, JSON/NDJSON HTTP, or Syslog TCP/UDP, and query log_attributes in LogchefQL."
+---
+
+The self-hosted [Docker starter](/getting-started/quickstart/) and [Helm standalone preset](/integration/kubernetes/#self-hosting-logchef-on-kubernetes) run Vector in front of ClickHouse (`default.logs`). Vector normalizes every input onto Logchef's 10-column [OpenTelemetry schema](/integration/schema-design/):
+
+`timestamp`, `trace_id`, `span_id`, `trace_flags`, `severity_text`, `severity_number`, `service_name`, `namespace`, `body`, and `log_attributes`.
+
+| Protocol | Port | Transport / path | Notes |
+| --- | --- | --- | --- |
+| OTLP/gRPC | `4317` | TCP (gRPC) | Logs only; metrics and traces are ignored |
+| OTLP/HTTP | `4318` | `POST /v1/logs` | Requires `Content-Type: application/x-protobuf` |
+| JSON / NDJSON | `8080` | `POST /logs` | Single JSON object per line or NDJSON batch |
+| Syslog | `5514` | TCP and UDP | RFC 3164 and RFC 5424 |
+
+In Docker Compose, these ports bind to `127.0.0.1` by default. In the Helm standalone preset, they are exposed inside the cluster on the `logchef-vector` ClusterIP Service (named `<release>-logchef-vector` when the release name does not contain `logchef`).
+
+## OpenTelemetry (OTLP)
+
+Point any OpenTelemetry SDK or collector at `:4318` (HTTP protobuf) or `:4317` (gRPC):
+
+```bash
+# OTLP/HTTP (protobuf)
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+export OTEL_SERVICE_NAME=checkout-api
+export OTEL_RESOURCE_ATTRIBUTES=service.namespace=prod
+
+# Or OTLP/gRPC
+export OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317
+```
+
+:::caution[Why OTLP/HTTP JSON on `:4318` is rejected]
+Vector's `opentelemetry` HTTP source accepts only `Content-Type: application/x-protobuf` on `/v1/logs` and rejects `application/json` payloads. Standard OpenTelemetry SDKs default to protobuf (or gRPC). For quick `curl` tests or plain JSON shippers, use `POST :8080/logs` below.
+:::
+
+Vector's `remap_otlp` transform maps OTLP log records as follows:
+
+- **Timestamp:** `timeUnixNano` (when non-zero), falling back to `observedTimeUnixNano`, then receive time, stored as UTC `DateTime64(3)`.
+- **Service & namespace:** `service.name` resource attribute (fallback `"unknown"`) and `service.namespace` or `k8s.namespace.name` (fallback `"default"`).
+- **Severity:** `severityText` (uppercased) and `severityNumber`; if one is omitted, it is derived from the other per the OpenTelemetry spec (default `INFO` / `9`).
+- **Trace context:** `trace_id`, `span_id`, and `flags` (`trace_flags`).
+- **Body:** string log body as-is; structured bodies are JSON-encoded.
+
+## JSON and NDJSON over HTTP
+
+Send a single JSON object or a newline-delimited NDJSON batch to `POST /logs` on port `8080`:
+
+```bash
+# Single JSON event
+curl -sS -X POST http://127.0.0.1:8080/logs \
+  -H 'Content-Type: application/json' \
+  -d '{"time":"2026-12-10T18:00:00.321Z","service":"billing","namespace":"prod","level":"warn","message":"retrying invoice","request":{"id":"req-99","retries":2}}'
+
+# NDJSON batch (one JSON object per line)
+curl -sS -X POST http://127.0.0.1:8080/logs \
+  -H 'Content-Type: application/x-ndjson' \
+  --data-binary $'{"ts":1765389600.789,"service":"worker","level":"info","msg":"job started"}\n{"timestamp":1765389601234,"service":"worker","level":"error","msg":"job failed","code":502}\n'
+```
+
+Accepted top-level keys in `deployment/docker/vector.toml` (`remap_json`):
+
+| Column | Keys checked (in order) | Accepted values / fallback |
+| --- | --- | --- |
+| `timestamp` | `timestamp` → `time` → `ts` → `@timestamp` | RFC3339 / ISO-8601 string (any offset, converted to UTC), or Unix epoch in seconds (int/float), ms (`>= 1e11`), µs (`>= 1e14`), or ns (`>= 1e17`); fallback: receive time |
+| `body` | `body` → `message` → `msg` | String as-is; non-strings are JSON-encoded; fallback: `""` |
+| `severity_text` / `severity_number` | `severity_text` → `level` → `severity` → `lvl` (plus optional `severity_number`) | `FATAL`/`CRIT`/`CRITICAL`/`EMERG`/`PANIC` → `FATAL` (`21`), `ERROR`/`ERR` → `ERROR` (`17`), `WARN`/`WARNING` → `WARN` (`13`), `DEBUG` → `DEBUG` (`5`), `TRACE` → `TRACE` (`1`), anything else → `INFO` (`9`) |
+| `service_name` | `service_name` → `service` | Fallback: `"unknown"` |
+| `namespace` | `namespace` → `env` | Fallback: `"default"` |
+| `trace_id`, `span_id`, `trace_flags` | `trace_id`, `span_id`, `trace_flags` | Optional; fallback `""`, `""`, `0` |
+
+Every remaining key — plus any nested object under `log_attributes` or `attributes` — is flattened into `log_attributes`.
+
+## Syslog (TCP and UDP)
+
+Vector listens for RFC 3164 and RFC 5424 syslog on port `5514` over both TCP and UDP:
+
+```bash
+# TCP (newline-terminated)
+printf '<131>1 2026-12-10T18:04:26.654Z edge-01 nginx 4242 - - upstream timed out\n' \
+  | nc -w1 127.0.0.1 5514
+
+# UDP
+printf '<134>1 2026-12-10T18:04:41.111Z edge-02 nginx 4243 - - upstream healthy' \
+  | nc -u -w1 127.0.0.1 5514
+```
+
+`remap_syslog` sets `namespace` to `"syslog"`, `service_name` to `appname` (fallback `"syslog"`), `body` to `message`, and maps syslog severities (`emerg`/`alert`/`crit` → `FATAL`, `err`/`error` → `ERROR`, `warning`/`warn` → `WARN`, `debug` → `DEBUG`, `info`/`notice` → `INFO`). Parsed header fields are stored in `log_attributes` as `syslog.hostname`, `syslog.facility`, `syslog.procid`, `syslog.version`, and `syslog.msgid`.
+
+## How `log_attributes` are stored
+
+ClickHouse stores `log_attributes` as `Map(LowCardinality(String), String)`, so every value must be a string:
+
+- **Nested objects** (from OTLP resource attributes, OTLP log attributes, or JSON payloads) are flattened with `.` separators. For example, `{"user": {"id": "u-42", "meta": {"tier": "pro"}}}` becomes `user.id = "u-42"` and `user.meta.tier = "pro"`.
+- **Arrays** are JSON-encoded as strings, e.g. `tags = '["checkout","v2"]'`.
+- **Numbers and booleans** are stringified (`502` → `"502"`, `true` → `"true"`), and `null` values are omitted.
+- On OTLP events, resource attributes are merged first and log attributes override on key collision. On JSON events, explicit `log_attributes` / `attributes` keys override top-level extras on collision.
+
+Quote keys containing dots in LogchefQL:
+
+```text
+service_name="checkout-api" and log_attributes."http.status_code"="502"
+```
+
+```text
+log_attributes."user.meta.tier"="pro" and log_attributes."host.name"="web-1"
+```
+
+## Receiving logs from other hosts
+
+The Docker starter binds Vector to `127.0.0.1` so unauthenticated ingest ports are never exposed on a public interface by accident.
+
+To accept logs from other machines:
+
+1. Bind `VECTOR_BIND_ADDR` in `.env` to a private interface IP (such as a VPC, LAN, or Tailscale address) rather than a public IP, or to `0.0.0.0` behind a host firewall that restricts ports `4317`, `4318`, `8080`, and `5514` to trusted senders:
+
+   ```bash
+   VECTOR_BIND_ADDR=10.0.0.12
+   ```
+
+2. Apply the change:
+
+   ```bash
+   docker compose up -d vector
+   ```
+
+3. If logs cross an untrusted network, terminate TLS and enforce authentication at a reverse proxy (or enable Vector's `tls` and `auth` options in `deployment/docker/vector.toml`) before exposing HTTP or OTLP endpoints.
+
+## Next steps
+
+- Ship container stdout/stderr directly from Docker hosts: [Docker Logs](/integration/docker/)
+- Collect cluster pod logs in Kubernetes: [Kubernetes Logs](/integration/kubernetes/)
+- Customize ClickHouse codecs and indexes: [Schema Design](/integration/schema-design/)
+- Back up your starter stack and manage retention: [Backup & Upgrades](/operations/backup-upgrade/)

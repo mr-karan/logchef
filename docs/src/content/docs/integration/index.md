@@ -16,6 +16,7 @@ The guides below cover each collection path, how to shape the ClickHouse schema,
 
 ## Shipping Logs
 
+- [Sending Logs](/integration/sending-logs/) — send OTLP, JSON/NDJSON HTTP, and Syslog into the self-hosted starter's Vector pipeline
 - [Shipping Logs with Vector](/integration/vector/) — general-purpose log pipeline: syslog, files, Docker, journald
 - [OpenTelemetry Collector](/integration/otel-collector/) — the `clickhouseexporter` and the `otel_logs` schema
 - [Kubernetes Logs](/integration/kubernetes/) — DaemonSet collection with the Collector or Vector

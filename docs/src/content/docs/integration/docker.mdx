@@ -11,6 +11,8 @@ socket and streams stdout/stderr from every running container, no log driver
 configuration needed. This is the simplest path from plain Docker (or Docker
 Compose) hosts into ClickHouse or VictoriaLogs for querying with Logchef.
 
+If you want a complete self-hosted Logchef + ClickHouse + Vector stack first, start with the [Docker Compose starter](/getting-started/quickstart/) and [Sending Logs](/integration/sending-logs/). You can add the `docker_logs` source below directly to the starter's `deployment/docker/vector.toml` (and mount `/var/run/docker.sock:ro` on the `vector` service) to collect host container logs into the same `default.logs` table.
+
 ## Prerequisites
 
 - ClickHouse or VictoriaLogs, running and accessible. Logchef's built-in schema needs 26.8 or later for its text index. Older versions work with tables you create yourself.
@@ -241,6 +243,7 @@ namespace:="docker" AND severity_text:="ERROR" | fields _time, service_name, _ms
 
 ## Next steps
 
+- Self-hosting the full Docker Compose stack? See [Quick Start](/getting-started/quickstart/), [Sending Logs](/integration/sending-logs/), and [Backup & Upgrades](/operations/backup-upgrade/)
 - Running Logchef itself in a container with limited egress? Read
   [Update checks and privacy](/getting-started/configuration/#update-checks-and-privacy)
 - Running in Kubernetes instead of plain Docker? See [Kubernetes Logs](/integration/kubernetes/)

@@ -58,9 +58,9 @@ Key areas of the docs:
 - Getting Started: install, configure, and understand the architecture.
 - Querying Logs: LogchefQL syntax and aggregations, SQL examples, LogsQL and LogQL queries, time macros, the query interface, and the field sidebar.
 - Features: collections/saved queries, saved views, dashboards, alerting, scheduled reports, AI query generation, the ClickHouse schema advisor, user management, service tokens, and declarative provisioning.
-- Integration: CLI, MCP server (for AI assistants), and schema design guidance.
+- Integration: sending logs to the self-hosted starter (OTLP, JSON, Syslog), Vector, OpenTelemetry Collector, Kubernetes, Docker, CLI, MCP server, and schema design guidance.
 - Tutorials: connecting VictoriaLogs and Grafana Loki, ingesting via Vector/OTEL, and a worked NGINX logs example.
-- Operations: database backends (SQLite vs Postgres), reverse proxy and subpath setup, the Prometheus metrics reference, and the audit log.`,
+- Operations: database backends (SQLite vs Postgres), backup/retention/upgrades for self-hosted Compose and Helm standalone installs, reverse proxy and subpath setup, the Prometheus metrics reference, and the audit log.`,
           optionalLinks: [
             {
               label: "GitHub repository",
@@ -215,6 +215,7 @@ Key areas of the docs:
           label: "Integration",
           items: [
             { label: "Overview", link: "/integration/" },
+            { label: "Sending Logs", link: "/integration/sending-logs/" },
             { label: "Vector", link: "/integration/vector/" },
             { label: "OpenTelemetry Collector", link: "/integration/otel-collector/" },
             { label: "Kubernetes Logs", link: "/integration/kubernetes/" },
@@ -261,6 +262,7 @@ Key areas of the docs:
           label: "Operations",
           items: [
             { label: "Database & High Availability", link: "/operations/database-backends/" },
+            { label: "Backup & Upgrades", link: "/operations/backup-upgrade/" },
             { label: "Reverse Proxy", link: "/operations/reverse-proxy/" },
             { label: "Metrics Reference", link: "/operations/metrics/" },
             { label: "Audit Log", link: "/operations/audit-log/" },
