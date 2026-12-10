@@ -6,10 +6,18 @@ head:
 description: Connect Claude Code, Codex, Cursor, Claude.ai, and ChatGPT to Logchef. Use the CLI for a read-only setup preview, or the built-in MCP endpoint with OAuth.
 ---
 
+import AgentSetupPrompt from '../../../components/AgentSetupPrompt.astro';
+
 An agent can use Logchef in two ways:
 
 - **The CLI.** The agent runs `logchef` commands in a terminal. Refer to [Run the preview](#run-the-preview).
 - **The MCP endpoint.** The agent calls tools over the [Model Context Protocol](/integration/mcp-server/). Refer to [Connect over MCP](#connect-over-mcp).
+
+## Set up the CLI with your agent
+
+Paste this prompt into Claude Code, Codex, or Cursor.
+
+<AgentSetupPrompt />
 
 ## Run the preview
 
