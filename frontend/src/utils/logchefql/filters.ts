@@ -7,7 +7,7 @@ export const NUMBER_OPERATORS: readonly FilterOperator[] = ['=', '!=', '>', '>='
 
 // Values longer than this are filtered with "contains"; an exact match on a
 // whole log line almost never matches anything else.
-export const LONG_VALUE_LENGTH = 80
+const LONG_VALUE_LENGTH = 80
 const CONTAINS_TERM_LENGTH = 60
 const IDENT = /^@?[a-zA-Z_][a-zA-Z0-9_:@-]*$/
 
@@ -21,7 +21,7 @@ export function quoteValue(value: string): string {
   return `"${escaped}"`
 }
 
-export function formatValue(value: unknown): string {
+function formatValue(value: unknown): string {
   if (value === null || value === undefined) return 'null'
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
   if (typeof value === 'string') return quoteValue(value)

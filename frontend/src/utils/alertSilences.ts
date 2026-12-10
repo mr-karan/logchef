@@ -10,7 +10,7 @@ export type SilenceStatus = "active" | "scheduled" | "expired";
  * and alertname and severity, which win a name clash. Mirrors
  * SilenceLabels in internal/alerts/silence.go.
  */
-export function silenceLabels(alert: Alert, group: Record<string, string> | undefined): Record<string, string> {
+function silenceLabels(alert: Alert, group: Record<string, string> | undefined): Record<string, string> {
   return { ...alert.labels, ...group, alertname: alert.name, severity: alert.severity };
 }
 
@@ -29,7 +29,7 @@ export function groupMatchers(alert: Alert, group: Record<string, string> | unde
  * are exact here; inside a weekly window the server's `active` flag from the
  * last load decides, since that needs the window's time zone rules.
  */
-export function silenceActiveAt(silence: AlertSilence, now: number): boolean {
+function silenceActiveAt(silence: AlertSilence, now: number): boolean {
   if (silence.ends_at && new Date(silence.ends_at).getTime() <= now) return false;
   if (silence.schedule_kind === "once") return !!silence.starts_at && new Date(silence.starts_at).getTime() <= now;
   return silence.active;
@@ -53,7 +53,7 @@ export function silenceStatus(silence: AlertSilence, now: number): SilenceStatus
 }
 
 /** "2h 30m", "45m", "1h". */
-export function formatMinutes(minutes: number): string {
+function formatMinutes(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   if (!h) return `${m}m`;

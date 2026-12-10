@@ -45,7 +45,7 @@ export const formatCount = (count: number): string => {
 }
 
 // Past this many distinct values a top-values list is mostly fragments with tiny counts.
-export const TOP_VALUES_DISTINCT_LIMIT = 1000
+const TOP_VALUES_DISTINCT_LIMIT = 1000
 
 // Message fields are skipped without a query: every line is its own value.
 export const skipsValueLoading = (field: Pick<FieldInfo, 'name'>): boolean => isPrimaryMessageField(field.name)

@@ -146,7 +146,7 @@ function isEventType(value: string): value is AskChefEvent["type"] {
 
 // Turns one SSE frame into a typed event. Unknown event names are skipped so
 // the server can add events without breaking older clients.
-export function parseAskChefEvent(name: string, data: string): AskChefEvent | null {
+function parseAskChefEvent(name: string, data: string): AskChefEvent | null {
   if (!isEventType(name)) return null;
   let raw: unknown;
   try {

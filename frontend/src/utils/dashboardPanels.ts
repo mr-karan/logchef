@@ -25,9 +25,8 @@ const DEFAULT_PANEL_HEIGHT = 2;
 export const MAX_DASHBOARD_PANELS = 24;
 export const MAX_DASHBOARD_TABS = 10;
 export const MAX_TAB_TITLE_CODE_POINTS = 60;
-export const MAX_DASHBOARD_NAME_CODE_POINTS = 200;
-export const MAX_DASHBOARD_DESCRIPTION_CODE_POINTS = 2000;
-export const MAX_TABLE_LIMIT = 10000;
+const MAX_DASHBOARD_NAME_CODE_POINTS = 200;
+const MAX_TABLE_LIMIT = 10000;
 const MAX_TRANSLATE_LIMIT = 100000;
 // Sanity bound on the blob's cache_ttl_seconds (server also clamps to max_ttl at
 // request time); mirrors the validation in pkg/models.

@@ -123,7 +123,7 @@ export const PANEL_INTERVALS: readonly { window: PanelInterval; seconds: number 
 ];
 
 /** A fixed interval may give at most this many buckets over the range. */
-export const MAX_INTERVAL_BUCKETS = 1000;
+const MAX_INTERVAL_BUCKETS = 1000;
 
 /**
  * The window a panel queries with. `auto` keeps the rule of about 100 buckets.

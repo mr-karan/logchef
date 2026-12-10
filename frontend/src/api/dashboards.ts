@@ -34,7 +34,7 @@ export const DASHBOARD_SCHEMA_HEADER = "X-Logchef-Dashboard-Schema";
 export const DASHBOARD_FEATURES_HEADER = "X-Logchef-Dashboard-Features";
 
 /** The client contract headers every dashboard request carries. */
-export function dashboardClientHeaders(): Record<string, string> {
+function dashboardClientHeaders(): Record<string, string> {
   return {
     [DASHBOARD_SCHEMA_HEADER]: String(DASHBOARD_PANELS_VERSION),
     [DASHBOARD_FEATURES_HEADER]: DASHBOARD_CLIENT_FEATURES.join(","),

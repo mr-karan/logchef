@@ -73,17 +73,17 @@ const numberFields = {
  grouping: z.boolean().optional(), scale: z.number().finite().refine(v => v !== 0).optional(), unit: z.enum(["none", "percent", "bytes", "duration_ms", "duration_s"]).optional(),
  prefix: z.string().refine(v => Array.from(v).length <= 16).optional(), suffix: z.string().refine(v => Array.from(v).length <= 16).optional(),
 };
-export const columnFormatSchema = z.union([
+const columnFormatSchema = z.union([
  z.strictObject({ kind: z.literal("number").optional(), ...numberFields }),
  z.strictObject({ kind: z.literal("time"), date: z.enum(["iso", "medium", "none"]).optional(), time: z.enum(["none", "minutes", "seconds", "millis"]).optional() }),
 ]);
-export const rulesSchema = z.array(z.strictObject({ columns: namesSchema, op: z.enum([">", ">=", "<", "<=", "=", "!=", "contains", "not_contains", "empty", "not_empty"]), value: z.union([z.string(), z.number().finite()]).optional(), color: colorSchema, scope: z.enum(["cell", "row"]) }).refine(rule => {
+const rulesSchema = z.array(z.strictObject({ columns: namesSchema, op: z.enum([">", ">=", "<", "<=", "=", "!=", "contains", "not_contains", "empty", "not_empty"]), value: z.union([z.string(), z.number().finite()]).optional(), color: colorSchema, scope: z.enum(["cell", "row"]) }).refine(rule => {
  if (rule.op === "empty" || rule.op === "not_empty") return rule.value === undefined;
  if (rule.op === "contains" || rule.op === "not_contains") return typeof rule.value === "string";
  if (rule.op === "=" || rule.op === "!=") return typeof rule.value === "string" || exactSchema.safeParse(rule.value).success;
  return exactSchema.safeParse(rule.value).success;
 })).max(20);
-export const thresholdsSchema = z.array(z.strictObject({ value: exactSchema.nullable(), color: colorSchema })).min(1).max(10).refine(steps => steps.length > 0 && steps[0].value === null && steps.slice(1).every((step,i) => {
+const thresholdsSchema = z.array(z.strictObject({ value: exactSchema.nullable(), color: colorSchema })).min(1).max(10).refine(steps => steps.length > 0 && steps[0].value === null && steps.slice(1).every((step,i) => {
  const current = parseExact(step.value), previous = i === 0 ? null : parseExact(steps[i].value);
  return current && (i === 0 || (previous && compareExact(current, previous) > 0));
 }));
