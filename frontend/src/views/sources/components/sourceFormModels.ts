@@ -10,8 +10,8 @@ import type {
 
 export type DatasourceType = "clickhouse" | "victorialogs" | "loki";
 export type LokiParser = "" | "json" | "logfmt";
-export type ClickHouseTableMode = "create" | "connect";
-export type VictoriaLogsAuthMode = "none" | "basic" | "bearer";
+type ClickHouseTableMode = "create" | "connect";
+type VictoriaLogsAuthMode = "none" | "basic" | "bearer";
 
 // UI representation of the optional per-source ClickHouse query settings. Every
 // field is stored as a string so a blank input maps cleanly to "unset": numeric

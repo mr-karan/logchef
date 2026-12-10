@@ -55,10 +55,6 @@ export interface UpdateTeamRequest {
   description: string;
 }
 
-export interface UserIdentifier {
-  user_id: number;
-}
-
 export interface AddTeamMemberRequest {
   user_id: number;
   role: 'admin' | 'member' | 'editor';

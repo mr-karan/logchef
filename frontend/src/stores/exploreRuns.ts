@@ -18,7 +18,7 @@ import { createWindowedSession, type WindowedSession, type Paging } from "./expl
 import { useSourcesStore } from "./sources";
 import { useTeamsStore } from "./teams";
 
-export type RunStatus = "validating" | "running" | "succeeded" | "stopped" | "failed";
+type RunStatus = "validating" | "running" | "succeeded" | "stopped" | "failed";
 
 export interface Results {
   rows: LogRow[];

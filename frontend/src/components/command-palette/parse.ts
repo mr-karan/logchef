@@ -43,7 +43,7 @@ export interface TagToken extends Span {
 
 export type RelativeWindow = Extract<TimeWindow, { kind: "relative" }>;
 
-export type RangeToken =
+type RangeToken =
   | (Span & { readonly kind: "valid"; readonly text: string; readonly window: RelativeWindow })
   | (Span & { readonly kind: "invalid"; readonly text: string });
 
@@ -53,7 +53,7 @@ export type CompletionSlot =
   | { readonly kind: "source"; readonly team: string; readonly prefix: string; readonly replace: Span }
   | { readonly kind: "range"; readonly prefix: string; readonly replace: Span };
 
-export type ParseIssue =
+type ParseIssue =
   | { readonly kind: "extraTag"; readonly span: Span }
   | { readonly kind: "duplicateRange"; readonly span: Span }
   | { readonly kind: "invalidRange"; readonly span: Span; readonly text: string }

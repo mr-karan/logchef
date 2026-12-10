@@ -1,11 +1,4 @@
 import type { CollectionLinkKind } from "@/api/collections";
-// Field information for auto-completion and sidebar
-export interface FieldInfo {
-  name: string;
-  type: string;
-  isTimestamp?: boolean;
-  isSeverity?: boolean;
-}
 
 // Query save form data
 export interface SaveQueryFormData {
@@ -21,6 +14,3 @@ export interface SaveQueryFormData {
   // The link kind for that collection. Omitted or null means a pin.
   collection_kind?: CollectionLinkKind | null;
 }
-
-// Editor modes
-export type EditorMode = 'logchefql' | 'clickhouse-sql';

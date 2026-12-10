@@ -90,7 +90,7 @@ const DEFAULT_WINDOW: TimeWindow = { kind: "relative", spec: "15m" };
 // comes from the server's dashboard_cache.default_ttl_seconds (see meta store);
 // this constant is only the last-resort display fallback.
 export const DEFAULT_DASHBOARD_CACHE_TTL_SECONDS = 600;
-export type PanelStatus = "idle" | "loading" | "success" | "empty" | "error" | "locked" | "unsupported";
+type PanelStatus = "idle" | "loading" | "success" | "empty" | "error" | "locked" | "unsupported";
 
 export interface PanelState {
   status: PanelStatus;

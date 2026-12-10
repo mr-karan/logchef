@@ -11,7 +11,6 @@ export interface FrameColumn {
   confidence: "declared" | "confirmed" | "guessed";
   repr: "int" | "bigint" | "decimal" | "float" | null;
 }
-export type SeriesKey = { kind: "value"; value: string } | { kind: "null" } | { kind: "other" };
 export interface PanelFrame {
   columns: FrameColumn[];
   rows: Record<string, unknown>[];
@@ -222,8 +221,8 @@ export function frameCellText(value: unknown, column?: FrameColumn, zone = "UTC"
   return String(value);
 }
 
-export interface StatPoint { x: number; value: FrameNumber | null; label: string }
-export interface StatComparison { delta: FrameNumber; percent: number | null; rowLabel: string; direction: number }
+interface StatPoint { x: number; value: FrameNumber | null; label: string }
+interface StatComparison { delta: FrameNumber; percent: number | null; rowLabel: string; direction: number }
 export interface ReducedStat {
   comparison?: StatComparison;
   points?: StatPoint[];

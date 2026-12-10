@@ -1,6 +1,6 @@
 export type TemplateDialect = 'clickhouse-sql' | 'logsql' | 'logql' | 'logchefql';
 
-export interface ExtractedVariable {
+interface ExtractedVariable {
     name: string;
     isOptional: boolean;
 }

@@ -12,7 +12,7 @@ import { aggregationOutline, pipeTail } from "@/utils/logchefql/aggregation"
 
 // --- Types ---
 
-export type AggregationKeyword = "as" | "by" | ","
+type AggregationKeyword = "as" | "by" | ","
 
 type LogchefQLContext =
   | { suggest: "fields"; partial: string }
