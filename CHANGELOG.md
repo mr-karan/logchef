@@ -51,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Zero-click self-hosted Docker Compose starter.** Rewrote `deployment/docker/`
+  into a self-hosted stack with Logchef local auth (`[auth.local]`), declarative
+  provisioning (`Default` team and `Logs` ClickHouse source), memory-capped
+  ClickHouse 26.8+ (`default.logs` with `text` index and configurable TTL), and
+  Vector ingesting OTLP/gRPC, OTLP/HTTP, JSON/NDJSON HTTP, and Syslog (TCP+UDP).
+  Compose refuses to start until required secrets are set in `.env`. Moved the
+  previous Dex + synthetic-syslog demo stack to `deployment/demo/`.
 - **Prometheus Alertmanager destinations.** Send alert groups to up to five
   Alertmanager URLs with optional basic or bearer authentication and extra
   labels. Logchef refreshes firing alerts and sends their resolutions.

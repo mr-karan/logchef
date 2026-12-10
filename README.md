@@ -51,14 +51,21 @@ Read the [v2.0 release notes](https://logchef.app/changelog/#v2.0.0) or [try the
 ### Docker
 
 ```shell
-# Download the Docker Compose file
-curl -LO https://raw.githubusercontent.com/mr-karan/logchef/refs/heads/main/deployment/docker/docker-compose.yml
+# Download the self-hosted starter (Logchef + ClickHouse + Vector)
+git clone --depth 1 --filter=blob:none --sparse https://github.com/mr-karan/logchef.git
+cd logchef && git sparse-checkout set deployment/docker && cd deployment/docker
 
-# Start the services
+# Generate required secrets and start the stack
+cp .env.example .env
+sed -i.bak \
+  -e "s|^LOGCHEF_API_TOKEN_SECRET=.*|LOGCHEF_API_TOKEN_SECRET=$(openssl rand -hex 32)|" \
+  -e "s|^LOGCHEF_ADMIN_PASSWORD=.*|LOGCHEF_ADMIN_PASSWORD=$(openssl rand -hex 16)|" \
+  -e "s|^CLICKHOUSE_PASSWORD=.*|CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)|" \
+  .env && rm -f .env.bak
 docker compose up -d
 ```
 
-Access the Logchef interface at `http://localhost:8125`.
+Open `http://localhost:8125` and sign in with `LOGCHEF_ADMIN_EMAIL` (`admin@logchef.local`) and `LOGCHEF_ADMIN_PASSWORD` from `.env`. See [`deployment/docker/README.md`](deployment/docker/README.md) for sending OTLP, JSON, and syslog logs.
 
 ### Helm
 

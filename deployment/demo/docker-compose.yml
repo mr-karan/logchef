@@ -1,0 +1,362 @@
+# Evaluation-only demo stack (Dex OIDC + synthetic syslog generator).
+# Contains hardcoded demo credentials and is NOT suitable for production.
+# For the self-hosted starter, see deployment/docker/.
+#
+services:
+  logchef:
+    image: ghcr.io/mr-karan/logchef:latest
+    container_name: logchef
+    restart: on-failure
+    ports:
+      - "8125:8125"
+    configs:
+      - source: logchef_config
+        target: /etc/logchef/config.toml
+        mode: 0444
+    volumes:
+      - logchef-data:/data
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      dex:
+        condition: service_healthy
+    networks:
+      - logchef_net
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8125/api/v1/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8.2.7
+    container_name: clickhouse
+    restart: on-failure
+    ports:
+      - "127.0.0.1:8123:8123"
+      - "127.0.0.1:9000:9000"
+    configs:
+      - source: clickhouse_config
+        target: /etc/clickhouse-server/config.d/logchef.xml
+        mode: 0444
+      - source: clickhouse_users
+        target: /etc/clickhouse-server/users.d/logchef.xml
+        mode: 0444
+      - source: clickhouse_init
+        target: /docker-entrypoint-initdb.d/init-db.sh
+        mode: 0555
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse:delegated
+      - clickhouse-logs:/var/log/clickhouse-server:delegated
+    cap_add:
+      - SYS_NICE
+      - IPC_LOCK
+    ulimits:
+      nproc: 65535
+      nofile:
+        soft: 262144
+        hard: 262144
+    networks:
+      - logchef_net
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  dex:
+    image: dexidp/dex:v2.35.3
+    container_name: dex
+    restart: on-failure
+    ports:
+      - "127.0.0.1:5556:5556"
+    configs:
+      - source: dex_config
+        target: /etc/dex/config.yaml
+        mode: 0444
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    networks:
+      - logchef_net
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5556/dex/.well-known/openid-configuration"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  vector:
+    image: docker.io/timberio/vector:0.45.0-debian
+    configs:
+      - source: vector_config
+        target: /etc/vector/vector.toml
+        mode: 0444
+    depends_on:
+      logchef:
+        condition: service_healthy
+    command: ["-c", "/etc/vector/vector.toml"]
+    networks:
+      - logchef_net
+
+volumes:
+  logchef-data:
+  clickhouse-data:
+  clickhouse-logs:
+
+networks:
+  logchef_net:
+    name: logchef_net
+
+configs:
+  logchef_config:
+    content: |
+      [server]
+      port = 8125
+      host = "0.0.0.0"
+      # Release builds check updates.logchef.app for a new version about once
+      # a day. Set to false to turn this off. Details:
+      # https://logchef.app/getting-started/configuration/#update-checks-and-privacy
+      check_updates = true
+
+      [sqlite]
+      path = "/data/local.db"
+
+      [oidc]
+      # Use explicit URLs for each endpoint instead of discovery
+      # Provider URL for OIDC discovery - use service name for container-to-container communication
+      provider_url = "http://dex:5556/dex"
+      # Browser-facing auth URL - must match the domain/issuer used by DEX for browser communication
+      auth_url = "http://localhost:5556/dex/auth"
+      # Internal container-to-container token URL
+      token_url = "http://dex:5556/dex/token"
+
+      client_id = "logchef"
+      client_secret = "logchef-secret"
+      # Browser-facing redirect URL
+      redirect_url = "http://localhost:8125/api/v1/auth/callback"
+      scopes = ["openid", "email", "profile"]
+
+      [auth]
+      admin_emails = ["admin@logchef.internal"]
+      session_duration = "24h"
+      max_concurrent_sessions = 1
+      # Secret key for API token hashing (generate with: openssl rand -hex 32)
+      api_token_secret = "5679649c50fddda837449b77d9983ab5f8dba65878897e968a74e7061bf47677"
+      # Default API token expiration (empty for no expiration)
+      default_token_expiry = "2160h"  # 90 days = 90 * 24 = 2160 hours
+
+      [logging]
+      level = "debug"
+
+
+  dex_config:
+    content: |
+      # Use internal service name as issuer - this must match the provider_url
+      issuer: http://dex:5556/dex
+
+      # Also provide a public issuer endpoint for browsers
+      issuerRotation:
+        # Keep old issuer id for existing token validation
+        - issuer: http://localhost:5556/dex
+
+      storage:
+        type: sqlite3
+        config:
+          file: /var/dex/dex.db
+
+      web:
+        http: 0.0.0.0:5556
+        allowedOrigins: ['*']
+
+      staticClients:
+        - id: logchef
+          redirectURIs:
+            - "http://localhost:8125/api/v1/auth/callback"
+          name: "Logchef"
+          secret: logchef-secret
+
+      oauth2:
+        skipApprovalScreen: true
+
+      enablePasswordDB: true
+
+      staticPasswords:
+        - email: "admin@logchef.internal"
+          hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+          username: "admin"
+          userID: "08a8684b-db88-4b73-90a9-3cd1661f5466"
+
+        - email: "demo@logchef.internal"
+          hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+          username: "demo-user"
+          userID: "08a8684b-db88-4b73-90a9-3cd1661f5467"
+
+  vector_config:
+    content: |
+      [api]
+      enabled = true
+      [sources.generate_syslog]
+      type = "demo_logs"
+      format = "syslog"
+      interval = 0.5
+
+      [transforms.remap_syslog]
+      inputs = ["generate_syslog"]
+      type = "remap"
+      source = '''
+        structured = parse_syslog!(.message)
+
+        # OpenTelemetry required fields
+        .timestamp = format_timestamp!(structured.timestamp, format: "%Y-%m-%d %H:%M:%S.%f")
+
+        # Map message to body
+        .body = structured.message
+
+        # Service information
+        .service_name = structured.appname
+        .namespace = "syslog"
+
+        # Map severity
+        .severity_text = if includes(["emerg", "err", "crit", "alert"], structured.severity) {
+          "ERROR"
+        } else if structured.severity == "warning" {
+          "WARN"
+        } else if structured.severity == "debug" {
+          "DEBUG"
+        } else if includes(["info", "notice"], structured.severity) {
+          "INFO"
+        } else {
+          structured.severity
+        }
+
+        # Convert severity to number according to OpenTelemetry spec
+        # https://opentelemetry.io/docs/specs/otel/logs/data-model/#severity-fields
+        .severity_number = if .severity_text == "ERROR" {
+          17  # ERROR
+        } else if .severity_text == "WARN" {
+          13  # WARN
+        } else if .severity_text == "DEBUG" {
+          5   # DEBUG
+        } else {
+          9   # INFO
+        }
+
+        # Store syslog-specific fields in log_attributes
+        .log_attributes = {
+          "syslog.procid": structured.procid,
+          "syslog.facility": structured.facility,
+          "syslog.version": structured.version,
+          "syslog.hostname": structured.hostname
+        }
+
+        # Cleanup
+        del(.message)
+        del(.source_type)
+      '''
+
+      [sinks.clickhouse]
+      type = "clickhouse"
+      inputs = ["remap_syslog"]
+      endpoint = "http://clickhouse:8123"
+      database = "default"
+      table = "logs"
+      compression = "gzip"
+      healthcheck.enabled = false
+      # Skip on error to prevent vector from crashing if clickhouse is down
+      skip_unknown_fields = true
+      # # Ensure all OTEL fields are available
+      # encoding.timestamp_format = "rfc3339"
+
+  clickhouse_config:
+    content: |
+      <clickhouse replace="true">
+          <logger>
+              <level>debug</level>
+              <log>/var/log/clickhouse-server/clickhouse-server.log</log>
+              <errorlog>/var/log/clickhouse-server/clickhouse-server.err.log</errorlog>
+              <size>1000M</size>
+              <count>3</count>
+          </logger>
+          <display_name>logchef</display_name>
+          <listen_host>0.0.0.0</listen_host>
+          <http_port>8123</http_port>
+          <tcp_port>9000</tcp_port>
+          <user_directories>
+              <users_xml>
+                  <path>users.xml</path>
+              </users_xml>
+              <local_directory>
+                  <path>/var/lib/clickhouse/access/</path>
+              </local_directory>
+          </user_directories>
+      </clickhouse>
+
+  clickhouse_users:
+    content: |
+      <?xml version="1.0"?>
+      <clickhouse replace="true">
+          <profiles>
+              <default>
+                  <max_memory_usage>10000000000</max_memory_usage>
+                  <use_uncompressed_cache>0</use_uncompressed_cache>
+                  <load_balancing>in_order</load_balancing>
+                  <log_queries>1</log_queries>
+              </default>
+          </profiles>
+          <users>
+              <default>
+                  <access_management>1</access_management>
+                  <profile>default</profile>
+                  <networks>
+                      <ip>::/0</ip>
+                  </networks>
+                  <quota>default</quota>
+                  <access_management>1</access_management>
+                  <named_collection_control>1</named_collection_control>
+                  <show_named_collections>1</show_named_collections>
+                  <show_named_collections_secrets>1</show_named_collections_secrets>
+              </default>
+          </users>
+          <quotas>
+              <default>
+                  <interval>
+                      <duration>3600</duration>
+                      <queries>0</queries>
+                      <errors>0</errors>
+                      <result_rows>0</result_rows>
+                      <read_rows>0</read_rows>
+                      <execution_time>0</execution_time>
+                  </interval>
+              </default>
+          </quotas>
+      </clickhouse>
+
+  clickhouse_init:
+    content: |
+      #!/bin/bash
+      clickhouse client -n <<-EOSQL
+        CREATE DATABASE IF NOT EXISTS default;
+
+        CREATE TABLE IF NOT EXISTS default.logs
+        (
+            timestamp DateTime64(3) CODEC(DoubleDelta, LZ4),
+            severity_text LowCardinality(String) CODEC(ZSTD(1)),
+            severity_number Int32 CODEC(ZSTD(1)),
+            service_name LowCardinality(String) CODEC(ZSTD(1)),
+            namespace LowCardinality(String) CODEC(ZSTD(1)),
+            body String CODEC(ZSTD(1)),
+            log_attributes Map(LowCardinality(String), String) CODEC(ZSTD(1)),
+
+            INDEX idx_severity_text severity_text TYPE set(100) GRANULARITY 4,
+            INDEX idx_log_attributes_keys mapKeys(log_attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
+            INDEX idx_log_attributes_values mapValues(log_attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
+            INDEX idx_body body TYPE text(tokenizer = splitByNonAlpha)
+        )
+        ENGINE = MergeTree()
+        PARTITION BY toDate(timestamp)
+        ORDER BY (namespace, service_name, timestamp)
+        TTL toDateTime(timestamp) + INTERVAL 30 DAY
+        SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1;
+      EOSQL

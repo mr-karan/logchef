@@ -188,12 +188,16 @@ The debug binary is at `cli/target/debug/logchef`, release at `cli/target/releas
 ### Docker Development
 
 ```bash
-# Build Docker image
+# Build Docker image (tags mr-karan/logchef:latest)
 just build-docker
 
-# Run with Docker Compose
-docker compose -f deployment/docker/docker-compose.yml up
+# Run the self-hosted starter with your local image (fill secrets in .env first)
+cd deployment/docker
+cp .env.example .env
+LOGCHEF_IMAGE=mr-karan/logchef:latest docker compose up -d
 ```
+
+For the legacy Dex + synthetic syslog evaluation demo, use `deployment/demo/docker-compose.yml`. For local Go/frontend development against ClickHouse, VictoriaLogs, Loki, and Dex, use `just dev-setup` (`dev/docker-compose.yml`).
 
 ## Troubleshooting
 
