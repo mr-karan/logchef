@@ -984,6 +984,7 @@ const onSaveQueryModalSave = async (formData: SaveQueryFormData, done?: () => vo
           <FieldSideBar 
             v-model:expanded="showFieldsPanel" 
             :fields="availableFields"
+            :loaded-rows="aggregation ? [] : rows"
             :team-id="currentTeamId ?? undefined"
             :source-id="currentSourceId ?? undefined"
             :source="sourceDetails"

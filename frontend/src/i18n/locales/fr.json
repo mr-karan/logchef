@@ -692,6 +692,7 @@
   "query.logQLExample": "Saisissez une requête LogQL, p. ex. {example}",
   "fields.query.label": "Dans la requête",
   "fields.query.description": "Champs utilisés par le filtre actuel.",
+  "fields.notInResults.label": "Absents des résultats",
   "fields.core.label": "Champs principaux",
   "fields.context.label": "Champs de contexte",
   "fields.filterable.label": "Champs filtrables",

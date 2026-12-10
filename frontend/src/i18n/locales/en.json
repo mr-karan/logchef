@@ -690,6 +690,7 @@
   "query.logQLExample": "Enter a LogQL query, e.g. {example}",
   "fields.query.label": "In query",
   "fields.query.description": "Fields the current filter uses.",
+  "fields.notInResults.label": "Not in results",
   "fields.core.label": "Core fields",
   "fields.context.label": "Context fields",
   "fields.filterable.label": "Filterable fields",

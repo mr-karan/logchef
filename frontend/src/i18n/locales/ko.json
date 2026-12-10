@@ -692,6 +692,7 @@
   "query.logQLExample": "LogQL 쿼리를 입력하세요. 예: {example}",
   "fields.query.label": "쿼리에 사용",
   "fields.query.description": "현재 필터가 사용하는 필드입니다.",
+  "fields.notInResults.label": "결과에 없는 필드",
   "fields.core.label": "핵심 필드",
   "fields.context.label": "컨텍스트 필드",
   "fields.filterable.label": "필터 가능 필드",
