@@ -3,12 +3,16 @@ package alerts
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/datasource"
+	"github.com/mr-karan/logchef/internal/jobs"
+	"github.com/mr-karan/logchef/internal/notify"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -193,5 +197,141 @@ func TestEditDuringFailedEvaluationRecordsNothing(t *testing.T) {
 	after, err := db.GetAlert(ctx, alert.ID)
 	if err != nil || after.LastEvaluatedAt != nil {
 		t.Fatalf("last_evaluated_at after a failed stale evaluation = %v, %v; want unset", after.LastEvaluatedAt, err)
+	}
+}
+
+type drainKick struct {
+	calls    int
+	calledAt time.Time
+	deadline time.Time
+}
+
+func (k *drainKick) Kick(ctx context.Context, kind jobs.Kind, key string) error {
+	if kind != notify.DeliverKind || key != notify.DrainKey {
+		return fmt.Errorf("unexpected job %s/%s", kind, key)
+	}
+	k.calls++
+	k.calledAt = time.Now()
+	k.deadline, _ = ctx.Deadline()
+	return nil
+}
+
+func TestEvaluationKicksDrainAndPrunesClosedHistory(t *testing.T) {
+	db, alert, logger := newManagerTestAlert(t)
+	ctx := t.Context()
+	for range 2 {
+		if _, err := db.InsertAlertHistory(ctx, alert.ID, "", nil, models.AlertStatusError, nil, "previous failure", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkWebhooks(t, db, alert, "https://hooks.example.com/evaluation")
+	kicker := &drainKick{}
+	m := NewManager(Options{DB: db, Logger: logger, Jobs: kicker, Config: config.AlertsConfig{HistoryLimit: 1}})
+
+	before := time.Now()
+	if err := m.handleTriggered(ctx, alert, 12); err != nil {
+		t.Fatal(err)
+	}
+	queue := &queueRecorder{t: t, db: db}
+	if rows := queue.rows(); len(rows) != 1 || rows[0].Event != string(notify.EventFiring) {
+		t.Errorf("evaluation queued %+v, want one firing notification", rows)
+	}
+	if kicker.calls != 1 || !kicker.deadline.After(kicker.calledAt) || kicker.deadline.After(before.Add(time.Minute)) {
+		t.Errorf("kicks = %d, deadline = %v, want one kick with a deadline within a minute", kicker.calls, kicker.deadline)
+	}
+	history, err := db.ListAlertHistory(ctx, alert.ID, 10)
+	if err != nil || len(history) != 2 {
+		t.Errorf("history = %+v, %v, want the open episode and one closed entry", history, err)
+	}
+
+	alert.NotifyOnResolve = false
+	if err := db.UpdateAlert(ctx, alert); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ManualResolve(ctx, alert.ID, nil, "checked", nil); err != nil {
+		t.Fatal(err)
+	}
+	if kicker.calls != 1 {
+		t.Errorf("manual resolve kicked the drain without a notification: %d calls total", kicker.calls)
+	}
+}
+
+func TestQuietEvaluationDoesNotKickTheDrain(t *testing.T) {
+	db, alert, logger := newManagerTestAlert(t)
+	kicker := &drainKick{}
+	m := NewManager(Options{DB: db, Logger: logger, Jobs: kicker, Config: config.AlertsConfig{HistoryLimit: 1}})
+	if err := m.handleResolved(t.Context(), alert, 1); err != nil {
+		t.Fatal(err)
+	}
+	if kicker.calls != 0 {
+		t.Errorf("evaluation without a notification kicked the drain %d times", kicker.calls)
+	}
+}
+
+func TestFailedEvaluationPrunesOlderFailures(t *testing.T) {
+	db, alert, logger := newManagerTestAlert(t)
+	ctx := t.Context()
+	if _, err := db.InsertAlertHistory(ctx, alert.ID, "", nil, models.AlertStatusError, nil, "old failure", nil); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 1}})
+	m.recordEvaluationError(ctx, alert, errors.New("current failure"))
+	history, err := db.ListAlertHistory(ctx, alert.ID, 10)
+	if err != nil || len(history) != 1 || !strings.Contains(history[0].Message, "current failure") {
+		t.Errorf("history = %+v, %v, want only the current evaluation failure", history, err)
+	}
+}
+
+func TestClosingNotificationsDescribeWhySamplesChanged(t *testing.T) {
+	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	t.Run("rows return to a grouped rule", func(t *testing.T) {
+		f := newGroupedFixture(t)
+		f.withPolicy(t, models.AlertNoDataNoData, true, "service")
+		wantSent(t, "no rows", f.evalAt(t, at, groupedResult()), "no_data ")
+		wantSent(t, "rows return", f.evalAt(t, at.Add(time.Minute), groupedResult(row("checkout", 12))), "resolved ", "triggered checkout")
+		for _, n := range f.sent {
+			if n.Status == models.AlertStatusResolved && !strings.Contains(n.Message, "query returns rows again") {
+				t.Errorf("placeholder resolution = %q, want a reason that rows returned", n.Message)
+			}
+		}
+	})
+
+	for _, mode := range []struct {
+		name  string
+		group []string
+	}{
+		{"ungrouped", nil},
+		{"grouped", []string{"service"}},
+	} {
+		t.Run(mode.name+" missing rows compare as zero", func(t *testing.T) {
+			f := newGroupedFixture(t)
+			f.withPolicy(t, models.AlertNoDataZero, true, mode.group...)
+			name := ""
+			first := ungroupedResult(map[string]any{"value": uint64(12)})
+			if len(mode.group) > 0 {
+				name = "checkout"
+				first = groupedResult(row(name, 12))
+			}
+			wantSent(t, "fires", f.evalAt(t, at, first), "triggered "+name)
+			wantSent(t, "closes", f.evalAt(t, at.Add(time.Minute), groupedResult()), "resolved "+name)
+			if !strings.Contains(f.sent[0].Message, "resolved with value 0.0000") {
+				t.Errorf("resolution = %q, want a reason that the zero value passed", f.sent[0].Message)
+			}
+		})
+	}
+}
+
+func TestRepeatedOKSamplesKeepTheStateStart(t *testing.T) {
+	f := newGroupedFixture(t)
+	f.withPolicy(t, models.AlertNoDataKeep, true, "service")
+	at := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	wantSent(t, "first sample", f.evalAt(t, at, groupedResult(row("checkout", 1))))
+	wantSent(t, "second sample", f.evalAt(t, at.Add(time.Minute), groupedResult(row("checkout", 2))))
+	instances, err := f.db.ListAlertInstances(t.Context(), f.alert.ID)
+	if err != nil || len(instances) != 1 {
+		t.Fatalf("instances = %+v, %v, want one tracked group", instances, err)
+	}
+	if i := instances[0]; !i.StateSince.Equal(at) || i.LastSeenAt == nil || !i.LastSeenAt.Equal(at.Add(time.Minute)) {
+		t.Errorf("instance = %+v, want the original state start and the latest sighting", i)
 	}
 }

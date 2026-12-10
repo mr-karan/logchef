@@ -1,7 +1,9 @@
 package alerts
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -219,5 +221,75 @@ func TestSilenceWindowEnd(t *testing.T) {
 		Weekly: &models.SilenceWeeklyWindow{Weekdays: []int{0}, Start: "23:00", DurationMinutes: 240, Timezone: "Asia/Kolkata"}}
 	if _, active, err := activeUntil(sundayNight, at); err != nil || active {
 		t.Errorf("a Sunday 23:00 window at 02:30 Sunday: active = %v, %v; want inactive", active, err)
+	}
+}
+
+func TestHoldDeliveryDistinguishesAlertRowsFromOtherProducers(t *testing.T) {
+	db, alert, logger := newManagerTestAlert(t)
+	m := NewManager(Options{DB: db, Logger: logger})
+	ctx := t.Context()
+	row := &models.NotificationDelivery{Producer: ResendProducer, ProducerRef: DeliveryRef(alert.ID, 1), MessageJSON: "{}"}
+	if delay, err := m.HoldDelivery(ctx, row); err != nil || delay != 0 {
+		t.Errorf("unsilenced resend delay = %v, %v, want zero", delay, err)
+	}
+	silenceSource(t, db, alert, time.Now().Add(time.Hour))
+	for _, producer := range []string{DeliveryProducer, ResendProducer} {
+		row.Producer = producer
+		if delay, err := m.HoldDelivery(ctx, row); err != nil || delay <= 0 || delay > time.Hour {
+			t.Errorf("%s delay under silence = %v, %v, want a positive hold within the silence", producer, delay, err)
+		}
+	}
+	row.Producer = "report"
+	if delay, err := m.HoldDelivery(ctx, row); err != nil || delay != 0 {
+		t.Errorf("non-alert delay under silence = %v, %v, want zero", delay, err)
+	}
+}
+
+type cancelFailureStore struct {
+	store.Store
+	err error
+}
+
+func (s cancelFailureStore) WithTx(ctx context.Context, fn func(store.StoreOps) error) error {
+	return s.Store.WithTx(ctx, func(tx store.StoreOps) error {
+		return fn(cancelFailureTx{StoreOps: tx, err: s.err})
+	})
+}
+
+type cancelFailureTx struct {
+	store.StoreOps
+	err error
+}
+
+func (s cancelFailureTx) CancelDeliveries(context.Context, string, string, string) (int64, error) {
+	return 0, s.err
+}
+
+func TestFailedToCancelHeldDeliveryKeepsEpisodeOpen(t *testing.T) {
+	for _, mode := range []string{"evaluation", "manual resolve"} {
+		t.Run(mode, func(t *testing.T) {
+			db, alert, logger := newManagerTestAlert(t)
+			ctx := t.Context()
+			linkWebhooks(t, db, alert, "https://hooks.example.com/silent")
+			m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 1}})
+			if err := m.handleTriggered(ctx, alert, 12); err != nil {
+				t.Fatal(err)
+			}
+			silenceSource(t, db, alert, time.Now().Add(time.Hour))
+			failure := errors.New("delivery store unavailable")
+			m.db = cancelFailureStore{Store: db, err: failure}
+			if mode == "manual resolve" {
+				if err := m.ManualResolve(ctx, alert.ID, nil, "checked", nil); !errors.Is(err, failure) {
+					t.Errorf("manual resolve = %v, want the cancellation failure", err)
+				}
+			} else if err := m.handleResolved(ctx, alert, 1); err != nil {
+				t.Fatal(err)
+			}
+
+			open, err := db.ListOpenAlertHistory(ctx, alert.ID)
+			if err != nil || len(open) != 1 || open[0].Status != models.AlertStatusTriggered {
+				t.Errorf("open history = %+v, %v, want the firing episode kept on cancellation failure", open, err)
+			}
+		})
 	}
 }

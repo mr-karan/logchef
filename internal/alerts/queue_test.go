@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mr-karan/logchef/internal/config"
+	"github.com/mr-karan/logchef/internal/notify"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -103,5 +104,37 @@ func TestInactiveEmailDestinationDoesNotClaimAnAddress(t *testing.T) {
 	}
 	if !slices.Contains(reached, active) {
 		t.Fatalf("rows for same@example.com went to %v, want one through the active destination %d", reached, active)
+	}
+}
+
+func TestEmailRecipientDeduplicationUsesTheCurrentAddress(t *testing.T) {
+	db, alert, logger := newManagerTestAlert(t)
+	ctx := t.Context()
+	user := &models.User{Email: "oncall@example.com", Role: models.UserRoleMember}
+	if err := db.CreateUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	toUser := &models.NotificationDestination{
+		Name: "user", Type: models.DestinationTypeEmail, Scope: models.DestinationScopeGlobal, IsActive: true,
+		Config: models.DestinationConfig{UserIDs: []models.UserID{user.ID}},
+	}
+	toAddress := &models.NotificationDestination{
+		Name: "address", Type: models.DestinationTypeEmail, Scope: models.DestinationScopeGlobal, IsActive: true,
+		Config: models.DestinationConfig{Addresses: []string{"oncall@example.com"}},
+	}
+	for _, destination := range []*models.NotificationDestination{toUser, toAddress} {
+		if err := db.CreateNotificationDestination(ctx, destination); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkDestinations(t, db, alert, toUser.ID, toAddress.ID)
+	m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 1}})
+	if err := m.handleTriggered(ctx, alert, 12); err != nil {
+		t.Fatal(err)
+	}
+	q := &queueRecorder{t: t, db: db}
+	rows := q.rows()
+	if len(rows) != 1 || rows[0].Event != string(notify.EventFiring) {
+		t.Errorf("delivery rows = %+v, want one firing email to the address shared by both destinations", rows)
 	}
 }

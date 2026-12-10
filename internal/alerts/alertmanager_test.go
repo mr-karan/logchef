@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -380,8 +381,12 @@ func TestAlertmanagerRelabelResolvesOldAlert(t *testing.T) {
 	if enqueued != 1 || len(rows) != 1 || rows[0].DestinationID != am || rows[0].Event != string(notify.EventResolved) {
 		t.Fatalf("relabel wrote %d: %+v, want one resolve for Alertmanager", enqueued, rows)
 	}
-	if msg := rowMessage(t, rows[0]); msg.Webhook.Alert.Name != "errors" || msg.Webhook.Severity != string(models.AlertSeverityWarning) {
+	msg := rowMessage(t, rows[0])
+	if msg.Webhook.Alert.Name != "errors" || msg.Webhook.Severity != string(models.AlertSeverityWarning) {
 		t.Errorf("relabel resolve names %q (%s), want the old name and severity", msg.Webhook.Alert.Name, msg.Webhook.Severity)
+	}
+	if value := msg.Webhook.Instances[0].Value; value == nil || *value != 12 {
+		t.Errorf("relabel resolve value = %v, want the last firing value 12", value)
 	}
 	if open, err := db.ListOpenAlertHistory(ctx, alert.ID); err != nil || len(open) != 1 {
 		t.Fatalf("open episodes after the relabel = %d, %v; want the episode still open", len(open), err)
@@ -415,22 +420,28 @@ func TestCloseForRuleChangeResolvesOldLabels(t *testing.T) {
 	before := *alert
 	edited := *alert
 	edited.Name, edited.GroupBy = "errors by host", []string{"host"}
+	var enqueued int
 	err := db.WithTx(ctx, func(tx store.StoreOps) error {
 		if err := tx.UpdateAlert(ctx, &edited); err != nil {
 			return err
 		}
-		_, err := CloseForRuleChange(ctx, tx, logger, &before, &edited)
+		var err error
+		enqueued, err = CloseForRuleChange(ctx, tx, logger, &before, &edited)
 		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows := queue.rows()
-	if len(rows) != 1 || rows[0].Event != string(notify.EventResolved) {
-		t.Fatalf("rule change wrote %+v, want one resolve", rows)
+	if enqueued != 1 || len(rows) != 1 || rows[0].Event != string(notify.EventResolved) {
+		t.Fatalf("rule change reported %d queued and wrote %+v, want one resolve", enqueued, rows)
 	}
-	if name := rowMessage(t, rows[0]).Webhook.Alert.Name; name != "errors" {
+	msg := rowMessage(t, rows[0])
+	if name := msg.Webhook.Alert.Name; name != "errors" {
 		t.Errorf("resolve names %q, want the name the firing had", name)
+	}
+	if value := msg.Webhook.Instances[0].Value; value == nil || *value != 12 {
+		t.Errorf("rule-change resolve value = %v, want the last firing value 12", value)
 	}
 }
 
@@ -518,5 +529,54 @@ func TestAlertmanagerFailureOmitsResponseBody(t *testing.T) {
 	host := receiver.Listener.Addr().String()
 	if last := stored.LastDelivery; last.Status != models.DeliveryFailed || !strings.Contains(last.Error, host+": status 400") || strings.Contains(last.Error, marker) {
 		t.Errorf("destination last delivery = %+v, want the host and status without the response body", last)
+	}
+}
+
+func TestAlertmanagerResendPreservesHistoryAndAvoidsAnOldDeliveryKey(t *testing.T) {
+	db, alert, logger := newManagerTestAlert(t)
+	ctx := t.Context()
+	destination := alertmanagerDestination(t, db, "https://am.example.com", true)
+	linkDestinations(t, db, alert, destination)
+	m := NewManager(Options{DB: db, Logger: logger, Config: config.AlertsConfig{HistoryLimit: 100}})
+	queue := &queueRecorder{t: t, db: db}
+	for _, value := range []float64{12, 13} {
+		if err := m.handleTriggered(ctx, alert, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := queue.rows()
+	if len(rows) != 2 {
+		t.Fatalf("setup queued %d rows, want a notification and a resend", len(rows))
+	}
+	current, err := db.GetAlert(ctx, alert.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, err := db.ListOpenAlertHistory(ctx, alert.ID)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("open history = %+v, %v, want one firing episode", open, err)
+	}
+	// Seed a resend with an earlier committed sequence, independently of
+	// the evaluator that will choose the next sequence.
+	legacy := outbox{alert: current, at: time.Now()}
+	if err := db.WithTx(ctx, func(tx store.StoreOps) error {
+		return legacy.resend(ctx, tx, AlertNotification{
+			Status: models.AlertStatusTriggered, TriggeredAt: open[0].TriggeredAt,
+		}, open[0], strconv.FormatInt(current.EvalSeq-1, 10))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if oldRows := queue.rows(); len(oldRows) != 1 {
+		t.Fatalf("setup wrote %d historical rows, want one", len(oldRows))
+	}
+	if err := m.handleTriggered(ctx, alert, 14); err != nil {
+		t.Fatal(err)
+	}
+	if newRows := queue.rows(); len(newRows) != 1 || newRows[0].Producer != ResendProducer {
+		t.Errorf("new evaluation queued %+v, want a resend despite the old delivery key", newRows)
+	}
+	history, err := db.ListOpenAlertHistory(ctx, alert.ID)
+	if err != nil || len(history) != 1 || history[0].Payload["status"] != string(models.AlertStatusTriggered) {
+		t.Errorf("open history = %+v, %v, want the initial trigger metadata after resends", history, err)
 	}
 }
