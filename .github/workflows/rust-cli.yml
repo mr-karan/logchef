@@ -61,3 +61,29 @@ jobs:
       - name: Test
         run: cargo test
         working-directory: cli
+
+  # `skills install` handles Windows paths, CRLF checkouts, directory symlinks
+  # and junctions. Run its tests on Windows; the other CLI integration tests
+  # use Unix-only helpers.
+  windows-skills:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            cli
+
+      - name: Skills unit tests
+        run: cargo test -p logchef-cli --bin logchef skills
+        working-directory: cli
+
+      - name: Skills install tests
+        run: cargo test -p logchef-cli --test skills_install
+        working-directory: cli

@@ -65,6 +65,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Vector ingesting OTLP/gRPC, OTLP/HTTP, JSON/NDJSON HTTP, and Syslog (TCP+UDP).
   Compose refuses to start until required secrets are set in `.env`. Moved the
   previous Dex + synthetic-syslog demo stack to `deployment/demo/`.
+- **Install the CLI's agent skills.** `logchef skills install` writes the
+  bundled `core` and `setup` skills into `~/.claude/skills` and
+  `~/.agents/skills`, into the current repository with `--project`, or into
+  any directory with `--dir`. Run it again after a CLI upgrade to refresh the
+  copies it installed. It leaves folders, symlinks and Windows junctions it
+  did not create alone unless you pass `--force`, and `--dry-run` shows what
+  it would change. Ships in the next CLI release.
 - **Prometheus Alertmanager destinations.** Send alert groups to up to five
   Alertmanager URLs with optional basic or bearer authentication and extra
   labels. Logchef refreshes firing alerts and sends their resolutions.

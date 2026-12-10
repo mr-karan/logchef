@@ -198,12 +198,7 @@ impl Cli {
             .init();
 
         let quiet = self.quiet;
-        // The completions command emits a script, and the agent preview is
-        // read-only (the notifier writes a cache file); skip the notice for both.
-        let run_update_check = !matches!(
-            self.command,
-            Some(Commands::Completions(_) | Commands::Agent(_))
-        );
+        let run_update_check = wants_update_check(self.command.as_ref());
 
         let global = GlobalArgs {
             context: self.context,
@@ -262,5 +257,40 @@ impl Cli {
         }
 
         result
+    }
+}
+
+/// Whether to run the update notifier after `command`. The completions
+/// command emits a script, and the agent preview and `skills install
+/// --dry-run` promise to write nothing (the notifier writes a cache file).
+fn wants_update_check(command: Option<&Commands>) -> bool {
+    match command {
+        Some(Commands::Completions(_) | Commands::Agent(_)) => false,
+        Some(Commands::Skills(args)) => !args.is_dry_run(),
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn update_check_for(args: &[&str]) -> bool {
+        let cli = Cli::try_parse_from(args).unwrap();
+        wants_update_check(cli.command.as_ref())
+    }
+
+    #[test]
+    fn read_only_commands_skip_the_update_check() {
+        assert!(!update_check_for(&["logchef", "completions", "bash"]));
+        assert!(!update_check_for(&["logchef", "agent", "setup"]));
+        assert!(!update_check_for(&[
+            "logchef",
+            "skills",
+            "install",
+            "--dry-run"
+        ]));
+        assert!(update_check_for(&["logchef", "skills", "install"]));
+        assert!(update_check_for(&["logchef", "skills", "list"]));
     }
 }

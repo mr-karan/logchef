@@ -1124,7 +1124,7 @@ logchef doctor --server https://logs.example.com
 
 ### Skills
 
-The CLI bundles two skills, embedded at build time so their content always matches your installed binary. `skills list` shows them; `skills get <name>` prints one.
+The CLI bundles two skills, embedded at build time so their content always matches your installed binary. `skills list` shows them, `skills get <name>` prints one, and `skills install` writes them where your agents load skills from.
 
 | Skill | What it covers |
 | :--- | :--- |
@@ -1149,6 +1149,29 @@ logchef skills get core --json
 # The setup guide, to paste into an agent working in your app's repository
 logchef skills get setup
 ```
+
+#### Installing the skills for your agents
+
+`skills install` needs a CLI built from `main` until the next CLI release; released CLI `0.5.0` does not have it. It writes each skill as a folder (`logchef`, `logchef-setup`) into `~/.claude/skills` for Claude Code and `~/.agents/skills` for Codex, OpenCode, Cursor and other agents that read that directory. Run it again after you upgrade the CLI: it refreshes the copies it installed, so your agents load the guide for the version you have.
+
+```bash
+# Both skills, for all agents, in your home directory
+logchef skills install
+
+# See what it would install, update or replace, without writing anything
+logchef skills install --dry-run
+
+# Only the core skill, only for Claude Code
+logchef skills install core --agent claude
+
+# Into the repository you run it from (.claude/skills and .agents/skills), to commit with it
+logchef skills install --project
+
+# Into any other skills directory
+logchef skills install --dir ~/.config/opencode/skills
+```
+
+Each installed folder holds a `.logchef-skill.json` marker with the CLI version. A refresh replaces the whole marked folder, including local edits. A folder without the marker, such as a copy you made by hand, a symlink or a Windows junction, is left alone: the command reports it, carries on with the other destinations and exits non-zero. Add `--force` to replace it; the target of a link is never changed. `--project` writes under the current directory, so run it from the repository root; if `.claude` or `.agents` there is a link that leads outside the repository, it stops unless you add `--force`. `--dry-run` applies the same destination and replacement rules as a real install; problems with the writes themselves, such as a read-only directory, only show up when it installs. `--json` lists what was written, even when another destination fails.
 
 :::tip[For agents]
 If you're driving Logchef from an AI agent or script, run `logchef skills get core` first. The output is version-matched to the binary, so the flags and behaviors it describes are guaranteed to exist.
