@@ -247,11 +247,36 @@ log_attributes.k8s.container.name="checkout" and body~"panic"
 
 If you used the OpenTelemetry Collector's default `otel_logs` schema instead, query the `ResourceAttributes`/`LogAttributes` columns as described in [OpenTelemetry Collector](/integration/otel-collector/).
 
+## Self-hosting Logchef on Kubernetes
+
+The Helm chart in `deployment/helm/` supports two ClickHouse deployment modes:
+
+- **Standalone preset (`values-standalone.yaml`):** deploys a single-node ClickHouse StatefulSet + PVC, an optional Vector collector (`logchef-vector` ClusterIP Service on ports `4317`, `4318`, `8080`, and `5514` TCP/UDP), built-in local auth, and declarative provisioning (`Default` team + `Logs` source) — no Altinity operator CRDs and no Dex required.
+- **Operator mode (default):** deploys ClickHouse via an Altinity `ClickHouseInstallation` CRD alongside optional Dex OIDC.
+
+To install the standalone preset with the release name `logchef` (resource names on this page and in [Backup & Upgrades](/operations/backup-upgrade/) assume it; with another release name they become `<release>-logchef-…`):
+
+```bash
+kubectl create namespace logchef
+kubectl create secret generic logchef-secrets -n logchef \
+  --from-literal=api-token-secret="$(openssl rand -hex 32)" \
+  --from-literal=admin-password="$(openssl rand -hex 16)" \
+  --from-literal=clickhouse-user="logchef" \
+  --from-literal=clickhouse-password="$(openssl rand -hex 24)"
+
+helm install logchef deployment/helm -n logchef \
+  -f deployment/helm/values-standalone.yaml
+```
+
+Point in-cluster OTLP, JSON, or Syslog senders at `logchef-vector.logchef.svc` (see [Sending Logs](/integration/sending-logs/)). For PVC backups, TTL changes, and upgrades, see [Backup & Upgrades](/operations/backup-upgrade/).
+
 ## Next steps
 
 - Running Logchef itself in the cluster? The Helm chart setting
   `logchef.config.server.check_updates` controls the daily release check. Read
   [Update checks and privacy](/getting-started/configuration/#update-checks-and-privacy)
+- Send OTLP, JSON, or Syslog into the standalone Vector Service: [Sending Logs](/integration/sending-logs/)
+- Manage PVCs, retention, and Helm upgrades: [Backup & Upgrades](/operations/backup-upgrade/)
 - See the full `clickhouseexporter` config and schema in [OpenTelemetry Collector](/integration/otel-collector/)
 - Shipping from plain Docker hosts instead of Kubernetes? See [Docker Logs](/integration/docker/)
 - Review [Search Syntax](/guide/search-syntax/) for the full operator reference

@@ -2,121 +2,47 @@
 title: Quick Start
 head:
   - tag: title
-    content: "Logchef Quick Start: Docker or Single Binary | Logchef"
-description: "Run Logchef with Docker or a single binary, connect a ClickHouse, VictoriaLogs, or Grafana Loki source, and search your logs in the web UI with LogchefQL, SQL, LogsQL, or LogQL."
+    content: "Logchef Quick Start: Docker Starter or Single Binary | Logchef"
+description: "Start self-hosted Logchef with Docker Compose (ClickHouse, Vector, local auth, and auto-provisioning) or a single binary, send your first log, and query it with LogchefQL."
 ---
 
-This guide will help you get Logchef up and running quickly. We'll cover installation, basic setup, and how to make your first log query.
+Start a self-hosted Logchef stack with Docker Compose in a few minutes, or run the single binary against an existing ClickHouse, VictoriaLogs, or Grafana Loki backend.
 
-## Prerequisites
+## Self-Hosted Docker Starter (Recommended)
 
-- Docker Compose v2.23.1+ (for the recommended starter, on a host with at least 4 GB RAM) or a Linux/macOS system for binary installation
-- A ClickHouse, VictoriaLogs, or Grafana Loki instance. The Docker starter includes ClickHouse 26.8+ and Vector. Logchef's built-in ClickHouse schema needs 26.8 or later for its text index. Older versions work with tables you create yourself.
-- Optional: an OIDC/SSO provider (the Docker starter uses built-in local email+password auth out of the box)
+The starter in `deployment/docker/` runs three containers with zero manual UI setup:
 
-## Installation Options
+- **Logchef** (`:8125`) with built-in local email+password auth and declarative provisioning (`Default` team and `Logs` source).
+- **ClickHouse 26.8+** with memory caps (`CLICKHOUSE_MEM_LIMIT`, default `2g`) and an auto-created `default.logs` OpenTelemetry table (`text` body index, 30-day TTL).
+- **Vector** accepting OTLP/gRPC (`:4317`), OTLP/HTTP (`:4318`), JSON/NDJSON HTTP (`:8080/logs`), and Syslog TCP/UDP (`:5514`) on loopback by default.
 
-### Using Docker (Recommended)
+Requires Docker Compose v2.23.1+ on a host with at least 4 GB RAM.
 
-The Docker starter in `deployment/docker/` brings up Logchef (local auth + auto-provisioned `Default` team and `Logs` source), ClickHouse 26.8+ (memory-capped with a 30-day TTL), and Vector accepting OTLP, JSON HTTP, and Syslog:
+### 1. Download and start the stack
 
 ```bash
-# Download the starter directory
 git clone --depth 1 --filter=blob:none --sparse https://github.com/mr-karan/logchef.git
 cd logchef && git sparse-checkout set deployment/docker && cd deployment/docker
 
-# Generate required secrets and start the services
 cp .env.example .env
 sed -i.bak \
   -e "s|^LOGCHEF_API_TOKEN_SECRET=.*|LOGCHEF_API_TOKEN_SECRET=$(openssl rand -hex 32)|" \
   -e "s|^LOGCHEF_ADMIN_PASSWORD=.*|LOGCHEF_ADMIN_PASSWORD=$(openssl rand -hex 16)|" \
   -e "s|^CLICKHOUSE_PASSWORD=.*|CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)|" \
   .env && rm -f .env.bak
+
 docker compose up -d
 ```
 
-This will start:
+Compose refuses to start while those three secrets are empty. When you serve Logchef behind an HTTPS [reverse proxy](/operations/reverse-proxy/), set `LOGCHEF_SECURE_COOKIE=true` in `.env` and restart `logchef`.
 
-- Logchef UI and API on port 8125 (accessible at `http://localhost:8125`)
-- ClickHouse 26.8+ with `default.logs` initialized on first boot (loopback ports 8123 and 9000)
-- Vector accepting OTLP/gRPC (`:4317`), OTLP/HTTP (`:4318`), JSON HTTP (`:8080/logs`), and Syslog TCP/UDP (`:5514`) on loopback by default
+### 2. Sign in
 
-After starting, open `http://localhost:8125` and sign in with `LOGCHEF_ADMIN_EMAIL` (`admin@logchef.local`) and `LOGCHEF_ADMIN_PASSWORD` from `.env`. The `Default` team and `Logs` ClickHouse source are already provisioned — no manual UI setup is needed. See `deployment/docker/README.md` for curl examples to send your first OTLP, JSON, or Syslog event.
+Open `http://localhost:8125` and sign in with `LOGCHEF_ADMIN_EMAIL` (default `admin@logchef.local`) and `LOGCHEF_ADMIN_PASSWORD` from `.env`. The `Default` team, your admin membership, and the `Logs` ClickHouse source are already provisioned.
 
-The compose file demonstrates the ClickHouse path. The
-[VictoriaLogs tutorial](/tutorials/victorialogs/) and the
-[Grafana Loki tutorial](/tutorials/loki/) include one-command local setups
-if you want to try those datasources alongside it.
+### 3. Send a first log
 
-Stable release builds starting with the next release after `v2.8.3` check for
-a new version about once a day. Development builds between tags do not check. To learn what this check
-sends, or to turn it off, read
-[Update checks and privacy](/getting-started/configuration/#update-checks-and-privacy).
-
-### Using pre-built binaries
-
-For production deployments or running without Docker, you can download pre-built binaries:
-
-```bash
-# Grab the latest version tag from https://github.com/mr-karan/logchef/releases/latest (e.g. 2.8.3), set it once, then download:
-VERSION="2.8.3"
-
-# Download the release for your platform (example for Linux amd64)
-curl -L -O https://github.com/mr-karan/logchef/releases/download/v${VERSION}/logchef_${VERSION}_linux_amd64.tar.gz
-
-# Extract the archive
-tar xzf logchef_${VERSION}_linux_amd64.tar.gz
-
-# Make the binary executable
-chmod +x logchef
-
-# Create a basic configuration file
-curl -L -O https://github.com/mr-karan/logchef/raw/main/config.toml
-
-# Set the required secret. Logchef refuses to start while it is empty.
-export LOGCHEF_AUTH__API_TOKEN_SECRET="$(openssl rand -hex 32)"
-
-# Edit the config file to match your environment. Set auth.admin_emails to
-# your own address. The quickest path to a login is built-in email + password
-# login: enable [auth.local] and set a bootstrap admin. No external identity
-# provider needed. OIDC/SSO is optional.
-#
-#   [auth.local]
-#   enabled = true
-#   admin_email = "admin@example.com"
-#   # supply the password via env instead of the file:
-#   # export LOGCHEF_AUTH__LOCAL__ADMIN_PASSWORD="a-strong-password"
-
-# Run Logchef with your config
-./logchef -config config.toml
-```
-
-### Building from Source
-
-If you prefer to build from source:
-
-```bash
-# Clone the repository
-git clone https://github.com/mr-karan/logchef.git
-cd logchef
-
-# Build the frontend and backend
-just build
-
-# Run with the default config
-just run
-```
-
-## First Login
-
-1. After starting Logchef, visit `http://localhost:8125` in your browser
-2. Sign in with email and password (local auth), or use the SSO button if
-   you configured OIDC
-3. For the Docker starter, use `LOGCHEF_ADMIN_EMAIL` (default `admin@logchef.local`) and `LOGCHEF_ADMIN_PASSWORD` from your `.env` file
-
-## Initial Setup
-
-If you used the Docker starter above, the `Default` team, your admin membership, and the `Logs` ClickHouse data source are already provisioned automatically. Send a first log so the table is not empty, then skip directly to [Writing Your First Query](#writing-your-first-query):
+The starter begins with an empty `default.logs` table. Send a test event over HTTP JSON:
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8080/logs \
@@ -124,130 +50,66 @@ curl -sS -X POST http://127.0.0.1:8080/logs \
   -d '{"service":"billing","level":"warn","message":"retrying invoice","attempt":2}'
 ```
 
-For binary or custom installations without provisioning, create a team, add a data source, and assign the source to your team:
+Vector flushes batches every 2 seconds. See [Sending Logs](/integration/sending-logs/) for OTLP SDKs, NDJSON batches, Syslog, attribute mapping, and exposing ingest to other hosts.
 
-### 1. Create a Team
+### 4. Run your first query
 
-1. Navigate to Access > Teams
-2. Click "Add Team"
-3. Enter a team name (e.g., "Engineering")
-4. Save the team
-
-### 2. Add Yourself to the Team
-
-1. From the Teams page, select your newly created team
-2. Under Team Members, click "Add User"
-3. Add your email address and select appropriate permissions
-4. Save changes
-
-### 3. Configure a data source
-
-Choose any supported backend. Logchef does not copy data between them; a source
-points at logs that already exist in ClickHouse, VictoriaLogs, or Grafana Loki.
-For Grafana Loki, see [Using Grafana Loki with Logchef](/tutorials/loki/).
-
-#### ClickHouse from the Docker setup
-
-1. Navigate to Sources > Manage Sources
-2. Click "Add Source"
-3. Enter your ClickHouse connection details:
-   ```
-   Name: Demo Logs
-   Host: clickhouse:9000 (Docker) or localhost:9000 (host process)
-   Database: default
-   Table: logs
-   Timestamp Field: timestamp
-   Severity Field: severity_text
-   ```
-
-![Add Source form for connecting a ClickHouse data source](/screenshots/logchef_source.png)
-
-4. Test the connection and save
-
-#### VictoriaLogs
-
-For a local VictoriaLogs instance, first ingest the sample from the
-[end-to-end VictoriaLogs example](/tutorials/victorialogs/#end-to-end-local-example).
-Then choose **VictoriaLogs** in the Add Source form and use:
+1. Open **Explore** in the Logchef UI (`Default` team, `Logs` source).
+2. Run a LogchefQL filter matching the event you sent:
 
 ```text
-Name: VictoriaLogs Demo
-Base URL: http://victorialogs:9428
-Authentication: No Auth
-Timestamp Field: _time
-Severity Field: level
+service_name="billing" and severity_text="WARN"
 ```
 
-If Logchef runs in Docker and VictoriaLogs is another container, both containers
-must share a network and the base URL must use the VictoriaLogs service or
-container name, for example `http://victorialogs:9428`. From inside a container,
-`localhost` refers to that same container.
-
-Choose **Validate Connection**, then save the source. Validation checks health,
-field discovery, and real query access.
-
-### 4. Assign the Source to Your Team
-
-1. Navigate to Access > Teams
-2. Select your team
-3. Under Data Sources, click "Add Source"
-4. Select the source you created and save
-
-## Writing Your First Query
-
-Now you're ready to explore your logs:
-
-1. Go to the Explore page
-2. Select your team and data source
-3. Try some example queries:
-
-Basic search:
-
-```
-namespace="syslog"
-```
-
-Search for specific text in the log body with `~`, the case-insensitive
-substring operator:
+Search the log body with `~` (case-insensitive substring) or filter nested attributes with dot notation:
 
 ```text
-namespace="syslog" and body~"error"
+body~"invoice" and log_attributes.attempt="2"
 ```
 
-For the VictoriaLogs sample, the same LogchefQL workflow looks like:
+For VictoriaLogs or Grafana Loki instead of ClickHouse, follow the [VictoriaLogs tutorial](/tutorials/victorialogs/) or [Grafana Loki tutorial](/tutorials/loki/). For Kubernetes without the Altinity operator, use the [Helm standalone preset](/integration/kubernetes/#self-hosting-logchef-on-kubernetes).
 
-```text
-env="demo" and level="error"
+## Using pre-built binaries
+
+To run Logchef without Docker against an existing ClickHouse, VictoriaLogs, or Grafana Loki instance:
+
+```bash
+VERSION="2.8.3"
+curl -LO "https://github.com/mr-karan/logchef/releases/download/v${VERSION}/logchef_${VERSION}_linux_amd64.tar.gz"
+tar xzf "logchef_${VERSION}_linux_amd64.tar.gz"
+chmod +x logchef
+
+curl -LO https://raw.githubusercontent.com/mr-karan/logchef/main/config.toml
+export LOGCHEF_AUTH__API_TOKEN_SECRET="$(openssl rand -hex 32)"
+export LOGCHEF_AUTH__LOCAL__ENABLED=true
+export LOGCHEF_AUTH__ADMIN_EMAILS="admin@example.com"
+export LOGCHEF_AUTH__LOCAL__ADMIN_EMAIL="admin@example.com"
+export LOGCHEF_AUTH__LOCAL__ADMIN_PASSWORD="$(openssl rand -hex 16)"
+
+./logchef -config config.toml
 ```
 
-Switch the editor to **LogsQL** when you need the native language:
+Logchef's built-in ClickHouse [OpenTelemetry schema](/integration/schema-design/) requires ClickHouse 26.8 or later for its `text` index; older ClickHouse versions work with tables you create yourself.
 
-```text
-env:="demo" AND level:="error" | fields _time, service, level, _msg
-```
+After signing in on a binary install without [declarative provisioning](/getting-started/provisioning/), add a team under **Access → Teams**, add yourself to it, connect your backend under **Sources → Manage Sources**, and assign the source to your team.
 
-## Build Your First Dashboard
+Stable release builds starting with the next release after `v2.8.3` check for a new version about once a day; development builds do not. Read [Update checks and privacy](/getting-started/configuration/#update-checks-and-privacy) to see what is sent or to disable it.
 
-1. Open **Dashboards** and choose **New dashboard**
-2. Open the dashboard, choose **Edit**, then **Add panel**
-3. Pick a team and source, enter a LogchefQL filter, and choose a time series,
-   stat, breakdown, or table panel
-4. Use **group by** on a time series or breakdown to split counts by a field
-   such as service or severity
-5. Add panels from ClickHouse, VictoriaLogs, or Grafana Loki, arrange the grid, and save
+## Build your first dashboard
 
-Every panel follows one dashboard time range and refresh interval. See
-[Dashboards](/features/dashboards/) for a VictoriaLogs example, native query
-behavior, permissions, and result caching.
+1. Open **Dashboards** and choose **New dashboard**.
+2. Choose **Edit**, then **Add panel**.
+3. Pick a team and source, enter a LogchefQL filter, and choose a time series, stat, breakdown, or table panel.
+4. Use **group by** on a time series or breakdown to split counts by `service_name` or `severity_text`.
+5. Save the dashboard. See [Dashboards](/features/dashboards/) for mixed-source grids and caching.
 
 <a id="explore-your-next-workflow"></a>
 
 ## Next steps
 
-- Learn more about [LogchefQL search syntax](/guide/search-syntax/) and [aggregations](/guide/aggregations/)
-- Explore [advanced querying examples](/guide/examples/)
-- Set up [Vector](/integration/vector/) or [OpenTelemetry Collector](/integration/otel-collector/) for your own logs
-- Connect [VictoriaLogs](/tutorials/victorialogs/) or [Grafana Loki](/tutorials/loki/)
-- Build a mixed-source [dashboard](/features/dashboards/) and configure [alerts](/features/alerting/)
+- Send real application and host logs: [Sending Logs](/integration/sending-logs/)
+- Back up SQLite and ClickHouse, change TTL, and upgrade safely: [Backup & Upgrades](/operations/backup-upgrade/)
+- Learn [LogchefQL search syntax](/guide/search-syntax/) and [aggregations](/guide/aggregations/)
+- Configure [alerting](/features/alerting/), [scheduled reports](/features/scheduled-reports/), and [declarative provisioning](/getting-started/provisioning/)
 - Query from the terminal or an AI assistant with the [CLI](/integration/cli/) or [MCP server](/integration/mcp-server/)
-- Learn about [user management](/core/user-management/) or [compare Logchef with other log analytics tools](/comparisons/)
+- Compare options: [Logchef comparisons](/comparisons/)
