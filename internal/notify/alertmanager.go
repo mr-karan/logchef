@@ -247,7 +247,7 @@ func alertmanagerAlertOf(extraLabels map[string]string, msg Message, now time.Ti
 	}
 	rule, instance := c.Alert, c.Instances[0]
 	alert := alertmanagerAlert{
-		Labels:      alertmanagerLabels(extraLabels, msg.Event, c),
+		Labels:      alertmanagerLabels(extraLabels, msg),
 		Annotations: alertmanagerAnnotations(msg.Event, c),
 		StartsAt:    instance.TriggeredAt.UTC(),
 	}
@@ -288,7 +288,8 @@ func alertmanagerAlertOf(extraLabels map[string]string, msg Message, now time.Ti
 // alertname, then the logchef_ labels: the rule's ID and, for a grouped rule,
 // the group's hash, or logchef_test on a test. A label without a value is
 // left out, as Prometheus does.
-func alertmanagerLabels(extra map[string]string, event Event, c *WebhookContent) map[string]string {
+func alertmanagerLabels(extra map[string]string, msg Message) map[string]string {
+	c := msg.Webhook
 	group := c.Instances[0].Group
 	labels := make(map[string]string, len(extra)+len(c.Alert.Labels)+len(group)+4)
 	for _, set := range []map[string]string{extra, c.Alert.Labels, group} {
@@ -303,12 +304,14 @@ func alertmanagerLabels(extra map[string]string, event Event, c *WebhookContent)
 			delete(labels, name)
 		}
 	}
-	if event == EventTest {
+	if msg.Event == EventTest {
 		labels[labelTest] = "true"
 	} else {
 		labels[labelRuleID] = strconv.FormatInt(c.Alert.ID, 10)
 	}
-	if len(group) > 0 {
+	if msg.AlertmanagerGroup != "" {
+		labels[labelGroup] = msg.AlertmanagerGroup
+	} else if len(group) > 0 {
 		labels[labelGroup] = groupHash(group)
 	}
 	return labels

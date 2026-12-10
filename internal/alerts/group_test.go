@@ -123,6 +123,40 @@ func TestGroupedSamples(t *testing.T) {
 		}
 	})
 
+	t.Run("distinct malformed UTF-8 groups", func(t *testing.T) {
+		samples, err := SamplesFromResult(groupedResult(
+			map[string]any{"service": "api\x80", "value": 12},
+			map[string]any{"service": "api\x81", "value": 3},
+			map[string]any{"service": "api�", "value": 6},
+			map[string]any{"service": `"api\x80"`, "value": 9},
+		), []string{"service"}, models.QueryLanguageClickHouseSQL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(samples) != 4 {
+			t.Fatalf("got %d samples, want 4", len(samples))
+		}
+		if got := samples[0].Group["service"]; got != `"api\x80"` {
+			t.Errorf("first label = %q, want escaped malformed byte", got)
+		}
+		if got := samples[1].Group["service"]; got != `"api\x81"` {
+			t.Errorf("second label = %q, want escaped malformed byte", got)
+		}
+	})
+
+	t.Run("valid UTF-8 keeps its key", func(t *testing.T) {
+		samples, err := SamplesFromResult(groupedResult(
+			map[string]any{"service": `café<&"\�`, "value": 1},
+		), []string{"service"}, models.QueryLanguageClickHouseSQL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["café\u003c\u0026\"\\�"]`
+		if got := samples[0].GroupKey; got != want {
+			t.Errorf("group key = %q, want %q", got, want)
+		}
+	})
+
 	t.Run("value column falls back to the first non-group column", func(t *testing.T) {
 		result := &models.QueryResult{
 			Columns: []models.ColumnInfo{{Name: "service"}, {Name: "region"}, {Name: "errors"}, {Name: "total"}},
@@ -159,6 +193,25 @@ func TestGroupedSamples(t *testing.T) {
 		}
 		if got := samples[0].Group["service"]; got != long[:256] {
 			t.Errorf("stored group value has %d characters, want 256", len(got))
+		}
+	})
+
+	t.Run("long malformed values", func(t *testing.T) {
+		tail := strings.Repeat("界", 256)
+		samples, err := SamplesFromResult(groupedResult(
+			row("\x80"+tail, 12), row("\x81"+tail, 3),
+		), []string{"service"}, models.QueryLanguageClickHouseSQL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(samples) != 2 {
+			t.Fatalf("got %d samples, want 2", len(samples))
+		}
+		if key := samples[0].GroupKey; len(key) > maxGroupKeyBytes {
+			t.Errorf("group key has %d bytes, want at most %d", len(key), maxGroupKeyBytes)
+		}
+		if got, want := samples[0].Group["service"], `"\x80`+strings.Repeat("界", 255)+`"`; got != want {
+			t.Errorf("stored group = %q, want %q", got, want)
 		}
 	})
 
@@ -308,6 +361,49 @@ func (f *groupedFixture) instances(t *testing.T) map[string]models.AlertInstance
 
 func row(service string, value int) map[string]any {
 	return map[string]any{"service": service, "value": uint64(value)}
+}
+
+func TestGroupedAlertmanagerKeepsMalformedGroupsDistinct(t *testing.T) {
+	const displayed = `"api\x80"`
+	var mu sync.Mutex
+	var fingerprints []string
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var alerts []struct {
+			Labels map[string]string `json:"labels"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&alerts); err != nil || len(alerts) != 1 {
+			t.Errorf("got %v, %v; want one Alertmanager alert", alerts, err)
+			return
+		}
+		labels := alerts[0].Labels
+		if got := labels["service"]; got != displayed {
+			t.Errorf("service label = %q, want %q", got, displayed)
+		}
+		mu.Lock()
+		fingerprints = append(fingerprints, labels["logchef_group"])
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+
+	f := newGroupedFixture(t)
+	linkDestinations(t, f.db, f.alert, alertmanagerDestination(t, f.db, receiver.URL, true))
+	f.provider.results = append(f.provider.results, groupedResult(row("api\x80", 12), row(displayed, 30)))
+	alert, err := f.db.GetAlert(t.Context(), f.alert.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.manager.evaluateAlert(t.Context(), alert, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := alertmanagerDrainer(t, f.db, f.manager.log).Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(fingerprints) != 2 || fingerprints[0] == "" || fingerprints[1] == "" || fingerprints[0] == fingerprints[1] {
+		t.Fatalf("got fingerprints %v, want two distinct fingerprints", fingerprints)
+	}
 }
 
 // TestGroupedEvaluation drives a rule grouped by service through the real

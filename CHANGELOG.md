@@ -126,6 +126,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now marks that column, not `http`, as in the query in the Fields sidebar.
 - ClickHouse substring filters work on Map values whose Enum labels contain
   parentheses or quotes.
+- Grouped ClickHouse alerts keep distinct groups when their values contain
+  malformed UTF-8.
 - Alert backtests evaluate through the reported end time and report the share
   of the range their queries read.
 - A disconnected export client releases its ClickHouse connection, so the
