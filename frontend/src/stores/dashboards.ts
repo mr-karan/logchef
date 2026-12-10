@@ -76,7 +76,7 @@ import { i18n } from "@/i18n";
 // once; this keeps the backend from being stampeded on load/refresh. The limit
 // spans refreshes and tab switches, so a tab shown while another still loads
 // waits for a free slot.
-export const PANEL_FETCH_CONCURRENCY = 4;
+const PANEL_FETCH_CONCURRENCY = 4;
 
 // A burst of time-picker emissions (partial date entry, quick-range flips) each
 // mutate the range; coalesce them into a single panel refresh instead of firing

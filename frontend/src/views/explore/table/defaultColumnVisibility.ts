@@ -35,7 +35,7 @@ function addFirstMatchingColumn(
   }
 }
 
-export function getDefaultColumnVisibility(
+function getDefaultColumnVisibility(
   columns: ColumnDef<Record<string, any>>[],
   source: Pick<Source, 'source_type'> | null | undefined,
   timestampField?: string,

@@ -87,10 +87,6 @@ export function hasSourceCapability(source: SourceDescriptor, capability: string
   return false;
 }
 
-export function isVictoriaLogsSource(source: SourceDescriptor): boolean {
-  return getNativeQueryLanguageForSource(source) === "logsql";
-}
-
 // VictoriaLogs and Loki have no fixed columns: every query can return new fields.
 export function isSchemalessSource(source: SourceDescriptor): boolean {
   const sourceType = getSourceType(source);

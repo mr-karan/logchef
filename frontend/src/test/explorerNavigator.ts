@@ -32,7 +32,7 @@ import { useQuery } from "@/composables/useQuery";
 import { useSavedQueries } from "@/composables/useSavedQueries";
 
 export const ok = <T>(data: T) => Promise.resolve({ status: "success" as const, data });
-export const noViews: SavedViewList = { views: [], default_view_id: null };
+const noViews: SavedViewList = { views: [], default_view_id: null };
 let savedViewList: SavedViewList = noViews;
 export const setSavedViewList = (list: SavedViewList) => { savedViewList = list; };
 export const team: UserTeamMembership = { id: 1, name: "payments", description: "", created_at: "", updated_at: "", member_count: 1, role: "member" };

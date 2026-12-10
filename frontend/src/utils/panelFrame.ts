@@ -22,7 +22,7 @@ export interface PanelFrame {
   notices: string[];
 }
 
-export function declaredColumn(name: string, backendType: string | null): FrameColumn {
+function declaredColumn(name: string, backendType: string | null): FrameColumn {
   const type = (backendType ?? "").replace(/(?:Nullable|LowCardinality)\(/g, "").replace(/\)+$/, "");
   let kind: ColumnKind = "category";
   let repr: FrameColumn["repr"] = null;
@@ -335,17 +335,4 @@ export function reduceStat(frame: PanelFrame, options: { value: string; reduce: 
     value = options.reduce === "min" ? Math.min(...floats) : options.reduce === "max" ? Math.max(...floats) : floats.reduce((a, b) => a + b, 0) / (options.reduce === "avg" ? floats.length : 1);
   }
   return { value, rowLabel: null, notices };
-}
-
-export function histogramBuckets(frame: PanelFrame): HistogramDataPoint[] {
-  return frame.rawRows.map((row) => {
-    const series = row.series;
-    const point: HistogramDataPoint = { bucket: String(row.time), log_count: typeof row.count === "number" ? row.count : 0 };
-    if (typeof series === "object" && series !== null && "kind" in series) {
-      if (series.kind === "null") point.is_null = true;
-      else if (series.kind === "other") point.is_other = true;
-      else if (series.kind === "value" && "value" in series && typeof series.value === "string") point.group_value = series.value;
-    }
-    return point;
-  });
 }

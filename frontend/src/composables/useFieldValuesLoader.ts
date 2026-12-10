@@ -10,8 +10,6 @@ import {
   isFilterableField,
 } from '@/lib/sourceFields'
 
-export { isPriorityField, isClickToLoadField, isFilterableField } from '@/lib/sourceFields'
-
 // Field loading states
 export type FieldStatus = 'idle' | 'loading' | 'loaded' | 'error' | 'click-to-load'
 

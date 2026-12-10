@@ -1,34 +1,3 @@
-// Define constants for token types
-export const CharType = Object.freeze({
-  KEYWORD: "keyword",
-  FUNCTION: "function",
-  TYPE: "type",
-  OPERATOR: "operator",
-  STRING: "string",
-  NUMBER: "number",
-  DELIMITER: "delimiter",
-  COMMENT: "comment",
-  IDENTIFIER: "identifier",
-  PUNCTUATION: "punctuation",
-  VARIABLE: "variable",
-  SPACE: "space",
-});
-
-// Token types for Monaco editor
-export const tokenTypes = [
-  CharType.KEYWORD,
-  CharType.FUNCTION,
-  CharType.TYPE,
-  CharType.OPERATOR,
-  CharType.STRING,
-  CharType.NUMBER,
-  CharType.DELIMITER,
-  CharType.COMMENT,
-  CharType.IDENTIFIER,
-  CharType.PUNCTUATION,
-  CharType.VARIABLE,
-];
-
 // Common SQL keywords for ClickHouse
 export const SQL_KEYWORDS = [
   "SELECT",
@@ -299,27 +268,3 @@ export const CLICKHOUSE_FUNCTIONS = [
   "dictGetHierarchy",
   "dictIsIn",
 ];
-
-// Operators
-export const OPERATORS = [
-  "+",
-  "-",
-  "*",
-  "/",
-  "%",
-  "=",
-  "<>",
-  "!=",
-  ">",
-  "<",
-  ">=",
-  "<=",
-  "LIKE",
-  "NOT LIKE",
-  "ILIKE",
-];
-
-// Helper for checking numeric strings
-export function isNumeric(value: string): boolean {
-  return !isNaN(parseFloat(value)) && isFinite(Number(value));
-}
