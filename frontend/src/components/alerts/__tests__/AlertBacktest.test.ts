@@ -99,6 +99,22 @@ describe("alert backtest panel", () => {
     }
   });
 
+  it("counts the final tick and keeps gaps visible near full coverage", async () => {
+    const rule = { ...request, frequency_seconds: 901, lookback_seconds: 900 };
+    vi.spyOn(alertsApi, "backtest").mockResolvedValue({
+      status: "success",
+      data: backtestResult({ step_seconds: 901, evaluations: 96, coverage: 86305 / 86400 }),
+    });
+    const { element, app, run } = mount(ref(rule));
+    try {
+      run();
+      await flush();
+      expect(element.textContent).toContain("Evaluated 96 of 96 ticks, covering <100% of the range");
+    } finally {
+      app.unmount();
+    }
+  });
+
   it("drops a result once the rule changes", async () => {
     vi.spyOn(alertsApi, "backtest").mockResolvedValue({ status: "success", data: backtestResult() });
     const { element, app, run, current } = mount();

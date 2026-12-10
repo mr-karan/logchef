@@ -31,9 +31,9 @@ type AlertRuleParams struct {
 type BacktestAlertParams struct {
 	AlertRuleParams
 	FrequencySeconds int    `json:"frequency_seconds" jsonschema:"Seconds between evaluations, at least 10"`
-	RangeSeconds     int    `json:"range_seconds" jsonschema:"How far back to replay: 3600 to 604800 seconds. The replay runs at most 120 evaluations, so a long range steps by range/120 and reports coverage"`
+	RangeSeconds     int    `json:"range_seconds" jsonschema:"How far back to replay: 3600 to 604800 seconds. The replay runs at most 120 evaluations, the last one at the end of the range, so a long range steps by range/120 and reports coverage"`
 	NotifyOnResolve  *bool  `json:"notify_on_resolve,omitempty" jsonschema:"Count resolved notifications. Defaults to true"`
-	EndTime          string `json:"end_time,omitempty" jsonschema:"RFC3339 end of the replayed range, to replay a past window such as an incident; default now. A window of at most 120 times the lookback is read in full"`
+	EndTime          string `json:"end_time,omitempty" jsonschema:"RFC3339 end of the replayed range and time of the last evaluation, to replay a past window such as an incident; default now. A window of at most 120 times the lookback is read in full when the lookback is at least the frequency"`
 	IncludeSeries    bool   `json:"include_series,omitempty" jsonschema:"Return every evaluation in series. By default series holds only the evaluations where the status changed"`
 }
 
@@ -73,7 +73,7 @@ func (t *tools) addAlertingTools(s *server.MCPServer) {
 	s.AddTool(testTool, mcp.NewTypedToolHandler(t.handleTestAlert))
 
 	backtestTool := mcp.NewTool("backtest_alert",
-		mcp.WithDescription("Replay an unsaved alert rule over a past range through the same group, no-data and forget rules as live evaluation, to see when it would have fired. Returns episodes, notifications, firing time, breaching evaluations, the groups that breached most, the evaluations where the status changed (every evaluation with include_series), coverage, step_seconds and warnings. At most 120 evaluations run, so a range longer than 120 times the lookback has coverage below 1 and can miss short episodes: read coverage before trusting zero episodes, and replay a shorter window with end_time. Saves nothing, sends nothing and ignores silences. One backtest runs per user at a time. ClickHouse SQL must read its window from {{__time_filter}}."),
+		mcp.WithDescription("Replay an unsaved alert rule over a past range through the same group, no-data and forget rules as live evaluation, to see when it would have fired. Returns episodes, notifications, firing time, breaching evaluations, the groups that breached most, the evaluations where the status changed (every evaluation with include_series), coverage (the share of the range read by successful queries), step_seconds and warnings. At most 120 evaluations run, so a range longer than 120 times the lookback has coverage below 1 and can miss short episodes: read coverage before trusting zero episodes, and replay a shorter window with end_time. Saves nothing, sends nothing and ignores silences. One backtest runs per user at a time. ClickHouse SQL must read its window from {{__time_filter}}."),
 		mcp.WithInputSchema[BacktestAlertParams](),
 		mcp.WithTitleAnnotation("Backtest Alert Rule"),
 		readOnlyTool,

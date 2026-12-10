@@ -77,8 +77,14 @@ async function run() {
 }
 
 const ticks = computed(() =>
-  props.request && props.request.frequency_seconds > 0 ? Math.floor(rangeSeconds.value / props.request.frequency_seconds) : 0,
+  props.request && props.request.frequency_seconds > 0 ? Math.ceil(rangeSeconds.value / props.request.frequency_seconds) : 0,
 );
+
+const coverage = computed(() => {
+  const share = result.value?.coverage ?? 0;
+  const percent = Math.round(share * 100);
+  return share < 1 && percent === 100 ? `<${n(percent)}` : n(percent);
+});
 
 function formatDuration(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
@@ -146,7 +152,7 @@ function pointTitle(point: BacktestResult["series"][number]): string {
           t("alerts.backtestEvaluated", {
             evaluations: n(result.evaluations),
             ticks: n(ticks),
-            coverage: n(Math.round(result.coverage * 100)),
+            coverage,
           })
         }}
       </p>

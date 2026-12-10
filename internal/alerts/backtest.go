@@ -42,9 +42,8 @@ func AlignBacktestEnd(end time.Time, frequencySeconds, rangeSeconds int) time.Ti
 	return time.Unix(end.Unix()-end.Unix()%step, 0).UTC()
 }
 
-// Backtest replays rule over the rangeSeconds that end at end, the last
-// evaluation at end itself. It runs query
-// once per step, oldest first, each at its own instant, and feeds the samples
+// Backtest replays rule at regular steps ending at end. It runs query at each
+// step after the start of the range, oldest first, and feeds the samples
 // through Transition with an in-memory set of instances, so grouping, the
 // no-data policy and the forget rule behave as they do live. It writes and
 // sends nothing, and silences are not applied.
@@ -57,6 +56,10 @@ func Backtest(ctx context.Context, rule BacktestRule, end time.Time, rangeSecond
 	rule.Grouped = len(rule.GroupBy) > 0
 	step := BacktestStep(rule.FrequencySeconds, rangeSeconds)
 	start := end.Add(-time.Duration(rangeSeconds) * time.Second)
+	evaluations := 1 + (rangeSeconds-1)/step
+	firstOffset := rangeSeconds - (evaluations-1)*step
+	plannedSeconds := min(firstOffset, rule.LookbackSeconds) + (evaluations-1)*min(step, rule.LookbackSeconds)
+	plannedCoverage := float64(plannedSeconds) / float64(rangeSeconds)
 	r := replay{
 		rule:      rule,
 		step:      step,
@@ -67,20 +70,21 @@ func Backtest(ctx context.Context, rule BacktestRule, end time.Time, rangeSecond
 			Start:       start,
 			End:         end,
 			StepSeconds: step,
-			Coverage:    min(1, float64(rule.LookbackSeconds)/float64(step)),
-			Series:      make([]models.BacktestPoint, 0, rangeSeconds/step),
+			Series:      make([]models.BacktestPoint, 0, evaluations),
 			Groups:      []models.BacktestGroup{},
-			Warnings:    coverageWarnings(rule.FrequencySeconds, rule.LookbackSeconds, step),
+			Warnings:    coverageWarnings(rule.FrequencySeconds, rule.LookbackSeconds, step, plannedCoverage),
 		},
 	}
-	for i := 1; i <= rangeSeconds/step; i++ {
-		at := start.Add(time.Duration(i*step) * time.Second)
+	coveredSeconds, lastReadOffset := 0, 0
+	for i := range evaluations {
 		if stop, err := r.stopped(ctx); stop {
 			if err != nil {
 				return nil, err
 			}
 			break
 		}
+		offset := firstOffset + i*step
+		at := start.Add(time.Duration(offset) * time.Second)
 		result, err := query(ctx, at)
 		if err != nil {
 			if stop, ctxErr := r.stopped(ctx); stop {
@@ -92,8 +96,14 @@ func Backtest(ctx context.Context, rule BacktestRule, end time.Time, rangeSecond
 			r.fail(at, err)
 			continue
 		}
-		r.evaluate(at, result)
+		if !r.evaluate(at, result) {
+			continue
+		}
+		// Count the part of this lookback inside the range that earlier evaluations did not read.
+		coveredSeconds += offset - max(lastReadOffset, offset-rule.LookbackSeconds)
+		lastReadOffset = offset
 	}
+	r.result.Coverage = float64(coveredSeconds) / float64(rangeSeconds)
 	r.finish()
 	return r.result, nil
 }
@@ -102,16 +112,24 @@ func Backtest(ctx context.Context, rule BacktestRule, end time.Time, rangeSecond
 // When the rule's own frequency is longer than its lookback, live evaluation
 // has the same gap. Otherwise the gap comes from the evaluation budget, and a
 // shorter window replays in full.
-func coverageWarnings(frequency, lookback, step int) []string {
+func coverageWarnings(frequency, lookback, step int, plannedCoverage float64) []string {
 	switch {
-	case step <= lookback:
+	case plannedCoverage == 1:
 		return []string{}
 	case frequency > lookback:
-		return []string{fmt.Sprintf("The rule evaluates every %s and reads the last %s, so %.0f%% of the time is never read, live or in this replay: a burst that falls between two windows is missed. Make the lookback at least the frequency to read every minute.",
-			compactDuration(frequency), compactDuration(lookback), 100*(1-float64(lookback)/float64(frequency)))}
+		percent := fmt.Sprintf("%.0f%%", 100*(1-float64(lookback)/float64(frequency)))
+		if percent == "0%" {
+			percent = "less than 1%"
+		}
+		return []string{fmt.Sprintf("The rule evaluates every %s and reads the last %s, so %s of the time is never read in live evaluation. A burst can fall between lookback windows. Make the lookback at least as long as the frequency to cover the time between live evaluations.",
+			compactDuration(frequency), compactDuration(lookback), percent)}
 	default:
-		return []string{fmt.Sprintf("To stay within %d evaluations the replay evaluates every %s with the rule's %s lookback, so it reads %.0f%% of the range and can miss an episode shorter than %s. Replay at most %s at a time with end_time to read all of it.",
-			models.MaxBacktestEvaluations, compactDuration(step), compactDuration(lookback), 100*float64(lookback)/float64(step), compactDuration(step), compactDuration(models.MaxBacktestEvaluations*lookback))}
+		percent := fmt.Sprintf("%.0f%%", 100*plannedCoverage)
+		if percent == "100%" {
+			percent = "less than 100%"
+		}
+		return []string{fmt.Sprintf("To stay within %d evaluations the replay evaluates every %s with the rule's %s lookback. A complete replay reads %s of the range and can miss an episode shorter than %s. Replay at most %s at a time with end_time to read all of it.",
+			models.MaxBacktestEvaluations, compactDuration(step), compactDuration(lookback), percent, compactDuration(step), compactDuration(models.MaxBacktestEvaluations*lookback))}
 	}
 }
 
@@ -172,17 +190,18 @@ func (r *replay) stopped(ctx context.Context) (bool, error) {
 // evaluate reads one result and moves every group to its next state. A
 // result the rule cannot read, such as a repeated group, fails the
 // evaluation with a datasource.ValidationError, whose message is the user's
-// to read.
-func (r *replay) evaluate(at time.Time, result *models.QueryResult) {
+// to read. It reports whether the evaluation succeeded.
+func (r *replay) evaluate(at time.Time, result *models.QueryResult) bool {
 	samples, err := SamplesFromResult(result, r.rule.GroupBy, r.rule.Language)
 	if err == nil {
 		var changes []Change
 		if changes, err = Transition(r.rule.Rule, r.tracked(), samples, at); err == nil {
 			r.apply(at, samples, changes)
-			return
+			return true
 		}
 	}
 	r.fail(at, &datasource.ValidationError{Field: "result", Message: err.Error(), Err: err})
+	return false
 }
 
 // apply counts one evaluation's changes and stores the new states.

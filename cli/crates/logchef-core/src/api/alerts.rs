@@ -90,8 +90,8 @@ pub struct AlertSample {
 }
 
 /// `POST /api/v1/alerts/backtest`: what an unsaved rule would have done over
-/// a past range. `coverage` is the share (0 to 1) of the range the evaluated
-/// lookback windows read. Older servers send no `warnings`, no
+/// a past range. `coverage` is the share (0 to 1) of the range read by
+/// successful queries. Older servers send no `warnings`, no
 /// `empty_result_episodes` and no `min_value`.
 #[derive(Debug, Deserialize)]
 pub struct BacktestResult {

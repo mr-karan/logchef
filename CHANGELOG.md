@@ -122,6 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Alert backtests evaluate through the reported end time and report the share
+  of the range their queries read.
 - A disconnected export client releases its ClickHouse connection, so the
   server can close the old connection pool after a source is edited or deleted.
 - Team source details show an unreachable ClickHouse source as disconnected

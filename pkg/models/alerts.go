@@ -383,9 +383,8 @@ const (
 )
 
 // BacktestResult is what a rule would have done over a past range.
-// Coverage is the share of the range that the evaluated lookback windows
-// read. Partial reports that the deadline ended the replay, so Series ends
-// early.
+// Coverage is the share of the range read by successful queries. Partial
+// reports that the deadline ended the replay, so Series ends early.
 type BacktestResult struct {
 	Start         time.Time       `json:"start"`
 	End           time.Time       `json:"end"`
