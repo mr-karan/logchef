@@ -1113,7 +1113,7 @@ logchef doctor --server https://logs.example.com
 
 ### Skills
 
-The CLI bundles two skills, embedded at build time so their content always matches your installed binary. `skills list` shows them; `skills get <name>` prints one.
+The CLI bundles two skills, embedded at build time so their content always matches your installed binary. `skills list` shows them, `skills get <name>` prints one, and `skills install` writes them where your agents load skills from.
 
 | Skill | What it covers |
 | :--- | :--- |
@@ -1138,6 +1138,26 @@ logchef skills get core --json
 # The setup guide, to paste into an agent working in your app's repository
 logchef skills get setup
 ```
+
+#### Installing the skills for your agents
+
+Use a CLI build that includes `skills install`. The command copies `logchef` and `logchef-setup` into `~/.claude/skills` and `~/.agents/skills` by default. Rerun it after you upgrade the CLI to refresh both copies.
+
+```bash
+# Both skills in the default directories
+logchef skills install
+
+# Only the core skill, only for Claude Code
+logchef skills install core --agent claude
+
+# Into .claude/skills and .agents/skills under the current directory
+logchef skills install --project
+
+# Into any other skills directory
+logchef skills install --dir ~/.config/opencode/skills
+```
+
+The installer marks each skill folder with `.logchef-skill.json`. Refreshing replaces the entire marked folder, including local edits. If a destination contains a manually installed skill or a symlink, the command reports an error and continues with the remaining destinations. Use `--force` to replace that folder or link. Replacing a symlink leaves its target intact. `--json` lists successful installs, even when another install fails.
 
 :::tip[For agents]
 If you're driving Logchef from an AI agent or script, run `logchef skills get core` first. The output is version-matched to the binary, so the flags and behaviors it describes are guaranteed to exist.

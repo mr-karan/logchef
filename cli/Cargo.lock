@@ -983,6 +983,7 @@ dependencies = [
  "chrono",
  "clap",
  "clap_complete",
+ "directories",
  "iana-time-zone",
  "include_dir",
  "inquire",

@@ -51,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `logchef skills install` writes the bundled `core` and `setup` skills into
+  `~/.claude/skills` and `~/.agents/skills`. Use `--project` for the current
+  directory or `--dir` for a custom skills directory. Rerun after a CLI
+  upgrade to refresh installed copies. `--force` replaces existing folders
+  managed outside the installer.
 - **Prometheus Alertmanager destinations.** Send alert groups to up to five
   Alertmanager URLs with optional basic or bearer authentication and extra
   labels. Logchef refreshes firing alerts and sends their resolutions.

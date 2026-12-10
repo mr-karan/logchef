@@ -19,6 +19,7 @@ reqwest.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 include_dir.workspace = true
+directories.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

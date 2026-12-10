@@ -87,6 +87,7 @@ source resolve, and prints a fix hint for each problem.
 | `logchef doctor` | Diagnose config, auth, the read scopes a sign-in lacks, server reachability, CLI and server versions, and default team/source — each problem with a `→` fix hint. `--json` for scripts. A 403 that names a missing scope on a `logchef auth` sign-in means the sign-in predates that scope: run `logchef auth` again. |
 | `logchef config …` | Contexts + defaults (team, source, limit, since, timezone, timeout). |
 | `logchef skills get core [--full]` | Print this skill, version-matched to the binary. |
+| `logchef skills install [core\|setup]` | Install or refresh the bundled skills in `~/.claude/skills` and `~/.agents/skills`. `--agent claude\|agents`, `--project` for the current directory, `--dir <path>`. Rerun after upgrading the CLI. |
 | `logchef completions <bash\|zsh\|fish>` | Shell completions. |
 
 Wrap every query in **single quotes** so the shell doesn't expand `"`, `!`, `|`, `()`.
