@@ -692,6 +692,7 @@
   "query.logQLExample": "LogQL クエリを入力してください (例: {example})",
   "fields.query.label": "クエリ内",
   "fields.query.description": "現在のフィルターが使用しているフィールド。",
+  "fields.notInResults.label": "結果に含まれないフィールド",
   "fields.core.label": "基本フィールド",
   "fields.context.label": "コンテキストフィールド",
   "fields.filterable.label": "絞り込み用フィールド",

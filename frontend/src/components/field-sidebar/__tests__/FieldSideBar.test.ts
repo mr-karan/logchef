@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n'
 import { sourcesApi } from '@/api/sources'
+import type { LogRow } from '@/api/windowed'
 import { useExploreStore } from '@/stores/explore'
 import FieldSideBar from '../FieldSideBar.vue'
 
@@ -346,5 +347,194 @@ it('matches LogsQL query fields by their whole name', async () => {
   } finally {
     app.unmount()
     host.remove()
+  }
+})
+
+function mountSidebar(getProps: () => InstanceType<typeof FieldSideBar>['$props']) {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useExploreStore().setWindow({ kind: 'relative', spec: '15m' })
+  const app = createApp({ render: () => h(FieldSideBar, getProps()) })
+  app.use(pinia)
+  app.use(i18n)
+  app.mount(host)
+  return {
+    host,
+    notInResults: () => [...host.querySelectorAll('button')].find(button =>
+      button.textContent?.trim().startsWith('Not in results')
+    ),
+    searchFor: async (value: string) => {
+      const input = host.querySelector('input')
+      if (!input) throw new Error('Search input was not rendered')
+      input.value = value
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await flush()
+    },
+    cleanup: () => {
+      app.unmount()
+      host.remove()
+    },
+  }
+}
+
+it('puts empty fields last, keeping query fields and fields with values visible', async () => {
+  const fields = ['query_only', 'missing', 'blank', 'nullable', 'status', 'sampled', 'flag', 'http.method']
+    .map(name => ({ name, type: 'String' }))
+  const { host, notInResults, cleanup } = mountSidebar(() => ({
+    fields,
+    expanded: true,
+    queryFields: ['query_only'],
+    loadedRows: [
+      { query_only: '', blank: '', nullable: null, status: 0, sampled: '', flag: false },
+      { blank: null, sampled: 'available', 'http.method': 'GET' },
+    ],
+  }))
+  try {
+    const groups = [...host.querySelectorAll('[data-field-group]')]
+    expect(groups[0]?.textContent).toContain('In query')
+    expect(groups[0]?.querySelector('[title="query_only"]')).not.toBeNull()
+    expect(groups.at(-1)?.textContent).toContain('Not in results')
+    expect(notInResults()?.getAttribute('aria-expanded')).toBe('false')
+    expect(notInResults()?.textContent).toMatch(/3\s*$/)
+    expect(host.querySelector('[title="missing"]')).toBeNull()
+    expect(host.querySelector('[data-field-render-hint]')).toBeNull()
+
+    notInResults()?.click()
+    await flush()
+    expect(notInResults()?.getAttribute('aria-expanded')).toBe('true')
+    const emptyFields = [...(groups.at(-1)?.querySelectorAll('[data-slot="collapsible-trigger"] span[title]') ?? [])]
+      .map(field => field.textContent?.trim())
+    expect(emptyFields).toEqual(['missing', 'blank', 'nullable'])
+    for (const field of ['status', 'sampled', 'flag', 'http.method']) {
+      expect(host.querySelector(`[title="${field}"]`)).not.toBeNull()
+    }
+  } finally {
+    cleanup()
+  }
+})
+
+it('groups an all-empty sample and restores the regular field groups when there are zero rows', async () => {
+  const fields = [{ name: 'host', type: 'String' }, { name: 'body', type: 'String' }]
+  const state = reactive<{ loadedRows: LogRow[] }>({ loadedRows: [{ host: null, body: '' }, {}] })
+  const { host, notInResults, cleanup } = mountSidebar(() => ({ fields, expanded: true, loadedRows: state.loadedRows }))
+  try {
+    expect(host.querySelectorAll('[data-field-group]')).toHaveLength(1)
+    expect(notInResults()?.getAttribute('aria-expanded')).toBe('false')
+    expect(notInResults()?.textContent).toMatch(/2\s*$/)
+
+    state.loadedRows = []
+    await flush()
+    expect(notInResults()).toBeUndefined()
+    expect(host.querySelector('[data-field-group="core"] [title="body"]')).not.toBeNull()
+    expect(host.querySelector('[data-field-group="context"] [title="host"]')).not.toBeNull()
+  } finally {
+    cleanup()
+  }
+})
+
+it('groups empty maps and arrays while retaining populated collections and whitespace', async () => {
+  const fields = [
+    { name: 'LogAttributes', type: 'Map(String, String)' },
+    { name: 'ResourceAttributes', type: 'Map(String, String)' },
+    { name: 'empty_tags', type: 'Array(String)' },
+    { name: 'tags', type: 'Array(String)' },
+    { name: 'message', type: 'String' },
+  ]
+  const { host, notInResults, cleanup } = mountSidebar(() => ({
+    fields, expanded: true,
+    loadedRows: [
+      { LogAttributes: {}, ResourceAttributes: {}, empty_tags: [], tags: [], message: ' ' },
+      { ResourceAttributes: { env: 'dev' }, tags: ['a'] },
+    ],
+  }))
+  try {
+    expect(notInResults()?.textContent).toMatch(/2\s*$/)
+    notInResults()?.click()
+    await flush()
+    const group = host.querySelector('[data-field-group="notInResults"]')
+    expect(group?.querySelector('[title="LogAttributes"]')).not.toBeNull()
+    expect(group?.querySelector('[title="empty_tags"]')).not.toBeNull()
+    for (const field of ['ResourceAttributes', 'tags', 'message']) {
+      expect(host.querySelector(`[data-field-group]:not([data-field-group="notInResults"]) [title="${field}"]`)).not.toBeNull()
+    }
+  } finally {
+    cleanup()
+  }
+})
+
+it('shows empty fields on expansion even when populated fields fill the render limit', async () => {
+  const populated = Array.from({ length: 101 }, (_, index) => ({ name: `populated_${index}`, type: 'String' }))
+  const missing = Array.from({ length: 101 }, (_, index) => ({ name: `missing_${index}`, type: 'String' }))
+  const fields = [...populated, ...missing]
+  const loadedRows = [Object.fromEntries(populated.map(field => [field.name, 'available']))]
+  const { host, notInResults, cleanup } = mountSidebar(() => ({ fields, expanded: true, loadedRows }))
+  try {
+    notInResults()?.click()
+    await flush()
+    const group = host.querySelector('[data-field-group="notInResults"]')
+    expect(group?.querySelectorAll('[data-slot="collapsible-trigger"]')).toHaveLength(100)
+    expect(host.querySelector('[title="populated_100"]')).toBeNull()
+    expect(group?.querySelector('[title="missing_100"]')).toBeNull()
+
+    host.querySelector<HTMLButtonElement>('[data-field-render-hint] button')?.click()
+    await flush()
+    expect(group?.querySelector('[title="missing_100"]')).not.toBeNull()
+    expect(host.querySelector('[data-field-render-hint]')).toBeNull()
+  } finally {
+    cleanup()
+  }
+}, WIDE_MOUNT_TIMEOUT_MS)
+
+it('opens the group during search, supports its field actions, and restores the prior disclosure', async () => {
+  vi.spyOn(sourcesApi, 'getFieldValues').mockImplementation(async (_team, _source, fieldName, fieldType) => ({
+    status: 'success',
+    data: {
+      field_name: fieldName, field_type: fieldType, is_low_cardinality: false,
+      values: [{ value: 'older-sample', count: 1 }], total_distinct: 1,
+    },
+  }))
+  const fields = ['service', 'host', 'region'].map(name => ({ name, type: 'String' }))
+  const onAddFilter = vi.fn()
+  const onAddColumn = vi.fn()
+  const onRemoveColumn = vi.fn()
+  const state = reactive<{ shownColumns: string[] }>({ shownColumns: [] })
+  const { host, notInResults, searchFor, cleanup } = mountSidebar(() => ({
+    fields, expanded: true, loadedRows: [{ service: 'api' }], sourceId: 1, teamId: 1,
+    shownColumns: state.shownColumns, onAddFilter, onAddColumn, onRemoveColumn,
+  }))
+  try {
+    expect(notInResults()?.getAttribute('aria-expanded')).toBe('false')
+    await searchFor('region')
+    expect(notInResults()?.textContent).toMatch(/1\s*$/)
+    expect(notInResults()?.getAttribute('aria-expanded')).toBe('true')
+    expect(notInResults()?.querySelector('svg')?.classList.contains('rotate-90')).toBe(true)
+    const group = host.querySelector('[data-field-group="notInResults"]')
+    expect(group?.querySelector('[title="region"]')).not.toBeNull()
+    expect(host.querySelector('[title="host"]')).toBeNull()
+    group?.querySelector<HTMLButtonElement>('[data-slot="collapsible-trigger"]')?.click()
+    await flush()
+    group?.querySelector<HTMLButtonElement>(`button[title='region="older-sample"']`)?.click()
+    group?.querySelector<HTMLButtonElement>(`button[aria-label='Exclude: region!="older-sample"']`)?.click()
+    expect(onAddFilter.mock.calls).toEqual([['region', 'older-sample', '='], ['region', 'older-sample', '!=']])
+
+    group?.querySelector<HTMLButtonElement>('[aria-label="Add as column: region"]')?.click()
+    expect(onAddColumn).toHaveBeenCalledExactlyOnceWith('region')
+    state.shownColumns = ['region']
+    await flush()
+    group?.querySelector<HTMLButtonElement>('[aria-label="Hide column: region"]')?.click()
+    expect(onRemoveColumn).toHaveBeenCalledExactlyOnceWith('region')
+
+    await searchFor('')
+    expect(notInResults()?.getAttribute('aria-expanded')).toBe('false')
+    expect(group?.querySelector('[title="region"]')).toBeNull()
+    notInResults()?.click()
+    await searchFor('region')
+    await searchFor('')
+    expect(notInResults()?.getAttribute('aria-expanded')).toBe('true')
+    expect(group?.querySelector('[title="region"]')).not.toBeNull()
+  } finally {
+    cleanup()
   }
 })

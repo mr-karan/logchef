@@ -692,6 +692,7 @@
   "query.logQLExample": "Introduce una consulta LogQL, p. ej. {example}",
   "fields.query.label": "En la consulta",
   "fields.query.description": "Campos que usa el filtro actual.",
+  "fields.notInResults.label": "No aparecen en los resultados",
   "fields.core.label": "Campos principales",
   "fields.context.label": "Campos de contexto",
   "fields.filterable.label": "Campos filtrables",

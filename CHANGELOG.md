@@ -92,6 +92,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Fields sidebar lists filter fields from LogchefQL and native LogsQL
   first, under **In query**. Thanks to
   [@nitzan-tz](https://github.com/nitzan-tz) ([#407](https://github.com/mr-karan/logchef/pull/407)).
+- The Fields sidebar puts fields with no values in the loaded rows in a
+  collapsed **Not in results** group
+  ([#395](https://github.com/mr-karan/logchef/issues/395)).
 - Show or hide columns from the Fields sidebar, or hide a column from
   its header menu with a right-click or Shift+F10. Thanks to
   [@nitzan-tz](https://github.com/nitzan-tz) ([#408](https://github.com/mr-karan/logchef/pull/408)).

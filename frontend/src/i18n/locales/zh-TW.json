@@ -692,6 +692,7 @@
   "query.logQLExample": "輸入 LogQL 查詢，例如 {example}",
   "fields.query.label": "查詢中",
   "fields.query.description": "目前篩選條件使用的欄位。",
+  "fields.notInResults.label": "結果中未出現",
   "fields.core.label": "核心欄位",
   "fields.context.label": "情境欄位",
   "fields.filterable.label": "可篩選欄位",

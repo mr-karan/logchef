@@ -3,6 +3,7 @@ import { useI18n } from "vue-i18n";
 
 import { ref, computed, watch, onUnmounted } from 'vue'
 import type { Source } from '@/api/sources'
+import type { LogRow } from '@/api/windowed'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -14,6 +15,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import {
+  ChevronRight,
   Search,
   Database,
   Plus,
@@ -39,6 +41,7 @@ const { t } = useI18n();
 // Props
 const props = withDefaults(defineProps<{
   fields: FieldInfo[]
+  loadedRows?: readonly LogRow[]
   expanded: boolean
   teamId?: number
   sourceId?: number
@@ -52,6 +55,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   expanded: false,
   source: null,
+  loadedRows: () => [],
   shownColumns: () => [],
   queryFields: () => [],
   queryFieldsLanguage: 'logchefql',
@@ -86,6 +90,8 @@ const emit = defineEmits<{
 // Local state
 const fieldSearch = ref('')
 const expandedFields = ref<Set<string>>(new Set())
+const notInResultsExpanded = ref(false)
+const notInResultsOpen = computed(() => !!fieldSearch.value || notInResultsExpanded.value)
 
 // Use the field values loader composable for progressive per-field loading
 const loaderOptions = computed(() => ({
@@ -130,8 +136,15 @@ watch([fieldSearch, () => props.fields, () => props.sourceId], () => {
   fieldRenderLimit.value = FIELD_RENDER_STEP
 })
 
-type SidebarGroupId = SourceFieldGroupId | 'query'
-type SidebarGroup = Omit<SourceFieldGroup<FieldInfo>, 'id'> & { id: SidebarGroupId }
+type SidebarGroupId = SourceFieldGroupId | 'query' | 'notInResults'
+type SidebarGroup = Pick<SourceFieldGroup<FieldInfo>, 'fields' | 'filterableFields' | 'plainFields'> & { id: SidebarGroupId }
+
+const sidebarGroup = (id: SidebarGroupId, fields: FieldInfo[]): SidebarGroup => ({
+  id,
+  fields,
+  filterableFields: fields.filter(field => isFilterableField(field.type)),
+  plainFields: fields.filter(field => !isFilterableField(field.type)),
+})
 
 // A query field matches a field by name or, for a LogchefQL nested path such
 // as log.level, by its top-level column. A LogsQL name such as http.method is
@@ -140,42 +153,68 @@ const queryFieldNames = computed(() => new Set(props.queryFieldsLanguage === 'lo
   ? props.queryFields.flatMap(name => [name, name.split('.')[0]])
   : props.queryFields))
 
-// Fields the query filters on come first, then the usual groups of the rest.
+const isEmptyCollection = (value: unknown): boolean => {
+  if (Array.isArray(value)) return value.length === 0
+  if (value === null || typeof value !== 'object') return false
+  const prototype = Object.getPrototypeOf(value)
+  return (prototype === Object.prototype || prototype === null) && Object.keys(value).length === 0
+}
+
+// Without any loaded rows, there is no sample to group the source fields by.
+const loadedFieldNames = computed(() => {
+  if (props.loadedRows.length === 0) return null
+  const names = new Set<string>()
+  for (const row of props.loadedRows) {
+    for (const name in row) {
+      if (names.has(name) || !Object.hasOwn(row, name)) continue
+      const value = row[name]
+      if (value != null && value !== '' && !isEmptyCollection(value)) names.add(name)
+    }
+  }
+  return names
+})
+
 const allFieldGroups = computed((): SidebarGroup[] => {
   const inQuery: FieldInfo[] = []
   const rest: FieldInfo[] = []
+  const notInResults: FieldInfo[] = []
   for (const field of filteredFields.value) {
-    (queryFieldNames.value.has(field.name) ? inQuery : rest).push(field)
+    if (queryFieldNames.value.has(field.name)) inQuery.push(field)
+    else if (loadedFieldNames.value?.has(field.name) === false) notInResults.push(field)
+    else rest.push(field)
   }
-  const queryGroup: SidebarGroup[] = inQuery.length === 0 ? [] : [{
-    id: 'query',
-    label: 'query',
-    description: 'query',
-    fields: inQuery,
-    filterableFields: inQuery.filter(field => isFilterableField(field.type)),
-    plainFields: inQuery.filter(field => !isFilterableField(field.type)),
-  }]
-  return [...queryGroup, ...buildSourceFieldGroups<FieldInfo>(rest, props.source)]
+  return [
+    ...(inQuery.length ? [sidebarGroup('query', inQuery)] : []),
+    ...buildSourceFieldGroups(rest, props.source),
+    ...(notInResults.length ? [sidebarGroup('notInResults', notInResults)] : []),
+  ]
 })
 
-// Group counts stay complete; only the rows rendered inside groups are capped.
+const isGroupCollapsed = (group: SidebarGroup) => group.id === 'notInResults' && !notInResultsOpen.value
+
+// Not in results has its own allotment so it can open below a wide schema.
 const fieldGroups = computed((): SidebarGroup[] => {
   let budget = fieldRenderLimit.value
-  const take = (fields: FieldInfo[]): FieldInfo[] => {
-    const taken = fields.slice(0, Math.max(0, budget))
-    budget -= taken.length
-    return taken
-  }
   return allFieldGroups.value
-    .map(group => ({ ...group, filterableFields: take(group.filterableFields), plainFields: take(group.plainFields) }))
-    .filter(group => group.filterableFields.length > 0 || group.plainFields.length > 0)
+    .map(group => {
+      const notInResults = group.id === 'notInResults'
+      const limit = isGroupCollapsed(group) ? 0 : notInResults ? fieldRenderLimit.value : budget
+      if (!notInResults) budget = Math.max(0, budget - group.fields.length)
+      const filterableFields = group.filterableFields.slice(0, limit)
+      const plainFields = group.plainFields.slice(0, limit - filterableFields.length)
+      return { ...group, filterableFields, plainFields }
+    })
+    .filter(group => group.id === 'notInResults' || group.filterableFields.length > 0 || group.plainFields.length > 0)
 })
 
 const renderedFields = computed((): FieldInfo[] => {
   return fieldGroups.value.flatMap(group => [...group.filterableFields, ...group.plainFields])
 })
 
-const hiddenFieldCount = computed(() => filteredFields.value.length - renderedFields.value.length)
+const expandedFieldCount = computed(() =>
+  allFieldGroups.value.reduce((count, group) => count + (isGroupCollapsed(group) ? 0 : group.fields.length), 0)
+)
+const hiddenFieldCount = computed(() => expandedFieldCount.value - renderedFields.value.length)
 
 const showMoreFields = () => {
   fieldRenderLimit.value += FIELD_RENDER_STEP
@@ -235,21 +274,22 @@ const loadableFields = (fields: FieldInfo[]) => fields.filter(field => !skipsVal
 
 // Stream labels load in one preload for the whole schema, before the rendered
 // rows mark the labels it does not cover as click-to-load.
-const loadNewFieldValues = (rendered: FieldInfo[]) => {
+const loadRenderedFieldValues = (rendered: FieldInfo[]) => {
   preloadLabels(loadableFields(props.fields))
-  loadPriorityFields(loadableFields(rendered))
+  const fields = loadableFields(rendered)
+  loadPriorityFields(fields)
+  for (const field of fields) {
+    const { status } = getFieldState(field.name)
+    if (expandedFields.value.has(field.name) && (status === 'idle' || status === 'click-to-load')) {
+      loadField(field.name, field.type)
+    }
+  }
 }
 
 // Fields the user opened stay open across runs and reload their values.
 const reloadFieldValues = () => {
   clearCache()
-  if (!canLoadValues()) return
-  loadNewFieldValues(renderedFields.value)
-  for (const field of loadableFields(renderedFields.value)) {
-    if (expandedFields.value.has(field.name) && getFieldState(field.name).status !== 'loading') {
-      loadField(field.name, field.type)
-    }
-  }
+  if (canLoadValues()) loadRenderedFieldValues(renderedFields.value)
 }
 
 // Fields auto-expanded once for this source; a field the user closes stays closed.
@@ -281,12 +321,15 @@ const handleFieldClick = (fieldName: string) => {
 }
 
 // A new source or a reopened panel starts over; other results on screen only refresh values.
-watch([() => props.expanded, () => props.teamId, () => props.sourceId], resetFieldValues, { immediate: true })
+watch([() => props.expanded, () => props.teamId, () => props.sourceId], () => {
+  notInResultsExpanded.value = false
+  resetFieldValues()
+}, { immediate: true })
 watch(() => runs.shown, reloadFieldValues)
 
 // Search and "show more" only add rows: load the new ones, keep the rest.
 watch(renderedFields, (fields) => {
-  if (canLoadValues()) loadNewFieldValues(fields)
+  if (canLoadValues()) loadRenderedFieldValues(fields)
 })
 
 // Expand a field with few distinct values once, when its values first arrive,
@@ -367,8 +410,21 @@ onUnmounted(() => {
 
           <template v-for="group in fieldGroups" :key="group.id">
             <div class="mb-2" :data-field-group="group.id">
-              <div class="flex items-center gap-1.5 px-2 py-1 text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
+              <component
+                :is="group.id === 'notInResults' ? 'button' : 'div'"
+                :type="group.id === 'notInResults' ? 'button' : undefined"
+                :aria-expanded="group.id === 'notInResults' ? notInResultsOpen : undefined"
+                :aria-disabled="group.id === 'notInResults' && !!fieldSearch ? true : undefined"
+                class="flex w-full items-center gap-1.5 px-2 py-1 text-[10px] font-medium text-muted-foreground uppercase tracking-wider"
+                :class="group.id === 'notInResults' && 'rounded-md hover:bg-muted/50 hover:text-foreground'"
+                @click="group.id === 'notInResults' && !fieldSearch && (notInResultsExpanded = !notInResultsExpanded)"
+              >
+                <ChevronRight
+                  v-if="group.id === 'notInResults'"
+                  :class="cn('h-3 w-3 transition-transform', notInResultsOpen && 'rotate-90')"
+                />
                 <component
+                  v-else
                   :is="group.id === 'query' ? Filter : group.id === 'system' || group.id === 'other' ? Database : Tag"
                   :class="cn('h-3 w-3', getGroupHeaderIconClass(group.id))"
                 />
@@ -376,8 +432,8 @@ onUnmounted(() => {
                 <Badge variant="secondary" class="ml-auto text-[9px] h-4 px-1">
                   {{ group.fields.length }}
                 </Badge>
-              </div>
-              <p class="px-2 pb-1 text-[10px] leading-relaxed text-muted-foreground/80">
+              </component>
+              <p v-if="group.id !== 'notInResults'" class="px-2 pb-1 text-[10px] leading-relaxed text-muted-foreground/80">
                 {{ t(`fields.${group.id}.description`) }}
               </p>
 
@@ -425,7 +481,7 @@ onUnmounted(() => {
 
           <div v-if="hiddenFieldCount > 0" class="px-2 pt-1 pb-2" data-field-render-hint>
             <p class="text-[10px] text-muted-foreground mb-1.5">
-              {{ t('ui.showingFieldsOfTotal', { shown: renderedFields.length.toLocaleString(), total: filteredFields.length.toLocaleString() }) }}
+              {{ t('ui.showingFieldsOfTotal', { shown: renderedFields.length.toLocaleString(), total: expandedFieldCount.toLocaleString() }) }}
             </p>
             <Button variant="outline" size="sm" class="w-full h-7 text-xs" @click="showMoreFields">
               {{ t('ui.showMore') }}

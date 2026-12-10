@@ -6,7 +6,7 @@ import { teamsApi, type UserTeamMembership } from "@/api/teams";
 import { authApi } from "@/api/auth";
 import { metaApi } from "@/api/meta";
 import { sourcesApi, type Source } from "@/api/sources";
-import { logchefqlApi } from "@/api/logchefql";
+import { logchefqlApi, type QueryResponse } from "@/api/logchefql";
 import { exploreApi } from "@/api/explore";
 import { savedViewsApi, type SavedView, type SavedViewList } from "@/api/savedViews";
 import { useAuthStore } from "@/stores/auth";
@@ -56,7 +56,7 @@ describe("LogExplorer", () => {
     document.body.innerHTML = "";
   });
 
-  async function mountExplorer(location: Record<string, string>, views = noViews, result = logs) {
+  async function mountExplorer(location: Record<string, string>, views = noViews, result: QueryResponse = logs) {
     vi.spyOn(teamsApi, "getTeam").mockImplementation(id => ok({ ...team, id, created_by: "1" }));
     vi.spyOn(teamsApi, "listUserTeams").mockReturnValue(ok([team]) as never);
     vi.spyOn(sourcesApi, "listTeamSources").mockReturnValue(ok([source]) as never);
@@ -88,7 +88,8 @@ describe("LogExplorer", () => {
     unmount = () => { app.unmount(); disposePinia(pinia); };
     await vi.waitFor(() => expect(query).toHaveBeenCalled());
     await vi.waitFor(() => expect(useExploreRuns().isRunning).toBe(false));
-    await vi.waitFor(() => expect(host.querySelector("tbody tr")).not.toBeNull());
+    const resultSelector = result.aggregation ? "[data-aggregation-result]" : "tbody tr";
+    await vi.waitFor(() => expect(host.querySelector(resultSelector)).not.toBeNull());
     return { host, query, router };
   }
 
@@ -118,6 +119,23 @@ describe("LogExplorer", () => {
     const { host, query, router } = await mountExplorer({ q: "status=500", t: "7d" });
     (await sidebarValue(host, "exclude")).click();
     await expectRun(query, router, "status=500 and host!=2");
+  });
+
+  it("keeps the usual sidebar groups when the result contains aggregation rows", async () => {
+    const result: QueryResponse = {
+      ...logs,
+      logs: [{ count: 2 }],
+      columns: [{ name: "count", type: "UInt64" }],
+      aggregation: {
+        shape: "scalar",
+        columns: [{ name: "count", role: "value", type: "UInt64" }],
+        interval: "",
+        limit: 0,
+      },
+    };
+    const { host } = await mountExplorer({ q: "| count()", t: "7d" }, noViews, result);
+    expect(host.querySelector("[data-field-group='notInResults']")).toBeNull();
+    expect(host.querySelector("[data-field-group='context'] [title='host']")).not.toBeNull();
   });
 
   it("runs the query when a value in an expanded row is filtered", async () => {

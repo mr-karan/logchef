@@ -692,6 +692,7 @@
   "query.logQLExample": "LogQL क्वेरी दर्ज करें, जैसे {example}",
   "fields.query.label": "क्वेरी में",
   "fields.query.description": "वे फ़ील्ड जिनका उपयोग वर्तमान फ़िल्टर करता है।",
+  "fields.notInResults.label": "नतीजों में नहीं",
   "fields.core.label": "मुख्य फ़ील्ड",
   "fields.context.label": "संदर्भ फ़ील्ड",
   "fields.filterable.label": "फ़िल्टर योग्य फ़ील्ड",

@@ -81,6 +81,11 @@ query on VictoriaLogs, they are the field names in front of a `:` in its
 filters and its filter pipes, such as `| filter level:error` or
 `| level:error`; comments and other pipes, such as `fields`, are skipped. The other fields follow in their usual groups.
 
+The **Not in results** group at the bottom starts collapsed. It contains fields
+whose values are missing, null, empty strings, empty maps, or empty arrays in
+every loaded row. Searching the sidebar opens the group to show matching fields.
+With zero rows or a LogchefQL aggregation, the sidebar shows the usual field groups.
+
 ### Auto-Refresh
 
 The sidebar automatically updates when you run a query, keeping values in sync with your current view.
