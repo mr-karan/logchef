@@ -35,6 +35,8 @@ type Message struct {
 	// DedupKey names the incident of one group: its firing and its resolved
 	// share it. PagerDuty uses it as the event's dedup_key.
 	DedupKey string `json:"dedup_key,omitempty"`
+	// AlertmanagerGroup is the fingerprint when the group contains malformed UTF-8.
+	AlertmanagerGroup string `json:"alertmanager_group,omitempty"`
 	// Alert is the body of a version 1 webhook.
 	Alert *AlertPayload `json:"alert,omitempty"`
 	// Webhook is the content of a version 2 webhook body.

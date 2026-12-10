@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,7 +22,9 @@ const (
 	maxGroupsPerEvaluation = 100
 	// A group key longer than this is stored as its SHA-256.
 	maxGroupKeyBytes = 512
-	// maxGroupValueChars cuts each value of a stored group.
+	// Neither a JSON string array nor its hex digest starts with this prefix.
+	binaryGroupKeyPrefix = "bytes:"
+	// maxGroupValueChars caps the input characters in each display label.
 	maxGroupValueChars = 256
 )
 
@@ -153,24 +156,44 @@ func sampleValueColumn(columns []models.ColumnInfo, groupBy []string) (string, e
 	return first, nil
 }
 
-// groupKey is the JSON array of the group values in group_by order, or its
-// SHA-256 in hex when that is longer than maxGroupKeyBytes.
+// groupKey encodes group values in group_by order. Preserve the JSON encoding
+// for valid UTF-8 because existing alert instances use it. For malformed UTF-8,
+// JSON encodes byte slices as base64. The prefix distinguishes both forms,
+// including when the encoded array is stored as a SHA-256 digest.
 func groupKey(values []string) (string, error) {
-	encoded, err := json.Marshal(values)
+	var keyValues any = values
+	prefix := ""
+	for _, value := range values {
+		if utf8.ValidString(value) {
+			continue
+		}
+		raw := make([][]byte, len(values))
+		for i, value := range values {
+			raw[i] = []byte(value)
+		}
+		keyValues = raw
+		prefix = binaryGroupKeyPrefix
+		break
+	}
+	encoded, err := json.Marshal(keyValues)
 	if err != nil {
 		return "", fmt.Errorf("failed to encode group key: %w", err)
 	}
-	if len(encoded) > maxGroupKeyBytes {
+	if len(prefix)+len(encoded) > maxGroupKeyBytes {
 		sum := sha256.Sum256(encoded)
-		return hex.EncodeToString(sum[:]), nil
+		return prefix + hex.EncodeToString(sum[:]), nil
 	}
-	return string(encoded), nil
+	return prefix + string(encoded), nil
 }
 
 func groupLabels(groupBy, values []string) map[string]string {
 	group := make(map[string]string, len(groupBy))
 	for i, column := range groupBy {
-		group[column] = cutRunes(values[i], maxGroupValueChars)
+		label := cutRunes(values[i], maxGroupValueChars)
+		if !utf8.ValidString(label) {
+			label = strconv.Quote(label)
+		}
+		group[column] = label
 	}
 	return group
 }
@@ -199,11 +222,13 @@ func groupValue(raw any) string {
 }
 
 func cutRunes(value string, limit int) string {
-	if utf8.RuneCountInString(value) <= limit {
-		return value
+	for i := range value {
+		if limit == 0 {
+			return value[:i]
+		}
+		limit--
 	}
-	runes := []rune(value)
-	return string(runes[:limit])
+	return value
 }
 
 // formatGroup renders a group as "a=1, b=2" in key order.

@@ -235,6 +235,10 @@ func (o *outbox) enqueue(ctx context.Context, tx store.StoreOps, n AlertNotifica
 	n.HistoryID = episode.ID
 	msg := n.message(ev)
 	msg.DedupKey = IncidentKey(o.alert.ID, episode.GroupKey)
+	groupHash := sha256.Sum256([]byte(episode.GroupKey))
+	if strings.HasPrefix(episode.GroupKey, binaryGroupKeyPrefix) {
+		msg.AlertmanagerGroup = fmt.Sprintf("%s%x", binaryGroupKeyPrefix, groupHash[:8])
+	}
 	msg.EvaluatedAt = o.at
 	producer := DeliveryProducer
 	if kind != toAll {
@@ -247,7 +251,7 @@ func (o *outbox) enqueue(ctx context.Context, tx store.StoreOps, n AlertNotifica
 	ref := DeliveryRef(o.alert.ID, episode.ID)
 	// A group's notifications go out in order: its resolved never overtakes
 	// its firing.
-	sequence := fmt.Sprintf("alert:%d:%x", o.alert.ID, sha256.Sum256([]byte(episode.GroupKey)))
+	sequence := fmt.Sprintf("alert:%d:%x", o.alert.ID, groupHash)
 	row := func(d models.DestinationID, recipient string) notify.Delivery {
 		return notify.Delivery{
 			DestinationID: d, Producer: producer, ProducerRef: ref, Recipient: recipient, SequenceKey: sequence,
