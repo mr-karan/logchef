@@ -53,9 +53,9 @@ window from {{__time_filter}}.
 A missing source_id comes from -S (or the default source). backtest also
 needs frequency_seconds and range_seconds, from the request or from
 --frequency and --range (or --from and --to). A backtest evaluates at most
-120 times, so a long range reads only part of it when the step outgrows the
-lookback; replay a shorter window to read all of it. test and backtest are
-dry runs: they save nothing and notify no one.")]
+120 times. The last scheduled evaluation lands at the reported end. Coverage
+is the share of the range read by successful queries. test and backtest save
+nothing and notify no one.")]
 pub struct AlertsArgs {
     #[command(subcommand)]
     command: AlertsCommand,
@@ -260,8 +260,9 @@ async fn backtest(args: BacktestArgs, global: GlobalArgs) -> Result<()> {
     match args.test.output {
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&result.raw)?),
         OutputFormat::Text => {
+            let server_reports_warnings = result.raw["warnings"].is_array();
             let result = result.parse()?;
-            for warning in backtest_warnings(&result) {
+            for warning in backtest_warnings(&result, server_reports_warnings) {
                 eprintln!("warning: {warning}");
             }
             let rule = RuleShape {
@@ -293,10 +294,10 @@ fn window_seconds(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<i64> {
     Ok(seconds)
 }
 
-/// The server's warnings. An older server sends none, so a range the
-/// evaluations read only part of gets one here.
-fn backtest_warnings(result: &BacktestResult) -> Vec<String> {
-    if !result.warnings.is_empty() || result.coverage >= 1.0 {
+/// The server's warnings, with a coverage warning for older servers that
+/// omit the field.
+fn backtest_warnings(result: &BacktestResult, server_reports_warnings: bool) -> Vec<String> {
+    if server_reports_warnings || result.coverage >= 1.0 {
         return result.warnings.clone();
     }
     vec![format!(
@@ -551,10 +552,13 @@ fn episodes(series: &[BacktestPoint]) -> Vec<Episode> {
     episodes
 }
 
-/// A 0 to 1 share as a whole percent, rounded as the server's warnings round
-/// it (Go's `%.0f`), so the summary and a warning agree.
+/// A 0 to 1 share as a whole percent. Only full coverage displays as 100%.
 fn percent(share: f64) -> String {
-    format!("{:.0}%", share * 100.0)
+    let percent = format!("{:.0}%", share * 100.0);
+    if share < 1.0 && percent == "100%" {
+        return "<100%".into();
+    }
+    percent
 }
 
 fn group(labels: &BTreeMap<String, String>) -> String {
@@ -618,6 +622,8 @@ mod tests {
         assert_eq!(percent(0.4167), "42%");
         assert_eq!(percent(0.0595), "6%");
         assert_eq!(percent(0.125), "12%");
+        assert_eq!(percent(0.999), "<100%");
+        assert_eq!(percent(1.0), "100%");
     }
 
     #[test]

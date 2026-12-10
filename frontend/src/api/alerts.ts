@@ -197,7 +197,7 @@ export interface BacktestResult {
   end: string;
   step_seconds: number;
   evaluations: number;
-  /** Share of the range that the evaluated lookback windows read, 0 to 1. */
+  /** Share of the range read by successful queries, 0 to 1. */
   coverage: number;
   /** The server's deadline ended the replay, so series ends early. */
   partial: boolean;

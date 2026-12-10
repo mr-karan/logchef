@@ -69,8 +69,7 @@ func TestBacktestFixedSeries(t *testing.T) {
 	}
 }
 
-// TestBacktestFiringTimeEndsAtRange: an evaluation at the end of the range
-// adds no firing time, and one short of it adds only the time left.
+// TestBacktestFiringTimeEndsAtRange: the last evaluation adds no firing time.
 func TestBacktestFiringTimeEndsAtRange(t *testing.T) {
 	rule := ungroupedRule(true)
 	rule.FrequencySeconds = 3600
@@ -83,15 +82,15 @@ func TestBacktestFiringTimeEndsAtRange(t *testing.T) {
 		t.Fatalf("evaluations=%d summary=%+v, want one episode and no firing time", got.Evaluations, got.Summary)
 	}
 
-	// 3700 s in 2000 s steps: one evaluation 1700 s before the end.
+	// 3700 s in 2000 s steps: the two evaluations are 2000 s apart.
 	rule.FrequencySeconds = 2000
 	ats = nil
-	got, err = Backtest(t.Context(), rule, backtestEnd, 3700, seriesQuery([]float64{9}, &ats))
+	got, err = Backtest(t.Context(), rule, backtestEnd, 3700, seriesQuery([]float64{9, 9}, &ats))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Evaluations != 1 || got.Summary.FiringSeconds != 1700 {
-		t.Fatalf("evaluations=%d firing_seconds=%d, want 1 and 1700", got.Evaluations, got.Summary.FiringSeconds)
+	if got.Evaluations != 2 || got.Summary.FiringSeconds != 2000 {
+		t.Fatalf("evaluations=%d firing_seconds=%d, want 2 and 2000", got.Evaluations, got.Summary.FiringSeconds)
 	}
 }
 
@@ -155,13 +154,18 @@ func TestBacktestErrorKeepsState(t *testing.T) {
 		}
 		return ungroupedResult(map[string]any{"value": 1}), nil
 	}
-	got, err := Backtest(t.Context(), ungroupedRule(true), backtestEnd, 3600, query)
+	rule := ungroupedRule(true)
+	rule.LookbackSeconds = 60
+	got, err := Backtest(t.Context(), rule, backtestEnd, 3600, query)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := models.BacktestSummary{Episodes: 1, FiringSeconds: 180, BreachingEvaluations: 1, Notifications: 2, Errors: 2}
 	if got.Summary != want {
 		t.Errorf("summary = %+v, want %+v", got.Summary, want)
+	}
+	if got.Coverage != 58.0/60 {
+		t.Errorf("coverage=%v, want 58/60", got.Coverage)
 	}
 	if p := got.Series[2]; p.Status != models.BacktestStatusError || p.FiringGroups != 1 {
 		t.Errorf("series[2] = %+v, want an error that keeps one firing group", p)
@@ -187,6 +191,9 @@ func TestBacktestResultError(t *testing.T) {
 	if got.Summary.Errors != 60 || !ok || !strings.Contains(resultErr.Message, "more than one row for the group") {
 		t.Fatalf("errors=%d first=%v", got.Summary.Errors, got.FirstErr)
 	}
+	if got.Coverage != 0 {
+		t.Errorf("coverage = %v, want 0: no evaluation read its result", got.Coverage)
+	}
 }
 
 // TestBacktestDeadline: a replay that reaches its deadline returns what it
@@ -209,8 +216,8 @@ func TestBacktestDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Partial || got.Evaluations != 2 || len(got.Series) != 2 || got.Summary.Errors != 0 || got.Summary.Episodes != 1 {
-		t.Fatalf("partial=%v evaluations=%d series=%d summary=%+v", got.Partial, got.Evaluations, len(got.Series), got.Summary)
+	if !got.Partial || got.Evaluations != 2 || len(got.Series) != 2 || got.Coverage != 2.0/60 || got.Summary.Errors != 0 || got.Summary.Episodes != 1 {
+		t.Fatalf("partial=%v evaluations=%d series=%d coverage=%v summary=%+v", got.Partial, got.Evaluations, len(got.Series), got.Coverage, got.Summary)
 	}
 
 	ctx, cancel = context.WithCancel(t.Context())
@@ -364,4 +371,60 @@ func lastInstances(rule BacktestRule, results []*models.QueryResult, ats []time.
 		states[instance.Group["service"]] = instance.State
 	}
 	return states
+}
+
+func TestBacktestReadsThroughItsReportedEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		frequency, lookback, span int
+		step, evaluations         int
+		coveredSeconds            int
+	}{
+		{"remainder", 67, 67, 3600, 67, 54, 3600},
+		{"exact division", 60, 60, 3600, 60, 60, 3600},
+		{"step larger than range", 7200, 7200, 3600, 7200, 1, 3600},
+		{"wider step with gaps", 30, 30, 3601, 31, 117, 3485},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rule := ungroupedRule(true)
+			rule.FrequencySeconds, rule.LookbackSeconds = tc.frequency, tc.lookback
+			end := AlignBacktestEnd(backtestEnd, tc.frequency, tc.span)
+			start := end.Add(-time.Duration(tc.span) * time.Second)
+			burst := end.Add(-10 * time.Second)
+			var instants []time.Time
+			got, err := Backtest(t.Context(), rule, end, tc.span, func(_ context.Context, at time.Time) (*models.QueryResult, error) {
+				instants = append(instants, at)
+				value := 0
+				if !burst.After(at) && burst.After(at.Add(-time.Duration(tc.lookback)*time.Second)) {
+					value = 9
+				}
+				return ungroupedResult(map[string]any{"value": value}), nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Summary.Episodes != 1 {
+				t.Errorf("burst at %s missed with %.2f%% coverage and %d warnings", burst, 100*got.Coverage, len(got.Warnings))
+			}
+			if !got.Start.Equal(start) || !got.End.Equal(end) || got.StepSeconds != tc.step {
+				t.Errorf("range %s to %s every %ds, want %s to %s every %ds", got.Start, got.End, got.StepSeconds, start, end, tc.step)
+			}
+			if got.Evaluations != tc.evaluations || len(instants) != tc.evaluations {
+				t.Errorf("evaluations=%d queries=%d, want %d", got.Evaluations, len(instants), tc.evaluations)
+			}
+			for i, at := range instants {
+				want := end.Add(-time.Duration((tc.evaluations-1-i)*tc.step) * time.Second)
+				if !at.Equal(want) {
+					t.Errorf("evaluation %d at %s, want %s", i+1, at, want)
+					break
+				}
+			}
+			if want := float64(tc.coveredSeconds) / float64(tc.span); got.Coverage != want {
+				t.Errorf("coverage=%v, want %v", got.Coverage, want)
+			}
+			if (len(got.Warnings) > 0) != (tc.coveredSeconds < tc.span) {
+				t.Errorf("warnings=%q for %d of %d seconds covered", got.Warnings, tc.coveredSeconds, tc.span)
+			}
+		})
+	}
 }

@@ -77,7 +77,7 @@ source resolve, and prints a fix hint for each problem.
 | `logchef open [query]` | Open a query in the web explorer — carries the query (`--sql` for native), `--since` or `--from/--to`, `--limit`, and `--view <id\|name>` for a saved view; `--print` just prints the URL. |
 | `logchef views list` | Saved Explorer views of a source (personal, team, source): id, name, scope, default mark, and the parts each sets (columns, sort, display mode, filter, time range). `--output json` for the raw list. Read-only. |
 | `logchef alerts list [-S <src>]` | Alert rules you can see, of every source or one: id, name, severity, state and group counts, threshold, lookback and frequency. Read-only. |
-| `logchef alerts test -f <file\|->` / `alerts backtest -f <file\|-> --range 24h --frequency 60` | Check an **unsaved** rule (the JSON body of `POST /api/v1/alerts/test`; a missing `source_id` comes from `-S`). `test` runs it once over its lookback: value, threshold met, group samples, warnings. `backtest` replays it over `1h`/`6h`/`24h`/`7d`, or a past window with `--from`/`--to` or `--end`: episodes, notifications, firing time, coverage, top groups. It reads at most 120 evaluations, so check the coverage line: below 100% it can miss short episodes, and replaying a shorter window reads all of it. Both save nothing and notify no one; a `logchef auth` sign-in can run them. One backtest per user at a time. See "Alert rules" below. |
+| `logchef alerts test -f <file\|->` / `alerts backtest -f <file\|-> --range 24h --frequency 60` | Check an **unsaved** rule (the JSON body of `POST /api/v1/alerts/test`; a missing `source_id` comes from `-S`). `test` runs it once over its lookback: value, threshold met, group samples, warnings. `backtest` replays it over `1h`/`6h`/`24h`/`7d`, or a past window with `--from`/`--to` or `--end`: episodes, notifications, firing time, coverage, top groups. A backtest runs at most 120 evaluations and schedules the last one at the reported end. Coverage is the share of the range read by successful queries. Both save nothing and notify no one; a `logchef auth` sign-in can run them. One backtest per user at a time. See "Alert rules" below. |
 | `logchef silences list -S <src>` | A source's silences: rule (or all rules), matchers, once/weekly schedule, active now. Read-only. |
 | `logchef destinations list` | Notification destinations you may put on a rule (id for `destination_ids`, name, type, scope, team, active). A sign-in never sees recipients, URLs or keys. Read-only. |
 | `logchef dashboards list` | Dashboards you can see (yours, and those with a panel on your teams): id, name, panel and tab counts, panel kinds, editable, last change. No panels. Read-only. |
@@ -228,10 +228,10 @@ API token that has `alerts:write`). The CLI does not create rules.
   lookback. Group columns go in `group_by`; at most 100 rows per evaluation.
 - `no_data_policy`: `zero` (default) compares an empty result with 0, `no_data`
   reports a group that stops reporting, `keep` keeps the state.
-- Backtest bounds: 1 hour to 7 days, at most 120 evaluations, so a range
-  reads in full only up to 120 times the lookback (10h for 5m). `7d` steps
-  about every 84 minutes and reports `coverage` below 1: zero episodes there
-  means unknown. Replay known incident windows with `--from`/`--to`.
+- A backtest spans 1 hour to 7 days. Check `coverage` before trusting zero
+  episodes. Lookbacks shorter than the step leave gaps, and failed queries
+  or a timeout can leave parts of the range unread. Use `--from` and `--to` to
+  replay a shorter incident window when the evaluation cap creates gaps.
 - Pick a threshold from data, not a guess: count the rule's filter in
   windows as long as its lookback over 7 days, and set it above the normal
   peaks. A longer bucket overstates: `by time(15m)` is about 3 times a 5m

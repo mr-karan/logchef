@@ -639,6 +639,18 @@ fn alerts_backtest_warns_of_partial_coverage_an_older_server_left_unsaid() {
         assert!(err.contains(part), "{part}: {err}");
     }
 
+    let mut with_warnings_field = backtest_result();
+    with_warnings_field["warnings"] = json!([]);
+    server.stub(
+        "POST",
+        "/api/v1/alerts/backtest",
+        Stub::data(with_warnings_field),
+    );
+    let out = backtest(&home, &rule(), &[]);
+    assert_success(&out);
+    assert!(stdout(&out).contains("coverage 50% of the range"));
+    assert_eq!(stderr(&out), "");
+
     let mut full = backtest_result();
     full["coverage"] = json!(1.0);
     server.stub("POST", "/api/v1/alerts/backtest", Stub::data(full));

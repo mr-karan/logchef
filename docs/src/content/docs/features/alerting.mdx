@@ -550,24 +550,24 @@ the results through the same rules as live evaluation: group by, the no-data
 policy, the 24-hour forget rule and the 200-group cap. Silences are not
 applied. A backtest writes nothing.
 
-The panel shows the episodes, the notifications the rule would have sent, how
-long it fired, a state strip, the groups with the most breaching evaluations,
-and "Evaluated 96 of 1,440 ticks, covering 33% of the range" when the step is
-longer than the lookback.
+The panel shows episodes, notifications, firing time, a state strip, and
+the groups with the most breaching evaluations. It reports how many ticks
+ran and how much of the range the queries read.
 
 A backtest that ends now ends at the latest multiple of the step since the
-Unix epoch, so a rerun reads the same instants whenever it runs. Through the
-API, `end_time` replays the range that ends at a past moment, such as an
-incident, with the last evaluation at that moment.
+Unix epoch, so reruns within the same step use the same evaluation times.
+Use `end_time` to choose a past end, such as the end of an incident. Evaluation
+times are one step apart, with the last evaluation at the reported end.
+Each query uses the rule's full lookback, which can extend before the start.
 
-**Read the coverage.** The 120-evaluation budget reads the whole range only
-when the range is at most 120 times the lookback: 10 hours for a 5-minute
-lookback. Over 24 hours such a rule is evaluated every 12 minutes and reads
-42% of the range, and over 7 days every 84 minutes and 6%, so an episode
-shorter than the step can fall between two windows. The result's `warnings`
-say so, with the window that would read all of it. Replay known incident
-windows with `end_time` (`--from`/`--to` in `logchef alerts backtest`) at full
-coverage before trusting zero episodes.
+**Read the coverage.** Coverage is the share of the range read by successful
+queries. A deadline or query failure can leave part of the range unread.
+Lookback windows can also leave gaps when the step is longer than the lookback.
+For a rule with a five-minute frequency and lookback, a 24-hour replay runs
+every 12 minutes and reads 42% of the range. A seven-day replay runs every
+84 minutes and reads 6%. A burst can fall between two windows. The result's
+`warnings` explain gaps in the schedule. If the lookback is at least as long
+as the frequency, shorten the range to avoid gaps from the evaluation cap.
 
 For a grouped rule, `summary.episodes` counts the episodes of every group plus
 `empty_result_episodes`: the no-data episodes of the whole result having no
@@ -578,7 +578,7 @@ rows, which belong to no group. Each group reports its `min_value` and
 |-------|-------|
 | Range | 1 hour to 7 days |
 | Frequency | 10 seconds up to the range |
-| Step | The frequency, or the range divided by 120 when that is longer |
+| Step | The frequency, or the range divided by 120 and rounded up to a whole second, whichever is longer |
 | Time | 60 seconds; the result is then `partial` and the strip ends early |
 | Running at once | 1 per user, 2 in total; another request gets 429 "A backtest is already running" |
 

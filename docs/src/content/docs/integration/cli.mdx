@@ -809,7 +809,13 @@ logchef alerts backtest -f rule.json -S app-logs --frequency 60 \
   --from '2026-01-15 09:00:00' --to '2026-01-15 13:00:00'
 ```
 
-`test` runs the rule once over its lookback and prints the value, whether it meets the threshold, the group samples and any warnings. `backtest` replays it over the range through the same group, no-data and forget rules as live evaluation, and prints the episodes, notifications, firing time, coverage and the groups that breached most. Times print in the effective timezone, in the form `--from` and `--to` take, and each firing or no-data episode is listed with its start and end (up to 20), so you can replay one. `--range` takes `1h`, `6h`, `24h` or `7d`; `--frequency` sets the seconds between evaluations. `--end` replays the range that ends at a past time, and `--from` with `--to` replays exactly that window (1 hour to 7 days), in RFC 3339 or `'YYYY-MM-DD HH:MM:SS'` in the effective timezone. A backtest runs at most 120 evaluations, so it reads the whole range only up to 120 times the lookback (10 hours for 5 minutes). The output shows the step and the coverage on their own line, and the server's warnings on stderr: below 100% an episode shorter than the step can be missed, so replay incident windows with `--from`/`--to`. For an `lt` or `lte` rule the groups table shows each group's lowest value. One backtest runs per user at a time. A ClickHouse SQL rule must read its window from `{{__time_filter}}` to be backtested. `--output json` prints the server's result as is.
+`test` runs the rule once over its lookback and prints the value, whether it meets the threshold, the group samples, and any warnings. `backtest` replays the rule using the same grouping, no-data, and forget rules as live evaluation. It prints episodes, notifications, firing time, coverage, and the groups that breached most. For an `lt` or `lte` rule, the groups table shows each group's lowest value.
+
+`--range` takes `1h`, `6h`, `24h`, or `7d`. `--frequency` sets the rule's interval in seconds. Use `--end` to choose the last evaluation time, or `--from` and `--to` to specify both range boundaries. The window must span 1 hour to 7 days. Enter times in RFC 3339 or as `'YYYY-MM-DD HH:MM:SS'` in the effective timezone. The output uses that timezone and lists the start and end of up to 20 firing or no-data episodes.
+
+The last scheduled evaluation lands at the reported end. A backtest runs at most 120 evaluations, so the step can be longer than the rule's frequency. The output reports the step and the share of the range read by successful queries. The server's warnings about gaps between lookback windows print on stderr. See [Backtest coverage](/features/alerting/#backtest).
+
+One backtest runs per user at a time. A ClickHouse SQL rule must read its window from `{{__time_filter}}` to be backtested. `--output json` prints the server's result as is.
 
 ### Silences
 
