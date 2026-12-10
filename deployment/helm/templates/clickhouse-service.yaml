@@ -1,0 +1,27 @@
+{{- if and .Values.clickhouse.enabled (eq (include "logchef.clickhouseMode" .) "standalone") }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "logchef.clickhouseServiceName" . }}
+  labels:
+    {{- include "logchef.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clickhouse
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "logchef.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: clickhouse
+  ports:
+    - name: http
+      port: 8123
+      targetPort: http
+      protocol: TCP
+    - name: tcp
+      port: 9000
+      targetPort: tcp
+      protocol: TCP
+{{- end }}

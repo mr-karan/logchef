@@ -51,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Helm standalone preset (no Altinity operator, no Dex).** Added
+  `clickhouse.mode: standalone` (single-node StatefulSet + PVC + Service +
+  memory-capped ClickHouse 26.8 config and 10-column OTEL schema), optional
+  Vector collector (`vector.enabled`), `logchef.localAuth`, declarative
+  `logchef.provisioning` ConfigMap, conditional `[oidc]` rendering, and
+  `deployment/helm/values-standalone.yaml`. Existing `operator` mode installs
+  remain unchanged.
 - **Zero-click self-hosted Docker Compose starter.** Rewrote `deployment/docker/`
   into a self-hosted stack with Logchef local auth (`[auth.local]`), declarative
   provisioning (`Default` team and `Logs` ClickHouse source), memory-capped

@@ -1,0 +1,55 @@
+# Standalone self-hosted preset: no Altinity ClickHouse Operator CRDs, no Dex.
+#
+# Create one Secret with all required credentials before installing:
+#   kubectl create secret generic logchef-secrets -n logchef \
+#     --from-literal=api-token-secret="$(openssl rand -hex 32)" \
+#     --from-literal=admin-password="$(openssl rand -hex 16)" \
+#     --from-literal=clickhouse-user="logchef" \
+#     --from-literal=clickhouse-password="$(openssl rand -hex 24)"
+#
+# Install:
+#   helm install logchef deployment/helm -n logchef -f deployment/helm/values-standalone.yaml
+
+dex:
+  enabled: false
+
+logchef:
+  auth:
+    existingSecret: logchef-secrets
+    apiTokenSecretKey: api-token-secret
+  localAuth:
+    existingSecret: logchef-secrets
+    adminPasswordKey: admin-password
+  config:
+    auth:
+      admin_emails:
+        - admin@logchef.local
+      local:
+        enabled: true
+        admin_email: admin@logchef.local
+  provisioning:
+    enabled: true
+    teamName: Default
+    sourceName: Logs
+    clickhouseUser: logchef
+
+clickhouse:
+  enabled: true
+  mode: standalone
+  ttlDays: 30
+  # Empty uses the built-in 10-column OpenTelemetry DDL with clickhouse.ttlDays.
+  initSql: ""
+  auth:
+    existingSecret: logchef-secrets
+    userKey: clickhouse-user
+    passwordKey: clickhouse-password
+  resources:
+    requests:
+      memory: 1Gi
+      cpu: 250m
+    limits:
+      memory: 2Gi
+      cpu: "2"
+
+vector:
+  enabled: true

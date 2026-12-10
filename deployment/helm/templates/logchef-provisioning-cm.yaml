@@ -1,0 +1,61 @@
+{{- if and .Values.logchef.enabled (.Values.logchef.provisioning | default dict).enabled (not ((.Values.logchef.provisioning | default dict).existingConfigMap | default "")) }}
+{{- $prov := .Values.logchef.provisioning }}
+{{- $auth := .Values.logchef.config.auth | default dict }}
+{{- $local := $auth.local | default dict }}
+{{- $members := $auth.admin_emails | default list }}
+{{- if and (not $members) ($local.admin_email | default "") }}
+{{- $members = list $local.admin_email }}
+{{- end }}
+{{- if and (not ($prov.config | default "")) (not $members) }}
+{{- fail "logchef.provisioning.enabled requires logchef.config.auth.admin_emails (or logchef.config.auth.local.admin_email), or a custom logchef.provisioning.config." }}
+{{- end }}
+{{- $chAuth := .Values.clickhouse.auth | default dict }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "logchef.logchefServiceName" . }}-provisioning
+  labels:
+    {{- include "logchef.labels" . | nindent 4 }}
+    app.kubernetes.io/component: logchef
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  {{- if $prov.config }}
+  provisioning.toml: |{{- $prov.config | nindent 4 }}
+  {{- else }}
+  provisioning.toml: |
+    manage_sources = true
+    manage_teams = true
+    prune = false
+    dry_run = false
+
+    [[sources]]
+    name = {{ $prov.sourceName | default "Logs" | toJson }}
+    source_type = "clickhouse"
+    meta_ts_field = "timestamp"
+    meta_severity_field = "severity_text"
+    description = "Default OpenTelemetry logs (ClickHouse)"
+    ttl_days = {{ .Values.clickhouse.ttlDays | default 30 }}
+    {{- if $chAuth.existingSecret }}
+    secret_ref = "LOGCHEF_CH_PASSWORD"
+    {{- end }}
+
+    [sources.connection]
+    host = {{ printf "%s:9000" (include "logchef.clickhouseServiceName" .) | toJson }}
+    username = {{ $prov.clickhouseUser | default "logchef" | toJson }}
+    database = "default"
+    table_name = "logs"
+
+    [[teams]]
+    name = {{ $prov.teamName | default "Default" | toJson }}
+    description = "Default team"
+    sources = [{{ $prov.sourceName | default "Logs" | toJson }}]
+    members = [
+    {{- range $email := $members }}
+      { email = {{ $email | toJson }}, role = "admin" },
+    {{- end }}
+    ]
+    {{- end }}
+{{- end }}

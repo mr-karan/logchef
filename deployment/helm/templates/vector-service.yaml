@@ -1,0 +1,39 @@
+{{- if (.Values.vector | default dict).enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "logchef.vectorServiceName" . }}
+  labels:
+    {{- include "logchef.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vector
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.vector.service.type | default "ClusterIP" }}
+  selector:
+    {{- include "logchef.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: vector
+  ports:
+    - name: otlp-grpc
+      port: {{ .Values.vector.service.otlpGrpcPort | default 4317 }}
+      targetPort: otlp-grpc
+      protocol: TCP
+    - name: otlp-http
+      port: {{ .Values.vector.service.otlpHttpPort | default 4318 }}
+      targetPort: otlp-http
+      protocol: TCP
+    - name: http-json
+      port: {{ .Values.vector.service.httpJsonPort | default 8080 }}
+      targetPort: http-json
+      protocol: TCP
+    - name: syslog-tcp
+      port: {{ .Values.vector.service.syslogPort | default 5514 }}
+      targetPort: syslog-tcp
+      protocol: TCP
+    - name: syslog-udp
+      port: {{ .Values.vector.service.syslogPort | default 5514 }}
+      targetPort: syslog-udp
+      protocol: UDP
+{{- end }}

@@ -1,11 +1,71 @@
 # Logchef Helm chart
 
-The chart deploys Logchef, optional Dex, and an optional Altinity
-ClickHouseInstallation. ClickHouse requires the Altinity operator CRDs.
+The chart deploys Logchef, optional Dex, an optional ClickHouse instance
+(`operator` mode via Altinity ClickHouseInstallation by default, or
+`standalone` mode as a single-node StatefulSet without CRDs), and an optional
+Vector log collector.
 
 The chart runs ClickHouse 26.8.2.7. Logchef's built-in schema needs 26.8 or
 later for its text index. An external ClickHouse on an older version works
 with tables you create yourself.
+
+## Standalone preset (no Altinity operator, no Dex)
+
+For a zero-CRD self-hosted cluster install using built-in local email+password
+auth, a single-node ClickHouse StatefulSet (`default.logs` with the 10-column
+OTEL schema and 30-day TTL), declarative provisioning (`Default` team + `Logs`
+source), and Vector (OTLP/gRPC `:4317`, OTLP/HTTP `:4318`, JSON HTTP
+`:8080/logs`, Syslog TCP/UDP `:5514`):
+
+```sh
+kubectl create namespace logchef
+kubectl create secret generic logchef-secrets -n logchef \
+  --from-literal=api-token-secret="$(openssl rand -hex 32)" \
+  --from-literal=admin-password="$(openssl rand -hex 16)" \
+  --from-literal=clickhouse-user="logchef" \
+  --from-literal=clickhouse-password="$(openssl rand -hex 24)"
+
+helm install logchef deployment/helm -n logchef \
+  -f deployment/helm/values-standalone.yaml
+```
+
+If you change `clickhouse-user` in `logchef-secrets`, set
+`logchef.provisioning.clickhouseUser` to the same username: `provisioning.toml`
+resolves only the password from the Secret via `secret_ref`, not the username.
+
+Customize the admin email, retention, or storage class with `--set` or a second
+values file:
+
+```sh
+helm upgrade --install logchef deployment/helm -n logchef \
+  -f deployment/helm/values-standalone.yaml \
+  --set 'logchef.config.auth.admin_emails={ops@example.com}' \
+  --set logchef.config.auth.local.admin_email=ops@example.com \
+  --set clickhouse.ttlDays=14 \
+  --set clickhouse.storage.size=100Gi
+```
+
+When serving Logchef over plain HTTP (for example via `kubectl port-forward`),
+set `--set logchef.config.server.secure_cookie=false` so the browser keeps the
+session cookie. Set it back to `true` (the default) behind an HTTPS Ingress or
+Gateway.
+
+### Standalone PVC backups and upgrades
+
+- **Logchef metadata PVC** (`<release>-logchef-data`, `/data/local.db`):
+  back up with SQLite's online `.backup` command or a VolumeSnapshot while the
+  pod is quiescent, and keep `logchef-secrets` (`api-token-secret` invalidates
+  all existing API tokens if rotated).
+- **ClickHouse data PVC** (`data-<clickhouse-name>-0`, `/var/lib/clickhouse`):
+  StatefulSet PVCs are retained across `helm upgrade` and `helm uninstall`.
+  Use ClickHouse `BACKUP TABLE default.logs TO ...` or VolumeSnapshots before
+  major ClickHouse version bumps.
+- **Retention changes:** `clickhouse.ttlDays` applies when `default.logs` is
+  first created. On an existing PVC, update retention with
+  `ALTER TABLE default.logs MODIFY TTL toDateTime(timestamp) + INTERVAL <days> DAY`.
+- **Upgrades:** `helm upgrade logchef deployment/helm -n logchef -f deployment/helm/values-standalone.yaml`.
+  The ClickHouse StatefulSet and SQLite Logchef Deployment both preserve their
+  PVCs across restarts; ClickHouse restarts in place with one replica.
 
 ## Authentication and secrets
 
@@ -128,6 +188,7 @@ generated TOML and YAML.
 ```sh
 helm lint deployment/helm --strict \
   --set logchef.auth.existingSecret=test-api-token --set dex.enabled=false
+helm lint deployment/helm --strict -f deployment/helm/values-standalone.yaml
 go test ./deployment/helm -v
 ```
 

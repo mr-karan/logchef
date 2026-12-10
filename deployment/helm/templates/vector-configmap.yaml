@@ -1,0 +1,16 @@
+{{- if (.Values.vector | default dict).enabled }}
+{{- $chEndpoint := printf "http://%s:8123" (include "logchef.clickhouseServiceName" .) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "logchef.vectorServiceName" . }}-config
+  labels:
+    {{- include "logchef.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vector
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  vector.toml: |{{- .Files.Get "files/vector.toml" | replace "http://clickhouse:8123" $chEndpoint | nindent 4 }}
+{{- end }}
