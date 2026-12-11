@@ -349,6 +349,13 @@ type AuthConfig struct {
 // Enabled is false, no OAuth route or metadata exists.
 type OAuthConfig struct {
 	Enabled bool `koanf:"enabled"`
+	// AllowWrites is the static config floor for OAuth step-up write grants.
+	// When false, OAuth write grants are disabled regardless of the
+	// oauth.writes_enabled system setting. Defaults to true.
+	AllowWrites *bool `koanf:"allow_writes"`
+	// WriteGrantTTL is how long an approved OAuth write grant stays active
+	// before expiring back to read-only. Default 24h, maximum 72h.
+	WriteGrantTTL time.Duration `koanf:"write_grant_ttl"`
 	// Clients are the pre-registered public web clients (for example an MCP
 	// host). The native "logchef-cli" client is built in and is not listed here.
 	Clients []OAuthClientConfig `koanf:"clients"`
@@ -356,6 +363,27 @@ type OAuthConfig struct {
 	// may call /mcp (for example a browser-based MCP inspector). A request
 	// without an Origin header is always allowed.
 	MCPAllowedOrigins []string `koanf:"mcp_allowed_origins"`
+}
+
+// WritesAllowed reports whether the static config floor permits OAuth write
+// grants. Nil defaults to true so zero-value test configs work as expected.
+func (c OAuthConfig) WritesAllowed() bool {
+	if c.AllowWrites == nil {
+		return true
+	}
+	return *c.AllowWrites
+}
+
+// EffectiveWriteGrantTTL returns the configured write-grant TTL, defaulting
+// to 24h and capping at 72h.
+func (c OAuthConfig) EffectiveWriteGrantTTL() time.Duration {
+	if c.WriteGrantTTL <= 0 {
+		return defaultOAuthWriteGrantTTL
+	}
+	if c.WriteGrantTTL > maxOAuthWriteGrantTTL {
+		return maxOAuthWriteGrantTTL
+	}
+	return c.WriteGrantTTL
 }
 
 // OAuthClientConfig is one pre-registered hosted (web) OAuth client. It may
@@ -519,6 +547,9 @@ const (
 	defaultAuthSessionDuration       = 8 * time.Hour
 	defaultAuthMaxConcurrentSessions = 1
 	defaultAuthDefaultTokenExpiry    = 2160 * time.Hour
+	defaultOAuthAllowWrites          = true
+	defaultOAuthWriteGrantTTL        = 24 * time.Hour
+	maxOAuthWriteGrantTTL            = 72 * time.Hour
 
 	defaultQueryDefaultPreviewLimit  = 1000
 	defaultQueryMaxPreviewLimit      = 100000
@@ -781,8 +812,15 @@ func validateOAuth(cfg *OAuthConfig, publicURL, browserURL string) error {
 	if err := validateMCPAllowedOrigins(cfg.MCPAllowedOrigins); err != nil {
 		return err
 	}
-	seen := make(map[string]struct{}, len(cfg.Clients))
-	for i, client := range cfg.Clients {
+	if cfg.WriteGrantTTL <= 0 || cfg.WriteGrantTTL > maxOAuthWriteGrantTTL {
+		return fmt.Errorf("auth.oauth.write_grant_ttl must be greater than 0 and at most %s, got %s", maxOAuthWriteGrantTTL, cfg.WriteGrantTTL)
+	}
+	return validateOAuthClients(cfg.Clients)
+}
+
+func validateOAuthClients(clients []OAuthClientConfig) error {
+	seen := make(map[string]struct{}, len(clients))
+	for i, client := range clients {
 		if client.ID == "" {
 			return fmt.Errorf("auth.oauth.clients[%d].id is required", i)
 		}
@@ -991,6 +1029,7 @@ func validateConfig(cfg *Config) error { //nolint:gocyclo // config validation i
 // slice, so an explicit empty list clears its default.
 func defaultConfig() Config {
 	secureCookie := defaultServerSecureCookie
+	oauthAllowWrites := defaultOAuthAllowWrites
 	return Config{
 		Server: ServerConfig{
 			Port:              defaultServerPort,
@@ -1029,6 +1068,10 @@ func defaultConfig() Config {
 			SessionDuration:       defaultAuthSessionDuration,
 			MaxConcurrentSessions: defaultAuthMaxConcurrentSessions,
 			DefaultTokenExpiry:    defaultAuthDefaultTokenExpiry,
+			OAuth: OAuthConfig{
+				AllowWrites:   &oauthAllowWrites,
+				WriteGrantTTL: defaultOAuthWriteGrantTTL,
+			},
 		},
 		Query: QueryConfig{
 			DefaultPreviewLimit:       defaultQueryDefaultPreviewLimit,

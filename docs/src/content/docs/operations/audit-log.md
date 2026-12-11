@@ -106,8 +106,9 @@ be stored.
 | Dashboard | `dashboard.create`, `dashboard.update`, `dashboard.delete` | A dashboard changes. A delete also removes the dashboard's scheduled reports, with no `report.delete` of their own: `detail.reports_removed` counts them |
 | Log export | `log_export.create`, `log_export.complete`, `log_export.download` | Logs are exported, streamed (`detail.mode` `stream`) or as a job (`job`), the export ends, and a job's file is downloaded. See [Exports](#exports). Creation fails closed |
 | Notification destination | `notification_destination.create`, `notification_destination.update`, `notification_destination.delete`, `notification_destination.test` | A destination changes or is tested |
-| OAuth consent | `oauth_consent.approve`, `oauth_consent.deny` | A user decides an OAuth authorization request. The event holds the client, the resource and the scopes |
+| OAuth consent | `oauth_consent.approve`, `oauth_consent.deny` | A user decides an OAuth authorization request. The event holds the client, the resource and the scopes (including any temporary write scopes approved) |
 | OAuth grant | `oauth_grant.revoke` | A grant is revoked: by the user in Connected apps, by the client at `/oauth/revoke`, or by the server on a replayed code or refresh token |
+| OAuth grant writes | `oauth_grant_writes.revoke` | A user revokes temporary write access on an active grant in Connected apps while keeping read access active |
 | Query | `query.run` | A data query runs. See [Queries](#queries) |
 | Query share | `query_share.create`, `query_share.delete` | A share link is created or deleted |
 | Report | `report.create`, `report.update`, `report.delete`, `report.pause`, `report.resume`, `report.claim` | A scheduled report's configuration changes, or it is paused (by a user or by the scheduler), resumed, or claimed by a new owner. Report runs and sends are in the report's own run history |

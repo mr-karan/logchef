@@ -602,6 +602,16 @@ func (a *App) seedSystemSettings(ctx context.Context) error {
 			valueType:   "duration",
 			description: "Default expiration for API tokens (90 days)",
 		},
+		"oauth.writes_enabled": {
+			value:       fmt.Sprintf("%t", a.Config.Auth.OAuth.WritesAllowed()),
+			valueType:   "boolean",
+			description: "Allow OAuth CLI and MCP sign-ins to request and exercise temporary write scopes",
+		},
+		"oauth.allow_dcr_writes": {
+			value:       "false",
+			valueType:   "boolean",
+			description: "Allow dynamically registered OAuth clients to request and exercise temporary write scopes",
+		},
 	}
 
 	for key, setting := range authSettings {

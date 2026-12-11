@@ -42,6 +42,7 @@ type Querier interface {
 	// owner is inactive, can be claimed; the condition sits in the update so
 	// two claims at once cannot both win.
 	ClaimReport(ctx context.Context, arg ClaimReportParams) (int64, error)
+	ClearOAuthGrantWritesForUser(ctx context.Context, arg ClearOAuthGrantWritesForUserParams) (OauthGrant, error)
 	// Clear the default of one scope and source, except on keep_id. The partial
 	// unique index leaves at most one row. A NULL owner column compares as 0.
 	ClearSavedViewScopeDefault(ctx context.Context, arg ClearSavedViewScopeDefaultParams) ([]ClearSavedViewScopeDefaultRow, error)
@@ -197,6 +198,7 @@ type Querier interface {
 	GetAPIToken(ctx context.Context, id int64) (ApiToken, error)
 	// Get an API token by its hash (for authentication)
 	GetAPITokenByHash(ctx context.Context, tokenHash string) (ApiToken, error)
+	GetActiveOAuthGrantForUserForUpdate(ctx context.Context, arg GetActiveOAuthGrantForUserForUpdateParams) (OauthGrant, error)
 	GetAlert(ctx context.Context, id int64) (Alert, error)
 	GetAlertHistoryEntry(ctx context.Context, arg GetAlertHistoryEntryParams) (AlertHistory, error)
 	GetAlertSilence(ctx context.Context, id int64) (AlertSilence, error)

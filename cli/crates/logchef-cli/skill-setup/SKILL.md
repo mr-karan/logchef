@@ -65,7 +65,8 @@ What each credential can do:
 
 | Credential | Reads, test, backtest | Creates | Reports |
 |---|---|---|---|
-| `logchef auth` sign-in or MCP | Yes | No | No |
+| `logchef auth` sign-in or MCP | Yes | No (read-only) | No |
+| `logchef auth --allow-writes alerts` | Yes | Inside-only alert rules (temporary, 24h default) | No |
 | API token with write scopes | Yes | Yes, via the CLI (alert rules, silences) or the REST API | With `reports:read` and `reports:write` |
 
 A 403 that names a scope on a `logchef auth` sign-in means the sign-in predates

@@ -26,19 +26,42 @@ const (
 	// redirects to exact registered URIs and may only obtain tokens for the
 	// MCP resource.
 	ClientWeb ClientKind = "web"
+	// ClientDynamic is a dynamically registered client (RFC 7591). Logchef
+	// has no DCR registration endpoint in P3; this kind exists so the
+	// oauth.allow_dcr_writes switch and audit/UI labels classify dynamic
+	// clients cleanly before DCR ships.
+	ClientDynamic ClientKind = "dynamic"
 	// ClientUnknown describes a grant whose client is no longer configured.
 	ClientUnknown ClientKind = "unknown"
+)
+
+// ClientClassification identifies the trust tier shown on the consent screen
+// and used by the oauth.allow_dcr_writes policy gate.
+type ClientClassification string
+
+const (
+	ClientClassBuiltinCLI      ClientClassification = "builtin_cli"
+	ClientClassBuiltinMCP      ClientClassification = "builtin_mcp"
+	ClientClassAdminConfigured ClientClassification = "admin_configured"
+	ClientClassDynamic         ClientClassification = "dynamic"
+	ClientClassUnknown         ClientClassification = "unknown"
 )
 
 // ClientInfo is what the consent and Connected-apps screens show about a
 // client.
 type ClientInfo struct {
-	ID   models.OAuthClientID `json:"id"`
-	Name string               `json:"name"`
-	Kind ClientKind           `json:"kind"`
+	ID             models.OAuthClientID `json:"id"`
+	Name           string               `json:"name"`
+	Kind           ClientKind           `json:"kind"`
+	Classification ClientClassification `json:"classification"`
 }
 
-// client is a statically registered public client. It implements op.Client.
+// IsDynamic reports whether the client is classified as dynamically registered.
+func (c ClientInfo) IsDynamic() bool {
+	return c.Kind == ClientDynamic || c.Classification == ClientClassDynamic
+}
+
+// client is a registered public client. It implements op.Client.
 type client struct {
 	info         ClientInfo
 	redirectURIs []string
@@ -56,13 +79,23 @@ var nativeRedirectURIs = []string{"http://127.0.0.1/callback", "http://[::1]/cal
 func newClients(cfg config.OAuthConfig, issuer, consentURL string) map[models.OAuthClientID]*client {
 	clients := map[models.OAuthClientID]*client{
 		config.OAuthCLIClientID: {
-			info:         ClientInfo{ID: config.OAuthCLIClientID, Name: "Logchef CLI", Kind: ClientNative},
+			info: ClientInfo{
+				ID:             config.OAuthCLIClientID,
+				Name:           "Logchef CLI",
+				Kind:           ClientNative,
+				Classification: ClientClassBuiltinCLI,
+			},
 			redirectURIs: nativeRedirectURIs,
 			resource:     issuer + "/api",
 			consentURL:   consentURL,
 		},
 		config.OAuthMCPClientID: {
-			info:         ClientInfo{ID: config.OAuthMCPClientID, Name: "Local MCP client", Kind: ClientNative},
+			info: ClientInfo{
+				ID:             config.OAuthMCPClientID,
+				Name:           "Local MCP client",
+				Kind:           ClientNative,
+				Classification: ClientClassBuiltinMCP,
+			},
 			redirectURIs: nativeRedirectURIs,
 			resource:     issuer + "/mcp",
 			consentURL:   consentURL,
@@ -71,7 +104,12 @@ func newClients(cfg config.OAuthConfig, issuer, consentURL string) map[models.OA
 	for _, c := range cfg.Clients {
 		id := models.OAuthClientID(c.ID)
 		clients[id] = &client{
-			info:         ClientInfo{ID: id, Name: c.Name, Kind: ClientWeb},
+			info: ClientInfo{
+				ID:             id,
+				Name:           c.Name,
+				Kind:           ClientWeb,
+				Classification: ClientClassAdminConfigured,
+			},
 			redirectURIs: slices.Clone(c.RedirectURIs),
 			resource:     issuer + "/mcp",
 			consentURL:   consentURL,
@@ -80,13 +118,14 @@ func newClients(cfg config.OAuthConfig, issuer, consentURL string) map[models.OA
 	return clients
 }
 
-// redirectAllowed applies Logchef's redirect policy. Web clients need an
-// exact match. Native clients follow RFC 8252 section 7.3, more strictly than
-// ZITADEL: scheme http, host literally 127.0.0.1, [::1] or localhost, any
-// port, path exactly /callback, and no user info, query or fragment.
-// localhost is allowed because Claude Code and Cursor desktop redirect there.
+// redirectAllowed applies Logchef's redirect policy. Web and dynamic clients
+// need an exact match. Native clients follow RFC 8252 section 7.3, more
+// strictly than ZITADEL: scheme http, host literally 127.0.0.1, [::1] or
+// localhost, any port, path exactly /callback, and no user info, query or
+// fragment. localhost is allowed because Claude Code and Cursor desktop
+// redirect there.
 func (c *client) redirectAllowed(raw string) bool {
-	if c.info.Kind == ClientWeb {
+	if c.info.Kind == ClientWeb || c.info.Kind == ClientDynamic {
 		return slices.Contains(c.redirectURIs, raw)
 	}
 	u, err := url.Parse(raw)
@@ -138,7 +177,8 @@ func (c *client) RestrictAdditionalAccessTokenScopes() func([]string) []string {
 	return slices.Clone[[]string]
 }
 func (c *client) IsScopeAllowed(scope string) bool {
-	return slices.Contains(ReadScopes, models.TokenScope(scope))
+	s := models.TokenScope(scope)
+	return slices.Contains(ReadScopes, s) || slices.Contains(LiveWriteScopes, s)
 }
 func (c *client) IDTokenUserinfoClaimsAssertion() bool { return false }
 func (c *client) ClockSkew() time.Duration             { return 0 }

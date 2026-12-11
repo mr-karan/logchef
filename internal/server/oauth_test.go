@@ -548,8 +548,9 @@ func TestOAuthIssuerIdentification(t *testing.T) {
 	if !as.AuthorizationResponseIssParameterSupported || prm.Resource != testMCPResource {
 		t.Fatalf("metadata %+v PRM %+v", as, prm)
 	}
-	if slices.Contains(prm.ScopesSupported, "offline_access") || len(prm.ScopesSupported) != 10 {
-		t.Fatalf("PRM scopes %v, want the ten read scopes only", prm.ScopesSupported)
+	wantPRMScopes := len(oauth.ReadScopes) + len(oauth.LiveWriteScopes)
+	if slices.Contains(prm.ScopesSupported, "offline_access") || len(prm.ScopesSupported) != wantPRMScopes {
+		t.Fatalf("PRM scopes %v, want %d scopes (read + live write, no offline_access)", prm.ScopesSupported, wantPRMScopes)
 	}
 }
 
@@ -894,7 +895,7 @@ func TestOAuthMetadataAdvertisesOnlyImplemented(t *testing.T) {
 			t.Errorf("metadata advertises %s", field)
 		}
 	}
-	md := e.oauth.Metadata()
+	md := e.oauth.Metadata(context.Background())
 	if !slices.Equal(md.GrantTypesSupported, []string{"authorization_code", "refresh_token"}) ||
 		!slices.Equal(md.CodeChallengeMethodsSupported, []string{"S256"}) ||
 		!slices.Equal(md.TokenEndpointAuthMethodsSupported, []string{"none"}) ||
@@ -1652,12 +1653,12 @@ func TestOAuthTwoHosts(t *testing.T) {
 	cfg.Server.BrowserURL = browser
 	e := newOAuthEnvWithConfig(t, cfg, models.UserRoleMember)
 
-	md := e.oauth.Metadata()
+	md := e.oauth.Metadata(context.Background())
 	if md.Issuer != testIssuer || md.AuthorizationEndpoint != browser+oauth.AuthorizePath ||
 		md.TokenEndpoint != testIssuer+oauth.TokenPath || md.RevocationEndpoint != testIssuer+oauth.RevokePath {
 		t.Fatalf("metadata %+v", md)
 	}
-	prm := e.oauth.MCPResourceMetadata()
+	prm := e.oauth.MCPResourceMetadata(context.Background())
 	if prm.Resource != testMCPResource || !slices.Equal(prm.AuthorizationServers, []string{testIssuer}) {
 		t.Fatalf("PRM %+v", prm)
 	}
@@ -1753,7 +1754,7 @@ func TestOAuthTwoHosts(t *testing.T) {
 func TestOAuthBrowserURLDefaultsToIssuer(t *testing.T) {
 	t.Parallel()
 	e := newOAuthEnv(t)
-	if md := e.oauth.Metadata(); md.AuthorizationEndpoint != testIssuer+oauth.AuthorizePath {
+	if md := e.oauth.Metadata(context.Background()); md.AuthorizationEndpoint != testIssuer+oauth.AuthorizePath {
 		t.Fatalf("authorization_endpoint %q", md.AuthorizationEndpoint)
 	}
 	if e.oauth.BrowserOrigin() != testIssuer || e.oauth.IssuerOrigin() != testIssuer {

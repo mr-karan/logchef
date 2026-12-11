@@ -102,17 +102,18 @@ func (s *storage) CreateAuthRequest(ctx context.Context, req *oidc.AuthRequest, 
 	if err != nil {
 		return nil, err
 	}
-	scopes, offline, err := parseScopes(req.Scopes)
+	allowWrites := s.server.WriteAllowedForClient(ctx, models.OAuthClientID(req.ClientID))
+	readScopes, writeScopes, offline, err := parseScopes(req.Scopes, allowWrites)
 	if err != nil {
 		return nil, oidc.ErrInvalidScope().WithParent(err)
 	}
-	now := time.Now().UTC()
+	now := s.server.now()
 	stored := &models.OAuthAuthRequest{
 		ID:            models.OAuthAuthRequestID(randomID()),
 		ClientID:      models.OAuthClientID(req.ClientID),
 		RedirectURI:   req.RedirectURI,
 		Resource:      resource,
-		Scopes:        scopes,
+		Scopes:        combineScopes(readScopes, writeScopes),
 		OfflineAccess: offline,
 		CodeChallenge: req.CodeChallenge,
 		State:         req.State,
@@ -130,7 +131,7 @@ func (s *storage) AuthRequestByID(ctx context.Context, id string) (op.AuthReques
 	if err != nil {
 		return nil, err
 	}
-	if !req.ExpiresAt.After(time.Now()) {
+	if !req.ExpiresAt.After(s.server.now()) {
 		return nil, oidc.ErrInvalidRequest().WithDescription("authorization request expired")
 	}
 	return &authRequest{req: req}, nil
@@ -163,7 +164,7 @@ func (s *storage) AuthRequestByCode(ctx context.Context, code string) (op.AuthRe
 }
 
 func (s *storage) SaveAuthCode(ctx context.Context, id, code string) error {
-	expires := time.Now().UTC().Add(authCodeTTL)
+	expires := s.server.now().Add(authCodeTTL)
 	return s.server.db.SaveOAuthAuthCode(ctx, models.OAuthAuthRequestID(id), s.server.hash(code), expires)
 }
 
@@ -180,7 +181,7 @@ func (s *storage) CreateAccessAndRefreshTokens(ctx context.Context, req op.Token
 	if currentRefreshToken == "" {
 		return s.issueFromCode(ctx, req, true)
 	}
-	now := time.Now().UTC()
+	now := s.server.now()
 	tokenID, issue, refresh := s.newIssue(req.GetScopes(), now, true)
 	outcome, err := s.server.db.RotateRefreshToken(ctx, s.server.hash(currentRefreshToken), issue, now)
 	if err != nil {
@@ -201,7 +202,7 @@ func (s *storage) issueFromCode(ctx context.Context, req op.TokenRequest, withRe
 	if !ok || ar.code == "" {
 		return "", "", time.Time{}, fmt.Errorf("oauth: unexpected token request %T", req)
 	}
-	now := time.Now().UTC()
+	now := s.server.now()
 	consumed, revoked, err := s.server.db.ConsumeAuthCode(ctx, s.server.hash(ar.code), now)
 	s.server.recordReplay(ctx, revoked, http.StatusBadRequest)
 	if errors.Is(err, models.ErrOAuthInvalidGrant) {
@@ -248,7 +249,7 @@ func (s *storage) newIssue(scopes []string, now time.Time, withRefresh bool) (ac
 // access token carries scopes narrowed at refresh, which the grant row does
 // not record.
 func newAccessTokenID(scopes []string, expires time.Time) string {
-	return randomID() + "." + strconv.FormatUint(uint64(scopeMask(scopes)), 10) + "." + strconv.FormatInt(expires.Unix(), 10)
+	return randomID() + "." + strconv.FormatUint(scopeMask(scopes), 10) + "." + strconv.FormatInt(expires.Unix(), 10)
 }
 
 func parseAccessTokenID(id string) ([]models.TokenScope, time.Time, bool) {
@@ -256,7 +257,7 @@ func parseAccessTokenID(id string) ([]models.TokenScope, time.Time, bool) {
 	if len(parts) != 3 || parts[0] == "" {
 		return nil, time.Time{}, false
 	}
-	mask, err := strconv.ParseUint(parts[1], 10, 32)
+	mask, err := strconv.ParseUint(parts[1], 10, 64)
 	if err != nil {
 		return nil, time.Time{}, false
 	}
@@ -264,7 +265,7 @@ func parseAccessTokenID(id string) ([]models.TokenScope, time.Time, bool) {
 	if err != nil {
 		return nil, time.Time{}, false
 	}
-	return scopesFromMask(uint(mask)), time.Unix(exp, 0).UTC(), true
+	return scopesFromMask(mask), time.Unix(exp, 0).UTC(), true
 }
 
 func (s *storage) TokenRequestByRefreshToken(ctx context.Context, refreshToken string) (op.RefreshTokenRequest, error) {
@@ -272,7 +273,8 @@ func (s *storage) TokenRequestByRefreshToken(ctx context.Context, refreshToken s
 	if err != nil {
 		return nil, err
 	}
-	outcome, err := s.server.db.CheckRefreshToken(ctx, s.server.hash(refreshToken), time.Now().UTC())
+	now := s.server.now()
+	outcome, err := s.server.db.CheckRefreshToken(ctx, s.server.hash(refreshToken), now)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +283,12 @@ func (s *storage) TokenRequestByRefreshToken(ctx context.Context, refreshToken s
 		return nil, op.ErrInvalidRefreshToken
 	}
 	grant := outcome.Grant
-	return &refreshRequest{grant: &grant, scopes: scopeStrings(grant.Scopes, grant.OfflineAccess)}, nil
+	// The refreshed token carries every unexpired write scope of the grant.
+	// AuthenticateAccessToken applies the kill switch and client policy on
+	// each request, so a policy read failing during refresh doesn't strip
+	// writes from the token until its next refresh.
+	read, _ := SplitScopes(grant.Scopes)
+	return &refreshRequest{grant: &grant, scopes: scopeStrings(combineScopes(read, unexpiredGrantWriteScopes(&grant, now)), grant.OfflineAccess)}, nil
 }
 
 // TerminateSession serves the end-session endpoint, which Logchef does not
@@ -295,7 +302,7 @@ func (s *storage) TerminateSession(context.Context, string, string) error {
 // revoked the grant records it, so a repeated or unknown token records
 // nothing although it answers 200 as well.
 func (s *storage) RevokeToken(ctx context.Context, tokenOrTokenID, _, clientID string) *oidc.Error {
-	revoked, err := s.server.db.RevokeGrantByToken(ctx, s.server.hash(tokenOrTokenID), models.OAuthClientID(clientID), time.Now().UTC())
+	revoked, err := s.server.db.RevokeGrantByToken(ctx, s.server.hash(tokenOrTokenID), models.OAuthClientID(clientID), s.server.now())
 	if err != nil {
 		return oidc.ErrServerError().WithParent(err)
 	}
@@ -306,7 +313,7 @@ func (s *storage) RevokeToken(ctx context.Context, tokenOrTokenID, _, clientID s
 }
 
 func (s *storage) GetRefreshTokenInfo(ctx context.Context, clientID, token string) (userID, tokenID string, err error) {
-	outcome, err := s.server.db.CheckRefreshToken(ctx, s.server.hash(token), time.Now().UTC())
+	outcome, err := s.server.db.CheckRefreshToken(ctx, s.server.hash(token), s.server.now())
 	if err != nil {
 		return "", "", err
 	}
@@ -349,7 +356,7 @@ func (s *storage) KeySet(context.Context) ([]op.Key, error) {
 func (s *storage) Health(context.Context) error { return nil }
 
 func (s *storage) GetClientByClientID(_ context.Context, id string) (op.Client, error) {
-	c, ok := s.server.clients[models.OAuthClientID(id)]
+	c, ok := s.server.clientByID(models.OAuthClientID(id))
 	if !ok {
 		return nil, oidc.ErrInvalidClient()
 	}

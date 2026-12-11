@@ -60,6 +60,14 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// error code. Its message already says how to get a credential with it.
 pub const INSUFFICIENT_SCOPE: &str = "insufficient_scope";
 
+/// The `error_type` of a 403 when an OAuth sign-in's temporary write grant has
+/// expired.
+pub const WRITE_GRANT_EXPIRED: &str = "write_grant_expired";
+
+/// The `error_type` of a 403 when an OAuth grant tries to attach or mutate an
+/// alert rule with an outside notification destination.
+pub const OUTBOUND_APPROVAL_REQUIRED: &str = "outbound_approval_required";
+
 impl Error {
     pub fn config(msg: impl Into<String>) -> Self {
         Self::Config(msg.into())
@@ -96,6 +104,18 @@ impl Error {
     /// A 403 for a missing scope, whose message names the fix.
     pub fn is_scope_denied(&self) -> bool {
         matches!(self, Self::Api { error_type: Some(kind), .. } if kind == INSUFFICIENT_SCOPE)
+    }
+
+    /// A 403 caused by OAuth scope, write-grant expiry, or outbound guard policy
+    /// whose error message already explains the fix.
+    pub fn is_oauth_policy_denied(&self) -> bool {
+        matches!(
+            self,
+            Self::Api { error_type: Some(kind), .. }
+                if kind == INSUFFICIENT_SCOPE
+                    || kind == WRITE_GRANT_EXPIRED
+                    || kind == OUTBOUND_APPROVAL_REQUIRED
+        )
     }
 
     pub fn oauth(msg: impl Into<String>) -> Self {

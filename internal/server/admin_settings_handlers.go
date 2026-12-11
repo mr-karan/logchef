@@ -17,6 +17,7 @@ import (
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/notify"
+	"github.com/mr-karan/logchef/internal/oauth"
 	"github.com/mr-karan/logchef/internal/reports"
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
@@ -185,6 +186,10 @@ func (s *Server) handleUpdateSetting(c fiber.Ctx) error {
 		return SendError(c, fiber.StatusInternalServerError, "failed to update setting")
 	}
 
+	if s.oauth != nil && (key == oauth.SettingWritesEnabled || key == oauth.SettingAllowDCRWrites) {
+		s.oauth.InvalidateWritePolicyCache()
+	}
+
 	s.log.Info("setting updated", "key", key, "user", user.Email)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "setting updated successfully", "key": key})
 }
@@ -222,6 +227,10 @@ func (s *Server) handleDeleteSetting(c fiber.Ctx) error {
 		}
 		s.log.Error("failed to delete setting", "key", key, "error", err)
 		return SendError(c, fiber.StatusInternalServerError, "failed to delete setting")
+	}
+
+	if s.oauth != nil && (key == oauth.SettingWritesEnabled || key == oauth.SettingAllowDCRWrites) {
+		s.oauth.InvalidateWritePolicyCache()
 	}
 
 	s.log.Info("setting deleted", "key", key, "user", user.Email)
@@ -312,6 +321,8 @@ var specificSettingValidators = map[string]func(string) error{
 		_, err := reports.ParseAllowedDomains(value)
 		return err
 	},
+	oauth.SettingWritesEnabled:  validateBoolean,
+	oauth.SettingAllowDCRWrites: validateBoolean,
 }
 
 func validateBoolean(value string) error {

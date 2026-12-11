@@ -530,19 +530,24 @@ fn suppress_fallback_hint(err: &logchef_core::Error) -> bool {
     use logchef_core::Error;
     match err {
         Error::AuthRequired { .. } => true,
-        err if err.is_scope_denied() => true,
+        err if err.is_oauth_policy_denied() => true,
         Error::Api {
             status: Some(403),
             message,
             ..
-        } if is_destination_forbidden(message) => true,
+        } if is_self_explanatory_403(message) => true,
         _ => false,
     }
 }
 
-fn is_destination_forbidden(message: &str) -> bool {
+fn is_self_explanatory_403(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
-    lower.contains("notification destination") || lower.contains("use destination")
+    lower.contains("notification destination")
+        || lower.contains("use destination")
+        || lower.contains("oauth write access is disabled")
+        || lower.contains("not allowed for oauth")
+        || lower.contains("not available to oauth")
+        || lower.contains("requires human approval")
 }
 
 fn hint_for_core(err: &logchef_core::Error) -> Option<String> {
@@ -553,13 +558,13 @@ fn hint_for_core(err: &logchef_core::Error) -> Option<String> {
         Error::Api {
             status: Some(401), ..
         } => Some("token invalid or expired — run `logchef auth`".into()),
-        // The client wrote the fix into a missing-scope message.
-        err if err.is_scope_denied() => None,
+        // The client or server wrote the fix into the message.
+        err if err.is_oauth_policy_denied() => None,
         Error::Api {
             status: Some(403),
             message,
             ..
-        } if is_destination_forbidden(message) => None,
+        } if is_self_explanatory_403(message) => None,
         Error::Api {
             status: Some(403), ..
         } => Some("no access to that team/source — check `logchef whoami`".into()),

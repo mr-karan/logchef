@@ -416,7 +416,7 @@ func (s *Server) requireTokenScope(scope models.TokenScope) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		p := principalFromLocals(c)
 		if err := p.Require(scope); err != nil {
-			return sendInsufficientScope(c, p.User, err)
+			return s.sendInsufficientScope(c, p.User, err)
 		}
 		return c.Next()
 	}
@@ -426,8 +426,10 @@ func (s *Server) requireTokenScope(scope models.TokenScope) fiber.Handler {
 // names the scope when it is an *access.InsufficientScopeError. An OAuth
 // grant keeps the scopes it was approved with, so a sign-in made before a
 // scope existed must sign in again; the message and the RFC 6750 challenge
-// say which scope to request.
-func sendInsufficientScope(c fiber.Ctx, user *models.User, err error) error {
+// say which scope to request. Expired write grants return write_grant_expired
+// without a challenge, and disabled OAuth writes omit the challenge so clients
+// do not loop on consent.
+func (s *Server) sendInsufficientScope(c fiber.Ctx, user *models.User, err error) error {
 	metrics.RecordAuthorizationFailure(c.Route().Path, user, "insufficient_token_scope")
 	var scope models.TokenScope
 	if scopeErr, ok := errors.AsType[*access.InsufficientScopeError](err); ok {
@@ -435,6 +437,25 @@ func sendInsufficientScope(c fiber.Ctx, user *models.User, err error) error {
 	}
 	viaOAuth := c.Locals("auth_method") == "oauth"
 	if viaOAuth {
+		token, _ := c.Locals("oauth_token").(*oauth.AccessToken)
+		if token != nil && scope != "" && slices.Contains(token.ExpiredWriteScopes, scope) {
+			area := oauth.WriteAreaName(scope)
+			msg := fmt.Sprintf("write access expired; run `logchef auth --allow-writes %s`", area)
+			return SendErrorWithType(c, fiber.StatusForbidden, msg, models.WriteGrantExpiredErrorType)
+		}
+		writesDisabled := false
+		if scope != "" && oauth.IsLiveWriteScope(scope) {
+			if token != nil && token.WritesDisabled {
+				writesDisabled = true
+			} else if token != nil && s.oauth != nil && !s.oauth.WriteAllowedForClient(c.Context(), token.Principal.ClientID) {
+				writesDisabled = true
+			}
+		}
+		if writesDisabled {
+			return SendErrorWithType(c, fiber.StatusForbidden,
+				"OAuth write access is disabled on this server or for this client. Use an API token with "+string(scope)+".",
+				models.AuthorizationErrorType)
+		}
 		challenge := `Bearer error="insufficient_scope"`
 		if scope != "" {
 			challenge += fmt.Sprintf(`, scope=%q`, string(scope))
@@ -446,6 +467,9 @@ func sendInsufficientScope(c fiber.Ctx, user *models.User, err error) error {
 
 func insufficientScopeMessage(viaOAuth bool, scope models.TokenScope) string {
 	switch {
+	case viaOAuth && scope != "" && oauth.IsLiveWriteScope(scope):
+		area := oauth.WriteAreaName(scope)
+		return fmt.Sprintf("This sign-in does not grant temporary write access for %s (%s). Run `logchef auth --allow-writes %s` or use an API token with %s.", area, scope, area, scope)
 	case viaOAuth && scope != "" && !slices.Contains(oauth.ReadScopes, scope):
 		return "A Logchef OAuth sign-in cannot hold the " + string(scope) + " scope. Use an API token that has it."
 	case viaOAuth && scope != "":
@@ -641,7 +665,7 @@ func (s *Server) requireTeamHasSource(scope models.TokenScope) fiber.Handler {
 			s.log.Warn("Team does not have access to source", "team_id", teamID, "source_id", sourceID)
 			return SendError(c, fiber.StatusForbidden, "Team does not have access to this source")
 		case errors.Is(err, access.ErrInsufficientScope):
-			return sendInsufficientScope(c, p.User, err)
+			return s.sendInsufficientScope(c, p.User, err)
 		default:
 			s.log.Error("Error checking team-source access", "error", err, "team_id", teamID, "source_id", sourceID)
 			return SendError(c, fiber.StatusInternalServerError, "Failed to verify team source access")

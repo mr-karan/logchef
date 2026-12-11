@@ -155,7 +155,7 @@ func (q *Queries) AdvanceAlertEvalSeq(ctx context.Context, arg AdvanceAlertEvalS
 }
 
 const authenticateOAuthAccessToken = `-- name: AuthenticateOAuthAccessToken :one
-SELECT g.id, g.user_id, g.client_id, g.resource, g.scopes, g.offline_access, g.created_at, g.last_used_at, g.revoked_at, g.revoke_reason, u.id, u.email, u.full_name, u.role, u.status, u.last_login_at, u.last_active_at, u.created_at, u.updated_at, u.managed, u.account_type, u.password_hash
+SELECT g.id, g.user_id, g.client_id, g.resource, g.scopes, g.offline_access, g.created_at, g.last_used_at, g.revoked_at, g.revoke_reason, g.write_scopes, g.write_expires_at, u.id, u.email, u.full_name, u.role, u.status, u.last_login_at, u.last_active_at, u.created_at, u.updated_at, u.managed, u.account_type, u.password_hash
 FROM oauth_access_tokens a
 JOIN oauth_grants g ON g.id = a.grant_id
 JOIN users u ON u.id = g.user_id
@@ -192,6 +192,8 @@ func (q *Queries) AuthenticateOAuthAccessToken(ctx context.Context, arg Authenti
 		&i.OauthGrant.LastUsedAt,
 		&i.OauthGrant.RevokedAt,
 		&i.OauthGrant.RevokeReason,
+		&i.OauthGrant.WriteScopes,
+		&i.OauthGrant.WriteExpiresAt,
 		&i.User.ID,
 		&i.User.Email,
 		&i.User.FullName,
@@ -381,6 +383,38 @@ func (q *Queries) ClaimReport(ctx context.Context, arg ClaimReportParams) (int64
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const clearOAuthGrantWritesForUser = `-- name: ClearOAuthGrantWritesForUser :one
+UPDATE oauth_grants
+SET write_scopes = '[]', write_expires_at = NULL
+WHERE id = ? AND user_id = ? AND revoked_at IS NULL
+RETURNING id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason, write_scopes, write_expires_at
+`
+
+type ClearOAuthGrantWritesForUserParams struct {
+	ID     int64 `json:"id"`
+	UserID int64 `json:"user_id"`
+}
+
+func (q *Queries) ClearOAuthGrantWritesForUser(ctx context.Context, arg ClearOAuthGrantWritesForUserParams) (OauthGrant, error) {
+	row := q.queryRow(ctx, q.clearOAuthGrantWritesForUserStmt, clearOAuthGrantWritesForUser, arg.ID, arg.UserID)
+	var i OauthGrant
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ClientID,
+		&i.Resource,
+		&i.Scopes,
+		&i.OfflineAccess,
+		&i.CreatedAt,
+		&i.LastUsedAt,
+		&i.RevokedAt,
+		&i.RevokeReason,
+		&i.WriteScopes,
+		&i.WriteExpiresAt,
+	)
+	return i, err
 }
 
 const clearSavedViewScopeDefault = `-- name: ClearSavedViewScopeDefault :many
@@ -1310,18 +1344,20 @@ func (q *Queries) CreateOAuthAuthRequest(ctx context.Context, arg CreateOAuthAut
 }
 
 const createOAuthGrant = `-- name: CreateOAuthGrant :one
-INSERT INTO oauth_grants (user_id, client_id, resource, scopes, offline_access, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
-RETURNING id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason
+INSERT INTO oauth_grants (user_id, client_id, resource, scopes, write_scopes, write_expires_at, offline_access, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason, write_scopes, write_expires_at
 `
 
 type CreateOAuthGrantParams struct {
-	UserID        int64  `json:"user_id"`
-	ClientID      string `json:"client_id"`
-	Resource      string `json:"resource"`
-	Scopes        string `json:"scopes"`
-	OfflineAccess int64  `json:"offline_access"`
-	CreatedAt     int64  `json:"created_at"`
+	UserID         int64         `json:"user_id"`
+	ClientID       string        `json:"client_id"`
+	Resource       string        `json:"resource"`
+	Scopes         string        `json:"scopes"`
+	WriteScopes    string        `json:"write_scopes"`
+	WriteExpiresAt sql.NullInt64 `json:"write_expires_at"`
+	OfflineAccess  int64         `json:"offline_access"`
+	CreatedAt      int64         `json:"created_at"`
 }
 
 func (q *Queries) CreateOAuthGrant(ctx context.Context, arg CreateOAuthGrantParams) (OauthGrant, error) {
@@ -1330,6 +1366,8 @@ func (q *Queries) CreateOAuthGrant(ctx context.Context, arg CreateOAuthGrantPara
 		arg.ClientID,
 		arg.Resource,
 		arg.Scopes,
+		arg.WriteScopes,
+		arg.WriteExpiresAt,
 		arg.OfflineAccess,
 		arg.CreatedAt,
 	)
@@ -1345,6 +1383,8 @@ func (q *Queries) CreateOAuthGrant(ctx context.Context, arg CreateOAuthGrantPara
 		&i.LastUsedAt,
 		&i.RevokedAt,
 		&i.RevokeReason,
+		&i.WriteScopes,
+		&i.WriteExpiresAt,
 	)
 	return i, err
 }
@@ -2320,6 +2360,35 @@ func (q *Queries) GetAPITokenByHash(ctx context.Context, tokenHash string) (ApiT
 	return i, err
 }
 
+const getActiveOAuthGrantForUser = `-- name: GetActiveOAuthGrantForUser :one
+SELECT id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason, write_scopes, write_expires_at FROM oauth_grants WHERE id = ? AND user_id = ? AND revoked_at IS NULL
+`
+
+type GetActiveOAuthGrantForUserParams struct {
+	ID     int64 `json:"id"`
+	UserID int64 `json:"user_id"`
+}
+
+func (q *Queries) GetActiveOAuthGrantForUser(ctx context.Context, arg GetActiveOAuthGrantForUserParams) (OauthGrant, error) {
+	row := q.queryRow(ctx, q.getActiveOAuthGrantForUserStmt, getActiveOAuthGrantForUser, arg.ID, arg.UserID)
+	var i OauthGrant
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ClientID,
+		&i.Resource,
+		&i.Scopes,
+		&i.OfflineAccess,
+		&i.CreatedAt,
+		&i.LastUsedAt,
+		&i.RevokedAt,
+		&i.RevokeReason,
+		&i.WriteScopes,
+		&i.WriteExpiresAt,
+	)
+	return i, err
+}
+
 const getAlert = `-- name: GetAlert :one
 SELECT id, source_id, name, description, query_language, editor_mode, "query", condition_json, lookback_seconds, threshold_operator, threshold_value, frequency_seconds, severity, labels_json, annotations_json, generator_url, is_active, last_state, last_evaluated_at, last_triggered_at, created_by, created_at, updated_at, group_by_json, no_data_policy, eval_seq, notify_on_resolve FROM alerts WHERE id = ?
 `
@@ -2785,7 +2854,7 @@ func (q *Queries) GetOAuthAuthRequest(ctx context.Context, id string) (OauthAuth
 }
 
 const getOAuthGrant = `-- name: GetOAuthGrant :one
-SELECT id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason FROM oauth_grants WHERE id = ?
+SELECT id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason, write_scopes, write_expires_at FROM oauth_grants WHERE id = ?
 `
 
 func (q *Queries) GetOAuthGrant(ctx context.Context, id int64) (OauthGrant, error) {
@@ -2802,12 +2871,14 @@ func (q *Queries) GetOAuthGrant(ctx context.Context, id int64) (OauthGrant, erro
 		&i.LastUsedAt,
 		&i.RevokedAt,
 		&i.RevokeReason,
+		&i.WriteScopes,
+		&i.WriteExpiresAt,
 	)
 	return i, err
 }
 
 const getOAuthRefreshTokenState = `-- name: GetOAuthRefreshTokenState :one
-SELECT r.consumed_at, r.expires_at, g.id, g.user_id, g.client_id, g.resource, g.scopes, g.offline_access, g.created_at, g.last_used_at, g.revoked_at, g.revoke_reason
+SELECT r.consumed_at, r.expires_at, g.id, g.user_id, g.client_id, g.resource, g.scopes, g.offline_access, g.created_at, g.last_used_at, g.revoked_at, g.revoke_reason, g.write_scopes, g.write_expires_at
 FROM oauth_refresh_tokens r
 JOIN oauth_grants g ON g.id = r.grant_id
 WHERE r.token_hash = ?
@@ -2835,6 +2906,8 @@ func (q *Queries) GetOAuthRefreshTokenState(ctx context.Context, tokenHash strin
 		&i.OauthGrant.LastUsedAt,
 		&i.OauthGrant.RevokedAt,
 		&i.OauthGrant.RevokeReason,
+		&i.OauthGrant.WriteScopes,
+		&i.OauthGrant.WriteExpiresAt,
 	)
 	return i, err
 }
@@ -5396,7 +5469,7 @@ func (q *Queries) ListNotificationDestinations(ctx context.Context) ([]Notificat
 }
 
 const listOAuthGrantsForUser = `-- name: ListOAuthGrantsForUser :many
-SELECT id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason FROM oauth_grants
+SELECT id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason, write_scopes, write_expires_at FROM oauth_grants
 WHERE user_id = ? AND revoked_at IS NULL
 ORDER BY created_at DESC, id DESC
 `
@@ -5421,6 +5494,8 @@ func (q *Queries) ListOAuthGrantsForUser(ctx context.Context, userID int64) ([]O
 			&i.LastUsedAt,
 			&i.RevokedAt,
 			&i.RevokeReason,
+			&i.WriteScopes,
+			&i.WriteExpiresAt,
 		); err != nil {
 			return nil, err
 		}
@@ -8477,7 +8552,7 @@ const revokeOAuthGrant = `-- name: RevokeOAuthGrant :one
 UPDATE oauth_grants
 SET revoked_at = ?1, revoke_reason = ?2
 WHERE id = ?3 AND revoked_at IS NULL
-RETURNING id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason
+RETURNING id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason, write_scopes, write_expires_at
 `
 
 type RevokeOAuthGrantParams struct {
@@ -8502,6 +8577,8 @@ func (q *Queries) RevokeOAuthGrant(ctx context.Context, arg RevokeOAuthGrantPara
 		&i.LastUsedAt,
 		&i.RevokedAt,
 		&i.RevokeReason,
+		&i.WriteScopes,
+		&i.WriteExpiresAt,
 	)
 	return i, err
 }
@@ -8516,7 +8593,7 @@ WHERE oauth_grants.revoked_at IS NULL
       UNION
       SELECT r.grant_id FROM oauth_refresh_tokens r WHERE r.token_hash = ?4
   )
-RETURNING id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason
+RETURNING id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason, write_scopes, write_expires_at
 `
 
 type RevokeOAuthGrantByTokenParams struct {
@@ -8548,6 +8625,8 @@ func (q *Queries) RevokeOAuthGrantByToken(ctx context.Context, arg RevokeOAuthGr
 		&i.LastUsedAt,
 		&i.RevokedAt,
 		&i.RevokeReason,
+		&i.WriteScopes,
+		&i.WriteExpiresAt,
 	)
 	return i, err
 }
@@ -8556,7 +8635,7 @@ const revokeOAuthGrantForUser = `-- name: RevokeOAuthGrantForUser :one
 UPDATE oauth_grants
 SET revoked_at = ?1, revoke_reason = ?2
 WHERE id = ?3 AND user_id = ?4 AND revoked_at IS NULL
-RETURNING id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason
+RETURNING id, user_id, client_id, resource, scopes, offline_access, created_at, last_used_at, revoked_at, revoke_reason, write_scopes, write_expires_at
 `
 
 type RevokeOAuthGrantForUserParams struct {
@@ -8585,6 +8664,8 @@ func (q *Queries) RevokeOAuthGrantForUser(ctx context.Context, arg RevokeOAuthGr
 		&i.LastUsedAt,
 		&i.RevokedAt,
 		&i.RevokeReason,
+		&i.WriteScopes,
+		&i.WriteExpiresAt,
 	)
 	return i, err
 }
@@ -8635,16 +8716,17 @@ func (q *Queries) SetCollectionItemKind(ctx context.Context, arg SetCollectionIt
 }
 
 const setOAuthAuthRequestGrant = `-- name: SetOAuthAuthRequestGrant :exec
-UPDATE oauth_auth_requests SET grant_id = ? WHERE id = ?
+UPDATE oauth_auth_requests SET grant_id = ?, scopes = ? WHERE id = ?
 `
 
 type SetOAuthAuthRequestGrantParams struct {
 	GrantID sql.NullInt64 `json:"grant_id"`
+	Scopes  string        `json:"scopes"`
 	ID      string        `json:"id"`
 }
 
 func (q *Queries) SetOAuthAuthRequestGrant(ctx context.Context, arg SetOAuthAuthRequestGrantParams) error {
-	_, err := q.exec(ctx, q.setOAuthAuthRequestGrantStmt, setOAuthAuthRequestGrant, arg.GrantID, arg.ID)
+	_, err := q.exec(ctx, q.setOAuthAuthRequestGrantStmt, setOAuthAuthRequestGrant, arg.GrantID, arg.Scopes, arg.ID)
 	return err
 }
 

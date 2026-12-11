@@ -153,9 +153,25 @@ For interactive use, sign in through your browser:
 logchef auth
 ```
 
-The CLI opens your browser at the Logchef consent page. Sign in to Logchef if needed, then choose **Approve**. The CLI receives the result on a loopback address (`127.0.0.1`, random port) and saves the grant to your config file. The CLI asks for read access to your Logchef data. It does not get write access or admin access.
+The CLI opens your browser at the Logchef consent page. Sign in to Logchef if needed, then choose **Approve**. The CLI receives the result on a loopback address (`127.0.0.1`, random port) and saves the grant to your config file. By default the CLI asks for read access only. It does not get admin access.
 
 The access token lasts 10 minutes. The CLI refreshes it when needed. The refresh token lasts 30 days. You can revoke the sign-in at any time in **Settings → Connected apps**.
+
+#### Temporary write access (`--allow-writes`)
+
+To allow an OAuth CLI sign-in to create or edit inside-only alert rules without creating a long-lived API token, opt in to a named write area:
+
+```bash
+logchef auth --allow-writes alerts
+```
+
+- On the consent screen, check the client identity header (application name, trust badge, `client_id`, `/api` or `/mcp` resource, and redirect origin).
+- Every write area checkbox starts **unchecked**. Approving with nothing ticked creates a read-only grant.
+- Approved write access expires automatically after `auth.oauth.write_grant_ttl` (default **24 hours**, maximum **72 hours**), even while the 30-day refresh token keeps read access working. Once expired, writes return `403` (`write_grant_expired`) prompting you to re-run `logchef auth --allow-writes alerts`.
+- `logchef whoami`, `logchef doctor`, and `logchef auth --status` display active write areas and their expiry.
+- To drop write access early while keeping reads active, open **Settings → Connected apps** and click **Revoke write access**.
+- OAuth alert writes are restricted to inside-only rules: attaching an outside notification destination (webhook, Slack, PagerDuty, Alertmanager, or an email destination with external addresses) or editing a rule already attached to one returns `403` (`outbound_approval_required`). Silences, deletes, and resolves still require an API token with `alerts:write` or the web UI.
+- Writes performed under an OAuth grant appear in the Audit Log and `logchef audit list` as `via <client> sign-in`.
 
 The CLI prints the sign-in URL on stderr. It opens a browser only when it runs in a terminal and `CI` is not set. Data commands such as `query` never open a browser.
 

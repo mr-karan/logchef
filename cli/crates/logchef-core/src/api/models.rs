@@ -63,6 +63,12 @@ pub struct MeAuth {
     #[serde(default)]
     pub scopes: Vec<String>,
     #[serde(default)]
+    pub write_scopes: Vec<String>,
+    #[serde(default)]
+    pub write_expires_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub expired_write_scopes: Vec<String>,
+    #[serde(default)]
     pub expires_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub client_id: Option<String>,

@@ -53,7 +53,8 @@ const (
 	OAuthConsentApprove Action = "oauth_consent.approve"
 	OAuthConsentDeny    Action = "oauth_consent.deny"
 
-	OAuthGrantRevoke Action = "oauth_grant.revoke"
+	OAuthGrantRevoke       Action = "oauth_grant.revoke"
+	OAuthGrantWritesRevoke Action = "oauth_grant_writes.revoke"
 
 	QueryRun Action = "query.run"
 
@@ -151,7 +152,7 @@ var registrations = []struct {
 	{LogExportCreate, true}, {LogExportComplete, false}, {LogExportDownload, false},
 	{NotificationDestinationCreate, true}, {NotificationDestinationUpdate, true}, {NotificationDestinationDelete, true}, {NotificationDestinationTest, false},
 	{OAuthConsentApprove, true}, {OAuthConsentDeny, true},
-	{OAuthGrantRevoke, true},
+	{OAuthGrantRevoke, true}, {OAuthGrantWritesRevoke, true},
 	{QueryRun, false},
 	{QueryShareCreate, true}, {QueryShareDelete, true},
 	{SavedQueryCreate, true}, {SavedQueryUpdate, true}, {SavedQueryDelete, true},

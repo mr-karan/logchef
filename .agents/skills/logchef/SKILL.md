@@ -63,8 +63,8 @@ source resolve, and prints a fix hint for each problem.
 
 | Command | What it does |
 |---|---|
-| `logchef auth --server <url>` | Logchef OAuth browser login (server needs `auth.oauth`; else use `--token` / `LOGCHEF_AUTH_TOKEN`). `--no-browser` prints the URL only. `--status`, `--logout`, `auth current` (offline, no network). |
-| `logchef whoami` | Current user + accessible teams. |
+| `logchef auth --server <url>` | Logchef OAuth browser login (server needs `auth.oauth`; else use `--token` / `LOGCHEF_AUTH_TOKEN`). `--allow-writes alerts` requests temporary write access (default 24h; write boxes start unchecked in the browser). `--no-browser` prints the URL only. `--status`, `--logout`, `auth current` (offline, no network). |
+| `logchef whoami` | Current user, active/expired OAuth write areas, and accessible teams. |
 | `logchef teams` / `logchef sources -t <team>` | List teams / list a team's sources (with `TYPE`: ClickHouse, VictoriaLogs or Loki). |
 | `logchef schema -t <team> -S <src>` | Table columns and types. |
 | `logchef fields [<field>]` | Field discovery: no arg lists fields; a field name lists observed values. |
@@ -78,14 +78,14 @@ source resolve, and prints a fix hint for each problem.
 | `logchef open [query]` | Open a query in the web explorer — carries the query (`--sql` for native), `--since` or `--from/--to`, `--limit`, and `--view <id\|name>` for a saved view; `--print` just prints the URL. |
 | `logchef views list` | Saved Explorer views of a source (personal, team, source): id, name, scope, default mark, and the parts each sets (columns, sort, display mode, filter, time range). `--output json` for the raw list. Read-only. |
 | `logchef alerts list [-S <src>]` / `get <id>` / `history <id>` / `instances <id>` | Inspect alert rules: list rules you can see (every source or one), show one rule by ID, read recent trigger/resolution history (`--limit`), or list group instances (firing first). Read-only; works with a `logchef auth` sign-in or an API token with `alerts:read`. |
-| `logchef alerts test\|backtest\|create\|update\|pause\|resume\|resolve\|delete` | Test or backtest an unsaved rule (`-f <file\|->`, missing `source_id` from `-S`; `backtest` takes `--range 1h\|6h\|24h\|7d` or `--from`/`--to`/`--end` and `--frequency`, up to 120 evaluations, saves nothing). Create, patch, pause, resume, resolve, or delete rules by ID (CLI newer than 0.5.0; needs an API token with `alerts:write`). `create` and `update` reject unknown keys and support `--dry-run`; `create` creates rules paused when `is_active` is omitted and checks for duplicate names (`--if-not-exists`, `--allow-duplicate`); `delete` requires `--yes` when non-interactive. See "Alert rules" below. |
+| `logchef alerts test\|backtest\|create\|update\|pause\|resume\|resolve\|delete` | Test or backtest an unsaved rule (`-f <file\|->`, missing `source_id` from `-S`; `backtest` takes `--range 1h\|6h\|24h\|7d` or `--from`/`--to`/`--end` and `--frequency`, up to 120 evaluations, saves nothing). Create, patch, pause, or resume inside-only rules with either a temporary OAuth write grant (`logchef auth --allow-writes alerts`) or an API token with `alerts:write`; attaching outside destinations (webhooks, Slack, PagerDuty, Alertmanager, external email), deleting, and resolving rules require an API token with `alerts:write`. `create` and `update` reject unknown keys and support `--dry-run`; `create` creates rules paused when `is_active` is omitted and checks for duplicate names (`--if-not-exists`, `--allow-duplicate`); `delete` requires `--yes` when non-interactive. See "Alert rules" below. |
 | `logchef silences list\|create\|update\|delete` | List a source's silences (`-S <src>`), or create, replace (`update <id>`), and delete (`delete <id> [--yes]`) silences from a JSON file or stdin (`-f <file\|->`). Unknown keys are refused. Writes need an API token with `alerts:write` (CLI newer than 0.5.0). |
 | `logchef destinations list` | Notification destinations you may put on a rule (id for `destination_ids`, name, type, scope, team, active). A sign-in never sees recipients, URLs or keys. Read-only. |
 | `logchef dashboards list` | Dashboards you can see (yours, and those with a panel on your teams): id, name, panel and tab counts, panel kinds, editable, last change. No panels. Read-only. |
 | `logchef audit list` | Audit events (who changed configuration, signed in or exported data), newest first. Filters: `--since`/`--until` (`24h` or RFC 3339; default the last 7 days), `--action source.update` or `--action source.` for a resource, `--actor <user id>`, `--target source:7`, `--outcome failure`, `--limit` (default 100; pages for you). `--output table\|json\|jsonl`. Global admins only, with an API token that has `audit:read`; a `logchef auth` sign-in cannot read it. Read-only. |
 | `logchef advisor <source>` | Schema advice for a ClickHouse source: indexes, materialized columns, types, codecs, keys, each with evidence, gain, cost and the DDL to copy. `<source>` is an id, a name or `database.table`. `--refresh` analyzes first (reads system tables and a budgeted sample; `--window-days 7..90`, default 30). `--ddl` prints only the statements of findings that are not dismissed. `--output json` for the raw response, dismissed findings included. Global admins only, with an API token that has `sources:read`; a `logchef auth` sign-in cannot reach it. Logchef never runs the DDL. |
 | `logchef reports list` / `runs <id>` / `run <id>` | Scheduled email reports. `list` shows id, source, schedule with its timezone, next run (UTC), last run status and owner; `--scope mine\|received\|all` (`all` for global admins). `runs <id>` shows the run history, newest first, with status, reason code and panel and delivery counts (`--limit`, default 20, at most 100). `run <id>` sends the report to you now, `--all` to every recipient; it starts in the background, so follow it with `runs`. `--output json` on `list` and `runs`. `runs` and `run` are for the owner or a global admin. Needs an API token with `reports:read` (`reports:write` for `run`); a `logchef auth` sign-in cannot reach reports. The CLI does not create or edit reports. |
-| `logchef doctor` | Diagnose config, auth, the read scopes a sign-in lacks, server reachability, CLI and server versions, and default team/source — each problem with a `→` fix hint. `--json` for scripts. A 403 that names a missing scope on a `logchef auth` sign-in means the sign-in predates that scope: run `logchef auth` again. |
+| `logchef doctor` | Diagnose config, auth, active/expired OAuth write access, the read scopes a sign-in lacks, server reachability, CLI and server versions, and default team/source — each problem with a `→` fix hint. `--json` for scripts. A 403 that names a missing scope on a `logchef auth` sign-in means the sign-in predates that scope: run `logchef auth` again (or `logchef auth --allow-writes alerts` when a temporary write grant has expired). |
 | `logchef config …` | Contexts + defaults (team, source, limit, since, timezone, timeout). |
 | `logchef skills get core [--full]` | Print this skill, version-matched to the binary. |
 | `logchef skills install [core\|setup]` | Install or refresh the bundled skills in `~/.claude/skills` and `~/.agents/skills`. `--agent claude\|agents`, `--project` for the current directory, `--dir <path>`, `--dry-run` to preview. Leaves folders it did not create alone unless `--force`. Rerun after upgrading the CLI. |
@@ -212,10 +212,16 @@ Worked end-to-end examples for both backends: `references/investigation.md`.
 Write a rule as the JSON body of `POST /api/v1/alerts`, check it with
 `alerts test`, then `alerts backtest`, dry-run it with
 `alerts create -f rule.json -S <src> --dry-run`, and save it with
-`alerts create -f rule.json -S <src>`. Rule and silence writes need an API
-token with `alerts:write` (`--token` or `LOGCHEF_AUTH_TOKEN`) and a CLI newer
-than 0.5.0; a `logchef auth` sign-in runs read commands (`list`, `get`,
-`history`, `instances`, `test`, `backtest`) only. Creating a rule without
+`alerts create -f rule.json -S <src>`. Creating or updating inside-only rules
+(`create`, `update`, `pause`, `resume`) works with either a temporary OAuth
+write grant (`logchef auth --allow-writes alerts`, expires in 24h by default,
+revocable in Settings > Connected apps) or an API token with `alerts:write`
+(`--token` or `LOGCHEF_AUTH_TOKEN`). Under an OAuth grant, attaching an outside
+destination (webhook, Slack, PagerDuty, Alertmanager, or external email) or
+editing a rule already attached to one returns `403 outbound_approval_required`,
+and silences, deletes, and resolves remain API-token-only. Read commands
+(`list`, `get`, `history`, `instances`, `test`, `backtest`) work with a
+standard read-only `logchef auth` sign-in. Creating a rule without
 `is_active` creates it paused — enable it with `logchef alerts resume <id>`.
 `alerts pause <id>` stops evaluation, but already-firing groups stay open with
 no resolved notice until `logchef alerts resolve <id>`. Unknown keys in a rule

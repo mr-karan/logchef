@@ -53,13 +53,16 @@ func OAuthConsentFields(r *models.OAuthAuthRequest, resourceKind string, grantID
 }
 
 // OAuthGrantFields records a grant: its user, client, resource kind (api or
-// mcp) and scopes. A grant holds no credential; its tokens live elsewhere.
+// mcp), read scopes, and temporary write scopes/expiry. A grant holds no
+// credential; its tokens live elsewhere.
 func OAuthGrantFields(g *models.OAuthGrant, resourceKind string) *Fields {
 	return NewFields().
 		Set("user_id", g.UserID).
 		Set("client_id", g.ClientID).
 		Set("resource", resourceKind).
 		Set("scopes", g.Scopes).
+		Set("write_scopes", g.WriteScopes).
+		Set("write_expires_at", g.WriteExpiresAt).
 		Set("offline_access", g.OfflineAccess)
 }
 

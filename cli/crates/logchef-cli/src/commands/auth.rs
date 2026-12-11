@@ -34,6 +34,11 @@ pub struct AuthArgs {
     /// Print the sign-in URL to stderr and do not open a browser.
     #[arg(long)]
     no_browser: bool,
+
+    /// Request temporary write access for named areas (e.g. --allow-writes alerts).
+    /// Every write box starts unchecked on the browser consent screen.
+    #[arg(long = "allow-writes", value_name = "AREAS", value_delimiter = ',')]
+    allow_writes: Vec<String>,
 }
 
 #[derive(Subcommand)]
@@ -44,6 +49,10 @@ enum AuthCmd {
 }
 
 pub async fn run(args: AuthArgs, global: GlobalArgs) -> Result<()> {
+    if !args.allow_writes.is_empty() && (args.command.is_some() || args.logout || args.status) {
+        anyhow::bail!("--allow-writes applies only to signing in; drop it or the other option");
+    }
+
     let config = Config::load().context("Failed to load config")?;
 
     if let Some(AuthCmd::Current) = args.command {
@@ -59,7 +68,8 @@ pub async fn run(args: AuthArgs, global: GlobalArgs) -> Result<()> {
     }
 
     let open_browser = !args.no_browser && ui::interactive();
-    login(&config, global, open_browser).await
+    let write_scopes = auth::resolve_write_areas(&args.allow_writes)?;
+    login(&config, global, open_browser, write_scopes).await
 }
 
 fn current(config: &Config, global: &GlobalArgs) -> Result<()> {
@@ -211,6 +221,9 @@ async fn status(config: &Config, global: &GlobalArgs) -> Result<()> {
                 None => println!("Method:   {}", method),
             }
             println!("Scopes:   {}", auth.scopes.join(" "));
+            if auth.method == "oauth" {
+                print_oauth_write_status(auth);
+            }
             match auth.expires_at {
                 Some(ts) => println!(
                     "Expires:  {}{}",
@@ -234,7 +247,12 @@ async fn status(config: &Config, global: &GlobalArgs) -> Result<()> {
     Ok(())
 }
 
-async fn login(config: &Config, global: GlobalArgs, open_browser: bool) -> Result<()> {
+async fn login(
+    config: &Config,
+    global: GlobalArgs,
+    open_browser: bool,
+    write_scopes: Vec<String>,
+) -> Result<()> {
     let server_url = get_server_url(config, &global)?;
     let server_url = server_url.trim_end_matches('/').to_string();
 
@@ -271,6 +289,7 @@ async fn login(config: &Config, global: GlobalArgs, open_browser: bool) -> Resul
         LoginOptions {
             open_browser,
             limits: CallbackLimits::default(),
+            write_scopes: write_scopes.clone(),
         },
     )
     .await?;
@@ -325,15 +344,63 @@ async fn login(config: &Config, global: GlobalArgs, open_browser: bool) -> Resul
         ..global
     };
     let client = session::client_for(&resolved, &no_override, resolved.ctx.timeout_secs)?;
-    match client.get_current_user().await {
-        Ok(user) => eprintln!(
-            "\nAuthenticated as {} (context: '{}')",
-            user.email, ctx_name
-        ),
+    match client.get_me().await {
+        Ok(me) => {
+            eprintln!(
+                "\nAuthenticated as {} (context: '{}')",
+                me.user.email, ctx_name
+            );
+            if let Some(auth) = &me.auth
+                && auth.method == "oauth"
+            {
+                if !auth.write_scopes.is_empty() {
+                    let exp = auth
+                        .write_expires_at
+                        .map(|ts| {
+                            format!(
+                                " (expires {})",
+                                ts.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+                            )
+                        })
+                        .unwrap_or_default();
+                    eprintln!("Write access: {}{}", auth.write_scopes.join(", "), exp);
+                } else if !write_scopes.is_empty() {
+                    eprintln!("Write access: none (approved as read-only)");
+                }
+            }
+        }
         Err(_) => eprintln!("\nAuthenticated (context: '{}')", ctx_name),
     }
 
     Ok(())
+}
+
+fn print_oauth_write_status(auth: &logchef_core::api::MeAuth) {
+    if !auth.write_scopes.is_empty() {
+        let exp = auth
+            .write_expires_at
+            .map(|ts| {
+                format!(
+                    " (expires {})",
+                    ts.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+                )
+            })
+            .unwrap_or_default();
+        println!("Writes:   {}{}", auth.write_scopes.join(" "), exp);
+    } else if !auth.expired_write_scopes.is_empty() {
+        let areas: Vec<&str> = auth
+            .expired_write_scopes
+            .iter()
+            .map(|s| auth::write_area_for_scope(s).unwrap_or(s.as_str()))
+            .collect();
+        println!(
+            "Writes:   expired ({}) — run `logchef auth --allow-writes {}`",
+            auth.expired_write_scopes.join(" "),
+            areas.join(",")
+        );
+    } else {
+        println!("Writes:   none (read-only)");
+    }
 }
 
 fn resolve_context_name(config: &Config, global: &GlobalArgs) -> Result<String> {

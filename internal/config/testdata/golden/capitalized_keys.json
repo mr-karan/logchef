@@ -63,6 +63,8 @@
     },
     "OAuth": {
       "Enabled": false,
+      "AllowWrites": true,
+      "WriteGrantTTL": 86400000000000,
       "Clients": null,
       "MCPAllowedOrigins": null
     }

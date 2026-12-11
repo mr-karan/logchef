@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -37,6 +38,7 @@ func RunOAuth(t *testing.T, open Opener) {
 	t.Run("RevokeReturnsTheGrant", func(t *testing.T) { o.testRevokeReturnsTheGrant(t, ctx, open) })
 	t.Run("AccessTokenAuthentication", func(t *testing.T) { o.testAccessToken(t, ctx, open) })
 	t.Run("GrantRevocation", func(t *testing.T) { o.testRevocation(t, ctx, open) })
+	t.Run("WriteGrantScopesAndRevocation", func(t *testing.T) { o.testWriteGrantScopesAndRevocation(t, ctx, open) })
 	t.Run("CleanupKeepsLiveRefreshFamilies", func(t *testing.T) { o.testCleanup(t, ctx, open) })
 	t.Run("RestartPersistence", func(t *testing.T) { o.testRestart(t, ctx, open) })
 	t.Run("ReplayHandlingRejectedInsideTx", func(t *testing.T) { o.testRootOnly(t, ctx, open) })
@@ -101,7 +103,7 @@ func (o *oauthFixture) authRequest(t *testing.T, ctx context.Context, s store.St
 func (o *oauthFixture) approvedCode(t *testing.T, ctx context.Context, s store.StoreOps, user *models.User, codeExpiresAt time.Time) (*models.OAuthGrant, models.OAuthSecretHash) {
 	t.Helper()
 	id := o.authRequest(t, ctx, s, o.base.Add(10*time.Minute))
-	grant, err := s.ApproveOAuthAuthRequest(ctx, id, user.ID, o.base)
+	grant, err := s.ApproveOAuthAuthRequest(ctx, id, user.ID, models.OAuthGrantApproval{}, o.base)
 	if err != nil {
 		t.Fatalf("ApproveOAuthAuthRequest: %v", err)
 	}
@@ -240,7 +242,7 @@ func (o *oauthFixture) testAuthRequestApproval(t *testing.T, ctx context.Context
 	if err != nil || pending.DecidedAt != nil || pending.UserID != nil || len(pending.Scopes) != 2 || !pending.OfflineAccess {
 		t.Fatalf("pending request = %+v / %v", pending, err)
 	}
-	grant, err := s.ApproveOAuthAuthRequest(ctx, id, user.ID, o.base)
+	grant, err := s.ApproveOAuthAuthRequest(ctx, id, user.ID, models.OAuthGrantApproval{}, o.base)
 	if err != nil {
 		t.Fatalf("approve: %v", err)
 	}
@@ -248,7 +250,7 @@ func (o *oauthFixture) testAuthRequestApproval(t *testing.T, ctx context.Context
 		t.Fatalf("grant = %+v", grant)
 	}
 	// The first decision binds the user; a second one is rejected.
-	if _, err := s.ApproveOAuthAuthRequest(ctx, id, other.ID, o.base); !errors.Is(err, models.ErrNotFound) {
+	if _, err := s.ApproveOAuthAuthRequest(ctx, id, other.ID, models.OAuthGrantApproval{}, o.base); !errors.Is(err, models.ErrNotFound) {
 		t.Fatalf("second approve err = %v, want ErrNotFound", err)
 	}
 	if err := s.DenyOAuthAuthRequest(ctx, id, other.ID, o.base); !errors.Is(err, models.ErrNotFound) {
@@ -268,7 +270,7 @@ func (o *oauthFixture) testAuthCodeAttachment(t *testing.T, ctx context.Context,
 	if err := s.SaveOAuthAuthCode(ctx, id, o.hash(o.name("code")), o.base.Add(time.Minute)); !errors.Is(err, models.ErrNotFound) {
 		t.Fatalf("code on undecided request err = %v, want ErrNotFound", err)
 	}
-	if _, err := s.ApproveOAuthAuthRequest(ctx, id, user.ID, o.base); err != nil {
+	if _, err := s.ApproveOAuthAuthRequest(ctx, id, user.ID, models.OAuthGrantApproval{}, o.base); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	code := o.hash(o.name("code"))
@@ -293,7 +295,7 @@ func (o *oauthFixture) testAuthRequestDenial(t *testing.T, ctx context.Context, 
 	}
 
 	expired := o.authRequest(t, ctx, s, o.base.Add(time.Minute))
-	if _, err := s.ApproveOAuthAuthRequest(ctx, expired, user.ID, o.base.Add(time.Minute)); !errors.Is(err, models.ErrNotFound) {
+	if _, err := s.ApproveOAuthAuthRequest(ctx, expired, user.ID, models.OAuthGrantApproval{}, o.base.Add(time.Minute)); !errors.Is(err, models.ErrNotFound) {
 		t.Fatalf("approve expired err = %v, want ErrNotFound", err)
 	}
 	if _, err := s.GetOAuthAuthRequest(ctx, "missing"); !errors.Is(err, models.ErrNotFound) {
@@ -596,7 +598,7 @@ func (o *oauthFixture) testRootOnly(t *testing.T, ctx context.Context, open Open
 			t.Errorf("CheckRefreshToken inside WithTx succeeded")
 		}
 		// Other OAuth writes join the caller's transaction.
-		_, err := tx.ApproveOAuthAuthRequest(ctx, o.authRequest(t, ctx, tx, o.base.Add(time.Minute)), user.ID, o.base)
+		_, err := tx.ApproveOAuthAuthRequest(ctx, o.authRequest(t, ctx, tx, o.base.Add(time.Minute)), user.ID, models.OAuthGrantApproval{}, o.base)
 		return err
 	})
 	if err != nil {
@@ -687,5 +689,138 @@ func (o *oauthFixture) testRevokeReturnsTheGrant(t *testing.T, ctx context.Conte
 	}
 	if got, err := s.RevokeGrantByToken(ctx, o.hash("never-issued"), webClient, o.base); err != nil || got != nil {
 		t.Fatalf("RevokeGrantByToken(unknown) = %+v / %v, want nil", got, err)
+	}
+}
+
+// testWriteGrantScopesAndRevocation verifies temporary write_scopes and
+// write_expires_at persistence across create, authenticate, refresh, list, and
+// write-only revocation (which keeps the grant and its read scopes alive).
+func (o *oauthFixture) testWriteGrantScopesAndRevocation(t *testing.T, ctx context.Context, open Opener) {
+	s := open(t)
+	user := o.user(t, ctx, s)
+	other := o.user(t, ctx, s)
+
+	grant := o.testWriteGrantLifecycle(t, ctx, s, user, other)
+	o.testWriteGrantPartialConsent(t, ctx, s, user)
+
+	// Revoked grant returns ErrNotFound from RevokeGrantWrites.
+	if _, err := s.RevokeGrant(ctx, grant.ID, user.ID, o.base); err != nil {
+		t.Fatalf("RevokeGrant: %v", err)
+	}
+	if _, _, err := s.RevokeGrantWrites(ctx, grant.ID, user.ID); !errors.Is(err, models.ErrNotFound) {
+		t.Fatalf("RevokeGrantWrites(revoked) err = %v, want ErrNotFound", err)
+	}
+}
+
+func assertGrantWrites(t *testing.T, label string, grant *models.OAuthGrant, wantReads, wantWrites []models.TokenScope, wantExp *time.Time) {
+	t.Helper()
+	if !slices.Equal(grant.Scopes, wantReads) {
+		t.Fatalf("%s scopes = %v, want %v", label, grant.Scopes, wantReads)
+	}
+	if !slices.Equal(grant.WriteScopes, wantWrites) {
+		t.Fatalf("%s write_scopes = %v, want %v", label, grant.WriteScopes, wantWrites)
+	}
+	if wantExp == nil {
+		if grant.WriteExpiresAt != nil {
+			t.Fatalf("%s write_expires_at = %v, want nil", label, grant.WriteExpiresAt)
+		}
+		return
+	}
+	if grant.WriteExpiresAt == nil || !grant.WriteExpiresAt.Equal(*wantExp) {
+		t.Fatalf("%s write_expires_at = %v, want %v", label, grant.WriteExpiresAt, *wantExp)
+	}
+}
+
+func (o *oauthFixture) createWriteAuthRequest(t *testing.T, ctx context.Context, s store.Store, prefix string, offline bool) models.OAuthAuthRequestID {
+	t.Helper()
+	reqID := models.OAuthAuthRequestID(o.name(prefix))
+	if err := s.CreateOAuthAuthRequest(ctx, &models.OAuthAuthRequest{
+		ID:            reqID,
+		ClientID:      cliClient,
+		RedirectURI:   "http://127.0.0.1:54321/callback",
+		Resource:      apiResource,
+		Scopes:        []models.TokenScope{models.TokenScopeAlertsRead, models.TokenScopeAlertsWrite},
+		OfflineAccess: offline,
+		CodeChallenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+		State:         prefix + "-state",
+		ExpiresAt:     o.base.Add(10 * time.Minute),
+		CreatedAt:     o.base,
+	}); err != nil {
+		t.Fatalf("CreateOAuthAuthRequest(%s): %v", prefix, err)
+	}
+	return reqID
+}
+
+func (o *oauthFixture) testWriteGrantLifecycle(t *testing.T, ctx context.Context, s store.Store, user, other *models.User) *models.OAuthGrant {
+	t.Helper()
+	reads := []models.TokenScope{models.TokenScopeAlertsRead}
+	writes := []models.TokenScope{models.TokenScopeAlertsWrite}
+	writeExp := o.base.Add(24 * time.Hour)
+
+	reqID := o.createWriteAuthRequest(t, ctx, s, "req-write", true)
+	grant, err := s.ApproveOAuthAuthRequest(ctx, reqID, user.ID, models.OAuthGrantApproval{
+		ReadScopes:     reads,
+		WriteScopes:    writes,
+		WriteExpiresAt: &writeExp,
+	}, o.base)
+	if err != nil {
+		t.Fatalf("ApproveOAuthAuthRequest: %v", err)
+	}
+	assertGrantWrites(t, "approved grant", grant, reads, writes, &writeExp)
+
+	// Authenticate, list, and refresh all carry the stored write scopes and expiry.
+	access, refresh := o.tokens(t, ctx, s, grant.ID, o.base.Add(time.Hour))
+	authGrant, _, err := s.AuthenticateOAuthAccessToken(ctx, access, apiResource, o.base)
+	if err != nil {
+		t.Fatalf("AuthenticateOAuthAccessToken: %v", err)
+	}
+	assertGrantWrites(t, "authenticated grant", authGrant, reads, writes, &writeExp)
+
+	grants, err := s.ListGrantsForUser(ctx, user.ID)
+	if err != nil || len(grants) != 1 {
+		t.Fatalf("ListGrantsForUser = %+v / %v", grants, err)
+	}
+	assertGrantWrites(t, "listed grant", grants[0], reads, writes, &writeExp)
+
+	out, err := s.CheckRefreshToken(ctx, refresh, o.base)
+	if err != nil || out.Kind != models.RefreshOK {
+		t.Fatalf("CheckRefreshToken = %+v / %v", out, err)
+	}
+	assertGrantWrites(t, "refresh grant", &out.Grant, reads, writes, &writeExp)
+
+	// Other user cannot revoke writes; owner revokes writes while keeping reads.
+	if _, _, err := s.RevokeGrantWrites(ctx, grant.ID, other.ID); !errors.Is(err, models.ErrNotFound) {
+		t.Fatalf("RevokeGrantWrites(other user) err = %v, want ErrNotFound", err)
+	}
+	before, after, err := s.RevokeGrantWrites(ctx, grant.ID, user.ID)
+	if err != nil {
+		t.Fatalf("RevokeGrantWrites: %v", err)
+	}
+	assertGrantWrites(t, "before write revoke", before, reads, writes, &writeExp)
+	assertGrantWrites(t, "after write revoke", after, reads, nil, nil)
+
+	authAfter, _, err := s.AuthenticateOAuthAccessToken(ctx, access, apiResource, o.base)
+	if err != nil {
+		t.Fatalf("AuthenticateOAuthAccessToken after write revoke: %v", err)
+	}
+	assertGrantWrites(t, "authenticated after write revoke", authAfter, reads, nil, nil)
+	return grant
+}
+
+func (o *oauthFixture) testWriteGrantPartialConsent(t *testing.T, ctx context.Context, s store.Store, user *models.User) {
+	t.Helper()
+	reads := []models.TokenScope{models.TokenScopeAlertsRead}
+	partialID := o.createWriteAuthRequest(t, ctx, s, "req-partial", false)
+	partialGrant, err := s.ApproveOAuthAuthRequest(ctx, partialID, user.ID, models.OAuthGrantApproval{
+		ReadScopes: reads,
+	}, o.base)
+	if err != nil {
+		t.Fatalf("ApproveOAuthAuthRequest(partial): %v", err)
+	}
+	assertGrantWrites(t, "partial grant", partialGrant, reads, nil, nil)
+
+	decidedReq, err := s.GetOAuthAuthRequest(ctx, partialID)
+	if err != nil || !slices.Equal(decidedReq.Scopes, reads) {
+		t.Fatalf("decided partial auth request scopes = %v / %v, want %v", decidedReq.Scopes, err, reads)
 	}
 }

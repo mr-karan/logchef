@@ -182,6 +182,7 @@ func (s *Server) finishQueryRun(run *queryRun, out queryOutcome) {
 	var rec queryRecord
 	if run.actor != nil {
 		ev := run.event(out, durationMs, reason)
+		s.attachOAuthClientDetail(ev.Actor, &ev.Detail)
 		rec.event = &ev
 	}
 	// A cancelled query stays in the history: the user ran it.

@@ -68,7 +68,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, "The authorization request repeats client_id or redirect_uri.")
 		return
 	}
-	c, ok := s.clients[models.OAuthClientID(form.Get("client_id"))]
+	c, ok := s.clientByID(models.OAuthClientID(form.Get("client_id")))
 	if !ok {
 		s.errorPage(w, "The application that sent you here is not registered with this Logchef instance.")
 		return
@@ -101,7 +101,8 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	case form.Get("resource") != c.resource:
 		fail("invalid_target", "resource must be "+c.resource)
 	default:
-		if _, _, err := parseScopes(strings.Fields(form.Get("scope"))); err != nil {
+		allowWrites := s.WriteAllowedForClient(r.Context(), c.info.ID)
+		if _, _, _, err := parseScopes(strings.Fields(form.Get("scope")), allowWrites); err != nil {
 			fail("invalid_scope", err.Error())
 			return
 		}
@@ -143,7 +144,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		s.writeTokenError(w, http.StatusBadRequest, "unsupported_grant_type", "grant_type must be authorization_code or refresh_token")
 		return
 	}
-	c, ok := s.clients[models.OAuthClientID(form.Get("client_id"))]
+	c, ok := s.clientByID(models.OAuthClientID(form.Get("client_id")))
 	if !ok {
 		s.writeTokenError(w, http.StatusUnauthorized, "invalid_client", "unknown client")
 		return
@@ -179,7 +180,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 		s.writeTokenError(w, http.StatusUnauthorized, "invalid_client", "only public clients are supported")
 		return
 	}
-	if _, ok := s.clients[models.OAuthClientID(r.PostForm.Get("client_id"))]; !ok {
+	if _, ok := s.clientByID(models.OAuthClientID(r.PostForm.Get("client_id"))); !ok {
 		s.writeTokenError(w, http.StatusUnauthorized, "invalid_client", "unknown client")
 		return
 	}

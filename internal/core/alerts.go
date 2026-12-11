@@ -240,6 +240,16 @@ func buildNewAlert(ctx context.Context, db store.StoreOps, ds *datasource.Servic
 func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, sourceID models.SourceID, user *models.User, req *models.CreateAlertRequest,
 	record func(tx store.StoreOps, created *models.Alert) error,
 ) (*models.Alert, error) {
+	return CreateAlertForPrincipal(ctx, db, ds, log, sourceID, access.SessionPrincipal(user), req, record)
+}
+
+// CreateAlertForPrincipal creates a new alert rule on behalf of principal p.
+// For OAuth grants (AuthOAuth), attaching any outside destination is refused
+// with ErrOutboundApprovalRequired (RFC 0012 S3).
+func CreateAlertForPrincipal(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, sourceID models.SourceID, p access.Principal, req *models.CreateAlertRequest,
+	record func(tx store.StoreOps, created *models.Alert) error,
+) (*models.Alert, error) {
+	user := p.User
 	alert, err := buildNewAlert(ctx, db, ds, sourceID, user, req)
 	if err != nil {
 		return nil, err
@@ -249,6 +259,11 @@ func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 		ids, err := resolveAlertDestinations(ctx, tx, user, req.DestinationIDs, nil)
 		if err != nil {
 			return err
+		}
+		if p.Method == access.AuthOAuth {
+			if err := CheckAlertDestinationsOutbound(ctx, tx, ids); err != nil {
+				return err
+			}
 		}
 		if err := tx.CreateAlert(ctx, alert); err != nil {
 			return err
@@ -265,7 +280,7 @@ func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 		return record(tx, alert)
 	}))
 	if err != nil {
-		if errors.Is(err, ErrInvalidAlertConfiguration) || errors.Is(err, ErrDestinationForbidden) {
+		if errors.Is(err, ErrInvalidAlertConfiguration) || errors.Is(err, ErrDestinationForbidden) || errors.Is(err, ErrOutboundApprovalRequired) {
 			return nil, err
 		}
 		log.Error("failed to create alert", "source_id", sourceID, "error", err)
@@ -278,6 +293,13 @@ func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 // PreviewCreateAlert validates and normalizes a new alert rule, including
 // destination resolution and permissions, without writing anything to the store.
 func PreviewCreateAlert(ctx context.Context, db store.StoreOps, ds *datasource.Service, log *slog.Logger, sourceID models.SourceID, user *models.User, req *models.CreateAlertRequest) (*models.Alert, error) {
+	return PreviewCreateAlertForPrincipal(ctx, db, ds, log, sourceID, access.SessionPrincipal(user), req)
+}
+
+// PreviewCreateAlertForPrincipal validates a new alert rule on behalf of p,
+// applying the same OAuth outbound destination check as CreateAlertForPrincipal.
+func PreviewCreateAlertForPrincipal(ctx context.Context, db store.StoreOps, ds *datasource.Service, log *slog.Logger, sourceID models.SourceID, p access.Principal, req *models.CreateAlertRequest) (*models.Alert, error) {
+	user := p.User
 	alert, err := buildNewAlert(ctx, db, ds, sourceID, user, req)
 	if err != nil {
 		return nil, err
@@ -289,6 +311,11 @@ func PreviewCreateAlert(ctx context.Context, db store.StoreOps, ds *datasource.S
 		}
 		log.Error("failed to preview alert creation", "source_id", sourceID, "error", err)
 		return nil, fmt.Errorf("failed to create alert: %w", err)
+	}
+	if p.Method == access.AuthOAuth {
+		if err := CheckAlertDestinationsOutbound(ctx, db, ids); err != nil {
+			return nil, err
+		}
 	}
 	alert.DestinationIDs = ids
 	return alert, nil
@@ -351,7 +378,17 @@ func prepareAlertUpdate(ctx context.Context, db store.StoreOps, ds *datasource.S
 func UpdateAlert(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, user *models.User, alertID models.AlertID, req *models.UpdateAlertRequest,
 	record func(tx store.StoreOps, before, after *models.Alert) error,
 ) (before, after *models.Alert, err error) {
-	existing, previous, groupByChanged, err := prepareAlertUpdate(ctx, db, ds, log, alertID, req)
+	return UpdateAlertForPrincipal(ctx, db, ds, log, access.SessionPrincipal(user), alertID, req, record)
+}
+
+// UpdateAlertForPrincipal updates an existing alert rule on behalf of p. For
+// OAuth grants (AuthOAuth), editing a rule currently attached to an outside
+// destination or attaching a new outside destination returns
+// ErrOutboundApprovalRequired (RFC 0012 S3).
+func UpdateAlertForPrincipal(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, p access.Principal, alertID models.AlertID, req *models.UpdateAlertRequest,
+	record func(tx store.StoreOps, before, after *models.Alert) error,
+) (before, after *models.Alert, err error) {
+	existing, _, groupByChanged, err := prepareAlertUpdate(ctx, db, ds, log, alertID, req)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -359,7 +396,7 @@ func UpdateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 	enqueued := 0
 	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		var err error
-		if before, enqueued, err = writeAlertUpdate(ctx, tx, log, user, existing, previous.DestinationIDs, req.DestinationIDs, groupByChanged); err != nil {
+		if before, enqueued, err = writeAlertUpdate(ctx, tx, log, p, existing, req.DestinationIDs, groupByChanged); err != nil {
 			return err
 		}
 		after, err = tx.GetAlert(ctx, alertID)
@@ -371,7 +408,7 @@ func UpdateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 		return record(tx, before, after)
 	}))
 	if err != nil {
-		if errors.Is(err, ErrInvalidAlertConfiguration) || errors.Is(err, ErrDestinationForbidden) {
+		if errors.Is(err, ErrInvalidAlertConfiguration) || errors.Is(err, ErrDestinationForbidden) || errors.Is(err, ErrOutboundApprovalRequired) {
 			return nil, nil, err
 		}
 		if models.IsNotFound(err) {
@@ -394,18 +431,34 @@ func UpdateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 // destination resolution and permissions, without modifying the alert,
 // destinations, jobs, episodes, or notification queue.
 func PreviewUpdateAlert(ctx context.Context, db store.StoreOps, ds *datasource.Service, log *slog.Logger, user *models.User, alertID models.AlertID, req *models.UpdateAlertRequest) (*models.Alert, bool, error) {
+	return PreviewUpdateAlertForPrincipal(ctx, db, ds, log, access.SessionPrincipal(user), alertID, req)
+}
+
+// PreviewUpdateAlertForPrincipal validates an alert update on behalf of p,
+// applying the same OAuth outbound destination checks as UpdateAlertForPrincipal.
+func PreviewUpdateAlertForPrincipal(ctx context.Context, db store.StoreOps, ds *datasource.Service, log *slog.Logger, p access.Principal, alertID models.AlertID, req *models.UpdateAlertRequest) (*models.Alert, bool, error) {
 	existing, previous, groupByChanged, err := prepareAlertUpdate(ctx, db, ds, log, alertID, req)
 	if err != nil {
 		return nil, false, err
 	}
+	if p.Method == access.AuthOAuth {
+		if err := CheckAlertDestinationsOutbound(ctx, db, previous.DestinationIDs); err != nil {
+			return nil, false, err
+		}
+	}
 	if req.DestinationIDs != nil {
-		ids, err := resolveAlertDestinations(ctx, db, user, *req.DestinationIDs, previous.DestinationIDs)
+		ids, err := resolveAlertDestinations(ctx, db, p.User, *req.DestinationIDs, previous.DestinationIDs)
 		if err != nil {
 			if errors.Is(err, ErrInvalidAlertConfiguration) || errors.Is(err, ErrDestinationForbidden) {
 				return nil, false, err
 			}
 			log.Error("failed to preview alert update", "alert_id", alertID, "error", err)
 			return nil, false, fmt.Errorf("failed to update alert: %w", err)
+		}
+		if p.Method == access.AuthOAuth {
+			if err := CheckAlertDestinationsOutbound(ctx, db, ids); err != nil {
+				return nil, false, err
+			}
 		}
 		existing.DestinationIDs = ids
 	}
@@ -523,13 +576,31 @@ func applyMetadataUpdates(alert *models.Alert, req *models.UpdateAlertRequest) {
 // the name, severity or labels resolves the open episodes' alerts under the
 // old labels in Alertmanager. Both run before requested destinations replace
 // the rule's, so a resolve reaches the destinations that its firing reached.
-func writeAlertUpdate(ctx context.Context, tx store.StoreOps, log *slog.Logger, user *models.User, alert *models.Alert, current []models.DestinationID, requested *[]models.DestinationID, groupByChanged bool) (*models.Alert, int, error) {
+func writeAlertUpdate(ctx context.Context, tx store.StoreOps, log *slog.Logger, p access.Principal, alert *models.Alert, requested *[]models.DestinationID, groupByChanged bool) (*models.Alert, int, error) {
 	if err := jobs.Upsert(ctx, tx, alerts.EvaluationJob(alert)); err != nil {
 		return nil, 0, err
 	}
 	before, err := tx.GetAlertForUpdate(ctx, alert.ID)
 	if err != nil {
 		return nil, 0, err
+	}
+	// Enforce OAuth outbound guard under the row lock before any mutation.
+	var resolvedIDs []models.DestinationID
+	if p.Method == access.AuthOAuth {
+		if err := CheckAlertDestinationsOutbound(ctx, tx, before.DestinationIDs); err != nil {
+			return nil, 0, err
+		}
+	}
+	if requested != nil {
+		resolvedIDs, err = resolveAlertDestinations(ctx, tx, p.User, *requested, before.DestinationIDs)
+		if err != nil {
+			return nil, 0, err
+		}
+		if p.Method == access.AuthOAuth {
+			if err := CheckAlertDestinationsOutbound(ctx, tx, resolvedIDs); err != nil {
+				return nil, 0, err
+			}
+		}
 	}
 	if err := tx.UpdateAlert(ctx, alert); err != nil {
 		return nil, 0, err
@@ -546,11 +617,7 @@ func writeAlertUpdate(ctx context.Context, tx store.StoreOps, log *slog.Logger, 
 		}
 	}
 	if requested != nil {
-		ids, err := resolveAlertDestinations(ctx, tx, user, *requested, current)
-		if err != nil {
-			return nil, 0, err
-		}
-		if err := tx.SetAlertDestinations(ctx, alert.ID, ids); err != nil {
+		if err := tx.SetAlertDestinations(ctx, alert.ID, resolvedIDs); err != nil {
 			return nil, 0, err
 		}
 	}

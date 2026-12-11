@@ -356,9 +356,26 @@ The user's browser goes to the UI host to sign in and approve. The CLI or agent 
 
 #### What users can do
 
-- Each agent connection shows in **Settings → Connected apps**, where the user can revoke it.
+- Each agent connection shows in **Settings → Connected apps**, where the user can revoke temporary write access (keeping reads alive) or revoke the entire app.
 - Access tokens last 10 minutes. Refresh tokens last 30 days.
-- OAuth tokens carry read scopes only. They cannot change data or reach admin routes, even for an admin user. They see only the teams the user belongs to.
+- OAuth sign-ins are read-only by default. Users can explicitly opt in to temporary write areas on the consent screen (currently `alerts:write` for inside-only alert rules via `logchef auth --allow-writes alerts`). Write access expires after `auth.oauth.write_grant_ttl` (default `24h`, max `72h`) and is checked on every request.
+- OAuth grants never receive global-admin bypasses, admin routes, silences, deletes, or outside notification destinations.
+
+#### Temporary write grant settings
+
+Static TOML config options under `[auth.oauth]`:
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `auth.oauth.allow_writes` | `true` | Immutable config floor for OAuth write grants. Set to `false` (`LOGCHEF_AUTH__OAUTH__ALLOW_WRITES=false`) to disable OAuth writes regardless of database settings. |
+| `auth.oauth.write_grant_ttl` | `24h` | Lifetime of temporary write access on an OAuth grant (maximum `72h`). |
+
+Global admins can also toggle two runtime switches in **Admin → System Settings → Authentication** (browser-session only):
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `oauth.writes_enabled` | `true` | Master kill switch for all OAuth step-up write grants. Turning it off causes `/oauth/authorize` to reject write scopes, hides write scopes from OAuth metadata documents, and strips write scopes from active tokens within seconds across replicas (fail-closed on settings read errors). |
+| `oauth.allow_dcr_writes` | `false` | Controls whether dynamically registered OAuth clients may request or exercise write scopes (Logchef has no dynamic client registration endpoint yet; dynamic clients remain read-only unless both switches are `true`). |
 
 #### Local development
 

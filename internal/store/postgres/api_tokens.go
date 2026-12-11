@@ -115,6 +115,9 @@ func apiTokenToModel(row sqlc.ApiToken) *models.APIToken {
 }
 
 func marshalTokenScopes(scopes []models.TokenScope) (string, error) {
+	if scopes == nil {
+		scopes = []models.TokenScope{}
+	}
 	b, err := json.Marshal(scopes)
 	if err != nil {
 		return "", fmt.Errorf("failed to encode token scopes: %w", err)

@@ -712,9 +712,10 @@ type OAuthStore interface {
 	CreateOAuthAuthRequest(ctx context.Context, req *models.OAuthAuthRequest) error
 	GetOAuthAuthRequest(ctx context.Context, id models.OAuthAuthRequestID) (*models.OAuthAuthRequest, error)
 	// ApproveOAuthAuthRequest records the first decision as an approval by
-	// userID and creates the grant. It returns models.ErrNotFound when the
-	// request is unknown, expired or already decided.
-	ApproveOAuthAuthRequest(ctx context.Context, id models.OAuthAuthRequestID, userID models.UserID, now time.Time) (*models.OAuthGrant, error)
+	// userID and creates the grant with the approved read and write scopes. It
+	// returns models.ErrNotFound when the request is unknown, expired or
+	// already decided.
+	ApproveOAuthAuthRequest(ctx context.Context, id models.OAuthAuthRequestID, userID models.UserID, approval models.OAuthGrantApproval, now time.Time) (*models.OAuthGrant, error)
 	// DenyOAuthAuthRequest records the first decision as a denial by userID.
 	// It returns models.ErrNotFound like ApproveOAuthAuthRequest.
 	DenyOAuthAuthRequest(ctx context.Context, id models.OAuthAuthRequestID, userID models.UserID, now time.Time) error
@@ -748,6 +749,10 @@ type OAuthStore interface {
 	// RevokeGrant revokes one of userID's active grants and returns it, or
 	// returns models.ErrNotFound.
 	RevokeGrant(ctx context.Context, id models.OAuthGrantID, userID models.UserID, now time.Time) (*models.OAuthGrant, error)
+	// RevokeGrantWrites clears temporary write_scopes and write_expires_at on
+	// one of userID's active grants while keeping the grant and its read scopes
+	// intact. Returns the grant before and after clearing, or models.ErrNotFound.
+	RevokeGrantWrites(ctx context.Context, id models.OAuthGrantID, userID models.UserID) (before, after *models.OAuthGrant, err error)
 	// RevokeGrantByToken revokes the client's grant that owns the access-token
 	// ID hash or refresh-token hash and returns it. An unknown token or a
 	// grant that is already revoked is not an error (RFC 7009 section 2.2)

@@ -368,14 +368,28 @@ func (s *Server) handleGetCurrentUser(c fiber.Ctx) error {
 		}
 	}
 
-	// OAuth callers see the access token's scopes, expiry and client.
+	// OAuth callers see the access token's scopes, temporary write scopes, expiry and client.
 	if token, ok := c.Locals("oauth_token").(*oauth.AccessToken); ok && token != nil {
-		response["auth"] = fiber.Map{
-			"method":     "oauth",
-			"scopes":     token.Principal.Scopes(),
-			"expires_at": token.ExpiresAt,
-			"client_id":  token.Principal.ClientID,
+		writeScopes := token.WriteScopes
+		if writeScopes == nil {
+			writeScopes = []models.TokenScope{}
 		}
+		expiredWrites := token.ExpiredWriteScopes
+		if expiredWrites == nil {
+			expiredWrites = []models.TokenScope{}
+		}
+		authInfo := fiber.Map{
+			"method":               "oauth",
+			"scopes":               token.Principal.Scopes(),
+			"write_scopes":         writeScopes,
+			"expired_write_scopes": expiredWrites,
+			"expires_at":           token.ExpiresAt,
+			"client_id":            token.Principal.ClientID,
+		}
+		if token.WriteExpiresAt != nil {
+			authInfo["write_expires_at"] = token.WriteExpiresAt
+		}
+		response["auth"] = authInfo
 	}
 
 	return SendSuccess(c, fiber.StatusOK, response)

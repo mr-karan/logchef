@@ -68,17 +68,31 @@ var (
 )
 
 // OAuthGrant is one user's consent for one client and one resource.
+// Scopes holds the grant's read scopes; WriteScopes and WriteExpiresAt hold
+// temporary step-up write scopes that expire independently of read access.
 type OAuthGrant struct {
-	ID            OAuthGrantID
-	UserID        UserID
-	ClientID      OAuthClientID
-	Resource      string
-	Scopes        []TokenScope
-	OfflineAccess bool
-	CreatedAt     time.Time
-	LastUsedAt    *time.Time
-	RevokedAt     *time.Time
-	RevokeReason  OAuthRevokeReason
+	ID             OAuthGrantID
+	UserID         UserID
+	ClientID       OAuthClientID
+	Resource       string
+	Scopes         []TokenScope
+	WriteScopes    []TokenScope
+	WriteExpiresAt *time.Time
+	OfflineAccess  bool
+	CreatedAt      time.Time
+	LastUsedAt     *time.Time
+	RevokedAt      *time.Time
+	RevokeReason   OAuthRevokeReason
+}
+
+// OAuthGrantApproval carries the scopes a user approved on the consent screen.
+// ReadScopes are stored in oauth_grants.scopes; WriteScopes and WriteExpiresAt
+// are stored separately so temporary writes expire independently of reads.
+// When ReadScopes is nil, the store uses the pending auth request's scopes.
+type OAuthGrantApproval struct {
+	ReadScopes     []TokenScope
+	WriteScopes    []TokenScope
+	WriteExpiresAt *time.Time
 }
 
 // OAuthAuthRequest is a pending or decided authorization-code request.

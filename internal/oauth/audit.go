@@ -30,7 +30,15 @@ func (s *Server) recordClientRevoke(ctx context.Context, grant *models.OAuthGran
 	}
 	req := audit.RequestFrom(ctx)
 	req.Status = http.StatusOK
-	s.recordRevoke(ctx, grant, actor, req)
+	detail := audit.NewFields().Set("cause", grant.RevokeReason)
+	info := s.ClientInfo(grant.ClientID)
+	if info.Name != "" {
+		detail.Set("client_name", info.Name)
+	}
+	if info.IsDynamic() {
+		detail.Set("client_kind", string(info.Kind))
+	}
+	s.recordRevoke(ctx, grant, actor, req, detail)
 }
 
 // recordReplay records the revocation that a replayed code or refresh token
@@ -49,10 +57,10 @@ func (s *Server) recordReplay(ctx context.Context, grant *models.OAuthGrant, sta
 	}
 	req := audit.RequestFrom(ctx)
 	req.IP, req.Status = "", status
-	s.recordRevoke(ctx, grant, actor, req)
+	s.recordRevoke(ctx, grant, actor, req, audit.NewFields().Set("cause", grant.RevokeReason))
 }
 
-func (s *Server) recordRevoke(ctx context.Context, grant *models.OAuthGrant, actor audit.Actor, req audit.Request) {
+func (s *Server) recordRevoke(ctx context.Context, grant *models.OAuthGrant, actor audit.Actor, req audit.Request, detail *audit.Fields) {
 	s.audit.Record(ctx, audit.Event{
 		Action:  audit.OAuthGrantRevoke,
 		Outcome: models.AuditOutcomeSuccess,
@@ -60,6 +68,6 @@ func (s *Server) recordRevoke(ctx context.Context, grant *models.OAuthGrant, act
 		Target:  audit.OAuthGrantTarget(grant.ID),
 		Request: req,
 		Before:  audit.OAuthGrantFields(grant, s.ResourceKind(grant.Resource)),
-		Detail:  audit.NewFields().Set("cause", grant.RevokeReason),
+		Detail:  detail,
 	})
 }

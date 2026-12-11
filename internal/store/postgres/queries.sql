@@ -1711,7 +1711,7 @@ WHERE id = sqlc.arg(id) AND decided_at IS NULL AND expires_at > sqlc.arg(now)::t
 RETURNING *;
 
 -- name: SetOAuthAuthRequestGrant :exec
-UPDATE oauth_auth_requests SET grant_id = $1 WHERE id = $2;
+UPDATE oauth_auth_requests SET grant_id = $1, scopes = $2 WHERE id = $3;
 
 -- name: SaveOAuthAuthCode :execrows
 -- Attach the code to an approved request. A request carries at most one code.
@@ -1733,12 +1733,21 @@ RETURNING *;
 SELECT grant_id, code_consumed_at FROM oauth_auth_requests WHERE code_hash = $1;
 
 -- name: CreateOAuthGrant :one
-INSERT INTO oauth_grants (user_id, client_id, resource, scopes, offline_access, created_at)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO oauth_grants (user_id, client_id, resource, scopes, write_scopes, write_expires_at, offline_access, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
 -- name: GetOAuthGrant :one
 SELECT * FROM oauth_grants WHERE id = $1;
+
+-- name: GetActiveOAuthGrantForUserForUpdate :one
+SELECT * FROM oauth_grants WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL FOR UPDATE;
+
+-- name: ClearOAuthGrantWritesForUser :one
+UPDATE oauth_grants
+SET write_scopes = '[]', write_expires_at = NULL
+WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
+RETURNING *;
 
 -- name: RevokeOAuthGrant :one
 -- Returns no row when the grant was already revoked, so only the call that

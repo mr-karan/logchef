@@ -275,4 +275,31 @@ describe("AuditLog", () => {
     const filtered = await render("/admin/audit-log?action=source.update");
     expect(filtered.root.textContent).toContain("No events match");
   });
+
+  it("renders via <client> sign-in for oauth_api and oauth_mcp events", async () => {
+    pages.push({
+      events: [
+        event({
+          id: "oa-1",
+          action: "alert.create",
+          auth_method: "oauth_api",
+          credential_id: "12",
+          client_id: "logchef-cli",
+          detail: { client_name: "Logchef CLI" },
+        }),
+        event({
+          id: "oa-2",
+          action: "query.run",
+          auth_method: "oauth_mcp",
+          credential_id: "13",
+          client_id: "dcr-acme",
+          detail: { client_name: "Acme Agent", client_kind: "dynamic" },
+        }),
+      ],
+      next_cursor: "",
+    });
+    const { root } = await render("/admin/audit-log");
+    const viaLabels = [...root.querySelectorAll("[data-audit-oauth-via]")].map((el) => el.textContent?.trim());
+    expect(viaLabels).toEqual(["via Logchef CLI sign-in", "via Acme Agent (unverified) sign-in"]);
+  });
 });

@@ -54,7 +54,8 @@ OS config convention / `$XDG_CONFIG_HOME`). Run `logchef config path` to see it.
 
 ```bash
 logchef auth --server https://logs.example.com   # Logchef OAuth browser login → creates/updates a context
-logchef auth --status                             # authenticated? who?
+logchef auth --allow-writes alerts               # request temporary write access for inside-only alert rules (24h default)
+logchef auth --status                             # authenticated? who? active/expired write areas?
 logchef auth current                              # active context, server, token source (offline, no network)
 logchef auth --logout                             # revoke and clear the sign-in for the active context
 logchef whoami                                    # user + accessible teams

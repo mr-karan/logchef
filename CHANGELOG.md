@@ -74,6 +74,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Temporary OAuth write grants for CLI and MCP sign-ins (RFC 0012 P3).**
+  Added opt-in, time-limited OAuth step-up write grants, starting with
+  `alerts:write` (inside-only alert rule create, update, and previews).
+  `oauth_grants` stores `write_scopes` and `write_expires_at` (TTL from
+  `auth.oauth.write_grant_ttl`, default `24h`, max `72h`), checked on every
+  request in `AuthenticateAccessToken` alongside the fail-closed
+  `oauth.writes_enabled` and `oauth.allow_dcr_writes` (default `false`) system
+  settings and the `auth.oauth.allow_writes` config floor. The consent screen
+  displays a client identity header with trust badge and redirect origin plus
+  a separate temporary write section with all checkboxes unchecked by default;
+  Connected Apps adds write-only revocation
+  (`DELETE /api/v1/me/connected-apps/:grantID/writes`, audited as
+  `oauth_grant_writes.revoke`). OAuth writes are guarded against attaching
+  outside notification destinations or editing rules attached to them (`403`
+  `outbound_approval_required`), audited with `oauth_api`/`oauth_mcp` and
+  rendered as `"via <client> sign-in"` in the Audit Log UI and
+  `logchef audit list`. The CLI adds `logchef auth --allow-writes alerts`,
+  reports write areas and expiry in `whoami`/`doctor`/`auth --status`, and
+  surfaces `write_grant_expired` errors in text and JSON.
 - **Server-side alert rule previews.** Added `POST /api/v1/alerts/preview` and
   `PUT /api/v1/alerts/:alertID/preview`, running the full auth, ownership,
   validation, normalization, and destination checks while saving no rule,

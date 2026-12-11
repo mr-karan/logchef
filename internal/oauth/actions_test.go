@@ -69,11 +69,11 @@ func TestRouteActionTableInvariants(t *testing.T) {
 		t.Fatalf("mutating RouteActions copy affected LookupRouteAction: (%+v, %v)", act, ok)
 	}
 
-	if got, want := len(RouteActions()), 97; got != want {
+	if got, want := len(RouteActions()), 98; got != want {
 		t.Errorf("route table size = %d, want %d", got, want)
 	}
-	if counts[GrantDirect] != 34 || counts[GrantWithApproval] != 9 || counts[GrantDenied] != 54 {
-		t.Errorf("disposition counts = direct:%d approval:%d denied:%d, want direct:34 approval:9 denied:54",
+	if counts[GrantDirect] != 34 || counts[GrantWithApproval] != 9 || counts[GrantDenied] != 55 {
+		t.Errorf("disposition counts = direct:%d approval:%d denied:%d, want direct:34 approval:9 denied:55",
 			counts[GrantDirect], counts[GrantWithApproval], counts[GrantDenied])
 	}
 
@@ -83,6 +83,7 @@ func TestRouteActionTableInvariants(t *testing.T) {
 		id           ActionID
 		want         GrantDisposition
 	}{
+		{http.MethodDelete, "/api/v1/me/connected-apps/:grantID/writes", ActionID(audit.OAuthGrantWritesRevoke), GrantDenied},
 		{http.MethodPost, "/api/v1/reports/", ActionID(audit.ReportCreate), GrantDenied},
 		{http.MethodDelete, "/api/v1/reports/:reportID", ActionID(audit.ReportDelete), GrantDenied},
 		{http.MethodPost, "/api/v1/reports/:reportID/run", ActionReportRun, GrantDirect},

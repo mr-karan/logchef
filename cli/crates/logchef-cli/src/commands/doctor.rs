@@ -316,11 +316,50 @@ pub(crate) async fn collect_checks(global: &GlobalArgs) -> Diagnosis {
     // Validate identity via GET /api/v1/me when we have a token and the server
     // answered meta (avoids a guaranteed-failing call on an unreachable host).
     if token_present && meta.is_ok() {
-        match client.get_current_user().await {
-            Ok(user) => checks.push(Check::ok(
-                "Identity",
-                format!("{} ({})", user.email, user.role),
-            )),
+        match client.get_me().await {
+            Ok(me) => {
+                checks.push(Check::ok(
+                    "Identity",
+                    format!("{} ({})", me.user.email, me.user.role),
+                ));
+                if let Some(auth) = &me.auth
+                    && auth.method == "oauth"
+                {
+                    if !auth.write_scopes.is_empty() {
+                        let exp = auth
+                            .write_expires_at
+                            .map(|ts| {
+                                format!(
+                                    " (expires {})",
+                                    ts.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+                                )
+                            })
+                            .unwrap_or_default();
+                        checks.push(Check::ok(
+                            "Write access",
+                            format!("{}{}", auth.write_scopes.join(", "), exp),
+                        ));
+                    } else if !auth.expired_write_scopes.is_empty() {
+                        let areas: Vec<&str> = auth
+                            .expired_write_scopes
+                            .iter()
+                            .map(|s| {
+                                logchef_core::auth::write_area_for_scope(s).unwrap_or(s.as_str())
+                            })
+                            .collect();
+                        checks.push(Check::warn(
+                            "Write access",
+                            format!("expired ({})", auth.expired_write_scopes.join(", ")),
+                            format!(
+                                "run `logchef auth --allow-writes {}` to grant temporary write access",
+                                areas.join(",")
+                            ),
+                        ));
+                    } else {
+                        checks.push(Check::ok("Write access", "none (read-only)"));
+                    }
+                }
+            }
             Err(err) => checks.push(Check::fail(
                 "Identity",
                 format!("GET /api/v1/me failed: {}", err),

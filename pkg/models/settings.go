@@ -36,7 +36,8 @@ func IsSessionOnlySetting(key string) bool {
 	}
 	switch key {
 	case "alerts.smtp_host", "alerts.smtp_port", "alerts.smtp_security", "alerts.tls_insecure_skip_verify", "ai.base_url", "server.frontend_url",
-		"reports.external_recipients", "reports.allowed_email_domains":
+		"reports.external_recipients", "reports.allowed_email_domains",
+		"oauth.writes_enabled", "oauth.allow_dcr_writes":
 		return true
 	default:
 		return false

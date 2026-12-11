@@ -646,6 +646,7 @@ func (s *Server) setupRoutes() {
 		api.Post("/oauth/requests/:requestID/decision", s.requireSessionForPage(uiPageOAuthConsent), s.requireBrowserOrigin, s.handleOAuthDecision).Name(string(audit.OAuthConsentApprove))
 		api.Get("/me/connected-apps", s.requireSessionForPage(uiPageConnectedApps), s.handleListConnectedApps)
 		api.Delete("/me/connected-apps/:grantID", s.requireSessionForPage(uiPageConnectedApps), s.requireBrowserOrigin, s.handleRevokeConnectedApp).Name(string(audit.OAuthGrantRevoke))
+		api.Delete("/me/connected-apps/:grantID/writes", s.requireSessionForPage(uiPageConnectedApps), s.requireBrowserOrigin, s.handleRevokeConnectedAppWrites).Name(string(audit.OAuthGrantWritesRevoke))
 
 		s.registerMCPRoutes()
 	}

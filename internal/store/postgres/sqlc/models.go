@@ -283,16 +283,18 @@ type OauthAuthRequest struct {
 }
 
 type OauthGrant struct {
-	ID            int64              `json:"id"`
-	UserID        int64              `json:"user_id"`
-	ClientID      string             `json:"client_id"`
-	Resource      string             `json:"resource"`
-	Scopes        string             `json:"scopes"`
-	OfflineAccess bool               `json:"offline_access"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	LastUsedAt    pgtype.Timestamptz `json:"last_used_at"`
-	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
-	RevokeReason  pgtype.Text        `json:"revoke_reason"`
+	ID             int64              `json:"id"`
+	UserID         int64              `json:"user_id"`
+	ClientID       string             `json:"client_id"`
+	Resource       string             `json:"resource"`
+	Scopes         string             `json:"scopes"`
+	OfflineAccess  bool               `json:"offline_access"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	LastUsedAt     pgtype.Timestamptz `json:"last_used_at"`
+	RevokedAt      pgtype.Timestamptz `json:"revoked_at"`
+	RevokeReason   pgtype.Text        `json:"revoke_reason"`
+	WriteScopes    string             `json:"write_scopes"`
+	WriteExpiresAt pgtype.Timestamptz `json:"write_expires_at"`
 }
 
 type OauthRefreshToken struct {

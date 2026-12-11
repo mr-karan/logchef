@@ -731,3 +731,184 @@ fn a_scope_no_sign_in_can_hold_points_to_an_api_token_once() {
     assert_eq!(err.matches("/settings/profile").count(), 1, "{err}");
     assert!(err.contains("reports:read"), "{err}");
 }
+
+/// `logchef auth --allow-writes alerts` requests `alerts:write` alongside read
+/// scopes, rejects unknown areas, and fails cleanly when the server metadata
+/// omits `alerts:write`.
+#[test]
+fn allow_writes_flag_requests_write_scope_and_validates_area() {
+    let server = FakeServer::start(true);
+    let home = TestHome::new("allow-writes-flag");
+
+    // Unknown write area fails fast before touching the network.
+    let mut bad = home.logchef();
+    bad.args([
+        "auth",
+        "--server",
+        &server.url,
+        "--no-browser",
+        "--allow-writes",
+        "nonexistent",
+    ]);
+    let out = run(bad);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("Unknown write area"),
+        "{}",
+        stderr(&out)
+    );
+
+    // When server metadata omits alerts:write, --allow-writes alerts fails cleanly.
+    let mut disabled = home.logchef();
+    disabled.args([
+        "auth",
+        "--server",
+        &server.url,
+        "--no-browser",
+        "--allow-writes",
+        "alerts",
+    ]);
+    let out = run(disabled);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("alerts:write"), "{}", stderr(&out));
+
+    // Advertise alerts:write in server metadata and complete login.
+    let mut supported: Vec<String> = logchef_core::auth::READ_SCOPES
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    supported.push("alerts:write".into());
+    supported.push("offline_access".into());
+    server.state().scopes_supported = Some(supported);
+
+    let mut cmd = home.logchef();
+    cmd.args([
+        "auth",
+        "--server",
+        &server.url,
+        "--no-browser",
+        "--allow-writes",
+        "alerts",
+    ]);
+    let (output, _, request) = complete_login(&server, cmd);
+    assert_success(&output);
+    let scope = request.get("scope");
+    assert!(
+        scope.split_whitespace().any(|s| s == "alerts:write"),
+        "authorize scope missing alerts:write: {scope}"
+    );
+    assert!(
+        scope.split_whitespace().any(|s| s == "alerts:read"),
+        "authorize scope missing read scopes: {scope}"
+    );
+}
+
+/// An expired write grant returns `write_grant_expired` both in text and in
+/// structured JSON, with the re-auth command.
+#[test]
+fn expired_write_grant_reports_clear_text_and_json_errors() {
+    let server = FakeServer::start(true);
+    let home = TestHome::new("expired-write-grant");
+    home.write_config(&config_with(
+        &server.url,
+        serde_json::json!({ "oauth": server.issue_grant(false) }),
+    ));
+    server.stub(
+        "PUT",
+        "/api/v1/alerts/4",
+        Stub::json(
+            403,
+            serde_json::json!({
+                "status": "error",
+                "message": "write access expired; run `logchef auth --allow-writes alerts`",
+                "error_type": "write_grant_expired"
+            }),
+        ),
+    );
+
+    // Text mode.
+    let mut text_cmd = home.logchef();
+    text_cmd.args(["alerts", "pause", "4"]);
+    let text_out = run(text_cmd);
+    assert!(!text_out.status.success());
+    let text_err = stderr(&text_out);
+    assert!(
+        text_err.contains("write access expired; run `logchef auth --allow-writes alerts`"),
+        "{text_err}"
+    );
+    assert!(!text_err.contains("→"), "{text_err}");
+
+    // JSON mode.
+    let mut json_cmd = home.logchef();
+    json_cmd.args(["alerts", "pause", "4", "--output", "json"]);
+    let json_out = run(json_cmd);
+    assert!(!json_out.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_str(stderr(&json_out).trim()).expect("parse stderr json");
+    assert_eq!(parsed["error"]["status"], 403);
+    assert_eq!(parsed["error"]["error_type"], "write_grant_expired");
+    assert!(
+        parsed["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("logchef auth --allow-writes alerts"),
+        "{parsed}"
+    );
+}
+
+/// `whoami` and `doctor` display active temporary write areas and expiry.
+#[test]
+fn whoami_and_doctor_display_write_areas_and_expiry() {
+    let server = FakeServer::start(true);
+    let home = TestHome::new("whoami-doctor-writes");
+    home.write_config(&config_with(
+        &server.url,
+        serde_json::json!({ "oauth": server.issue_grant(false) }),
+    ));
+    server.stub(
+        "GET",
+        "/api/v1/me",
+        Stub::data(serde_json::json!({
+            "user": {
+                "id": 1,
+                "email": "alice@example.com",
+                "full_name": "Alice",
+                "role": "member",
+                "status": "active"
+            },
+            "auth_method": "oauth",
+            "auth": {
+                "method": "oauth",
+                "scopes": ["profile:read", "teams:read", "alerts:read", "alerts:write"],
+                "write_scopes": ["alerts:write"],
+                "write_expires_at": "2026-12-12T10:00:00Z",
+                "expired_write_scopes": [],
+                "expires_at": "2099-01-01T00:00:00Z",
+                "client_id": "logchef-cli"
+            }
+        })),
+    );
+
+    let mut whoami_cmd = home.logchef();
+    whoami_cmd.args(["whoami"]);
+    let whoami_out = run(whoami_cmd);
+    assert!(whoami_out.status.success(), "{}", stderr(&whoami_out));
+    let whoami_text = stdout(&whoami_out);
+    assert!(whoami_text.contains("alerts:write"), "{whoami_text}");
+    assert!(
+        whoami_text.contains("2026-12-12T10:00:00Z"),
+        "{whoami_text}"
+    );
+
+    let mut doctor_cmd = home.logchef();
+    doctor_cmd.args(["doctor"]);
+    let doctor_out = run(doctor_cmd);
+    assert!(doctor_out.status.success(), "{}", stderr(&doctor_out));
+    let doctor_text = stdout(&doctor_out);
+    assert!(doctor_text.contains("Write access"), "{doctor_text}");
+    assert!(doctor_text.contains("alerts:write"), "{doctor_text}");
+    assert!(
+        doctor_text.contains("2026-12-12T10:00:00Z"),
+        "{doctor_text}"
+    );
+}

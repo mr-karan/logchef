@@ -284,16 +284,18 @@ type OauthAuthRequest struct {
 }
 
 type OauthGrant struct {
-	ID            int64          `json:"id"`
-	UserID        int64          `json:"user_id"`
-	ClientID      string         `json:"client_id"`
-	Resource      string         `json:"resource"`
-	Scopes        string         `json:"scopes"`
-	OfflineAccess int64          `json:"offline_access"`
-	CreatedAt     int64          `json:"created_at"`
-	LastUsedAt    sql.NullInt64  `json:"last_used_at"`
-	RevokedAt     sql.NullInt64  `json:"revoked_at"`
-	RevokeReason  sql.NullString `json:"revoke_reason"`
+	ID             int64          `json:"id"`
+	UserID         int64          `json:"user_id"`
+	ClientID       string         `json:"client_id"`
+	Resource       string         `json:"resource"`
+	Scopes         string         `json:"scopes"`
+	OfflineAccess  int64          `json:"offline_access"`
+	CreatedAt      int64          `json:"created_at"`
+	LastUsedAt     sql.NullInt64  `json:"last_used_at"`
+	RevokedAt      sql.NullInt64  `json:"revoked_at"`
+	RevokeReason   sql.NullString `json:"revoke_reason"`
+	WriteScopes    string         `json:"write_scopes"`
+	WriteExpiresAt sql.NullInt64  `json:"write_expires_at"`
 }
 
 type OauthRefreshToken struct {

@@ -106,10 +106,13 @@ const TEST_QUERY_KEYS: &[&str] = &[
 
 A rule file holds the JSON body of POST /api/v1/alerts (or POST /api/v1/alerts/test
 for test/backtest). A missing source_id comes from -S (or the default source).
-Writes (create, update, delete, pause, resume, resolve) need an API token with
-alerts:write (--token or LOGCHEF_AUTH_TOKEN); a `logchef auth` sign-in runs
-read commands only (list, get, test, backtest, history, instances). Creating a
-rule without is_active creates it paused.")]
+Creating or updating inside-only rules (create, update, pause, resume) works with
+either an API token holding alerts:write (--token or LOGCHEF_AUTH_TOKEN) or a
+temporary OAuth write grant (`logchef auth --allow-writes alerts`). Attaching
+outside destinations, deleting, and resolving rules require an API token with
+alerts:write. Read commands (list, get, test, backtest, history, instances) work
+with a standard read-only `logchef auth` sign-in. Creating a rule without
+is_active creates it paused.")]
 pub struct AlertsArgs {
     #[command(subcommand)]
     command: AlertsCommand,

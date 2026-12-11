@@ -917,3 +917,28 @@ func TestLoad_ReportsQueryBudgetBounds(t *testing.T) {
 		t.Errorf("query_budget 30m: %v", err)
 	}
 }
+
+func TestLoad_OAuthWriteGrantSettings(t *testing.T) {
+	base := "\n[server]\npublic_url = \"http://127.0.0.1:8125\"\n[auth.oauth]\nenabled = true\n"
+	cfg, err := Load(writeConfig(t, base))
+	if err != nil {
+		t.Fatalf("Load default oauth: %v", err)
+	}
+	if !cfg.Auth.OAuth.WritesAllowed() || cfg.Auth.OAuth.WriteGrantTTL != 24*time.Hour {
+		t.Fatalf("oauth defaults = allow_writes:%v ttl:%s, want true / 24h", cfg.Auth.OAuth.WritesAllowed(), cfg.Auth.OAuth.WriteGrantTTL)
+	}
+
+	cfg, err = Load(writeConfig(t, base+"allow_writes = false\nwrite_grant_ttl = \"72h\"\n"))
+	if err != nil {
+		t.Fatalf("Load explicit oauth write settings: %v", err)
+	}
+	if cfg.Auth.OAuth.WritesAllowed() || cfg.Auth.OAuth.WriteGrantTTL != 72*time.Hour {
+		t.Fatalf("oauth explicit = allow_writes:%v ttl:%s, want false / 72h", cfg.Auth.OAuth.WritesAllowed(), cfg.Auth.OAuth.WriteGrantTTL)
+	}
+
+	for _, badTTL := range []string{"0s", "-1h", "73h"} {
+		if _, err := Load(writeConfig(t, base+"write_grant_ttl = \""+badTTL+"\"\n")); err == nil || !strings.Contains(err.Error(), "write_grant_ttl") {
+			t.Errorf("write_grant_ttl %s: err = %v, want write_grant_ttl error", badTTL, err)
+		}
+	}
+}

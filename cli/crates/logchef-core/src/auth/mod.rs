@@ -35,7 +35,56 @@ pub const READ_SCOPES: [&str; 10] = [
     "destinations:read",
     "dashboards:read",
 ];
+
+/// Temporary write areas accepted by `logchef auth --allow-writes <areas>`.
+pub const LIVE_WRITE_AREAS: [(&str, &str); 1] = [("alerts", "alerts:write")];
+
 const OFFLINE_ACCESS: &str = "offline_access";
+
+/// Resolves `--allow-writes` area names (for example `alerts`) into OAuth
+/// write scope strings (for example `alerts:write`), deduplicated in order.
+pub fn resolve_write_areas(areas: &[String]) -> Result<Vec<String>> {
+    let mut scopes = Vec::new();
+    for raw in areas {
+        for part in raw.split(',') {
+            let area = part.trim();
+            if area.is_empty() {
+                continue;
+            }
+            let scope = LIVE_WRITE_AREAS
+                .iter()
+                .find(|(name, _)| *name == area)
+                .map(|(_, scope)| *scope)
+                .ok_or_else(|| {
+                    let supported = LIVE_WRITE_AREAS
+                        .iter()
+                        .map(|(name, _)| *name)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    Error::config(format!(
+                        "Unknown write area '{area}'. Supported write areas: {supported}"
+                    ))
+                })?;
+            if !scopes.iter().any(|s| s == scope) {
+                scopes.push(scope.to_string());
+            }
+        }
+    }
+    if !areas.is_empty() && scopes.is_empty() {
+        return Err(Error::config(
+            "--allow-writes needs an area name, for example --allow-writes alerts",
+        ));
+    }
+    Ok(scopes)
+}
+
+/// Returns the `--allow-writes` area name for a live OAuth write scope, if any.
+pub fn write_area_for_scope(scope: &str) -> Option<&'static str> {
+    LIVE_WRITE_AREAS
+        .iter()
+        .find(|(_, s)| *s == scope)
+        .map(|(area, _)| *area)
+}
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 /// An access token this close to expiry is refreshed before use.
@@ -273,12 +322,15 @@ pub async fn missing_read_scopes(credential: &OAuthCredential) -> Result<Vec<Str
         .collect())
 }
 
-/// How `login` shows the authorization URL.
-#[derive(Clone, Copy, Debug)]
+/// How `login` shows the authorization URL and which write scopes it requests.
+#[derive(Clone, Debug)]
 pub struct LoginOptions {
     /// Try to open the URL in a browser. The URL is printed either way.
     pub open_browser: bool,
     pub limits: CallbackLimits,
+    /// Temporary write scopes to request alongside the read scopes (e.g.
+    /// `alerts:write`). Every write box starts unchecked on the consent screen.
+    pub write_scopes: Vec<String>,
 }
 
 /// Runs the loopback authorization code flow against `issuer` and returns the
@@ -287,7 +339,20 @@ pub async fn login(issuer: &str, options: LoginOptions) -> Result<OAuthCredentia
     let http = http_client()?;
     let metadata = discover(&http, issuer).await?;
     let resource = api_resource(issuer);
-    let requested = requested_scopes(&metadata);
+    let mut requested = requested_scopes(&metadata);
+    for write_scope in &options.write_scopes {
+        if !metadata.scopes_supported.is_empty()
+            && !metadata.scopes_supported.iter().any(|s| s == write_scope)
+        {
+            return Err(Error::oauth(format!(
+                "The server does not allow OAuth write scope '{write_scope}'. \
+                 Temporary OAuth write access may be disabled on this server (oauth.writes_enabled)."
+            )));
+        }
+        if !requested.iter().any(|s| s == write_scope) {
+            requested.push(write_scope.clone());
+        }
+    }
 
     let listener = CallbackListener::bind()?;
     let redirect_uri = listener.redirect_uri().to_string();
@@ -498,6 +563,17 @@ mod tests {
     }
 
     const ISSUER: &str = "https://logchef-api.example.com";
+
+    #[test]
+    fn allow_writes_rejects_an_empty_area_list() {
+        assert!(resolve_write_areas(&[]).unwrap().is_empty());
+        assert!(resolve_write_areas(&[String::new()]).is_err());
+        assert!(resolve_write_areas(&[" , ".into()]).is_err());
+        assert_eq!(
+            resolve_write_areas(&["alerts,alerts".into()]).unwrap(),
+            vec!["alerts:write".to_string()]
+        );
+    }
 
     #[test]
     fn authorization_endpoint_may_use_the_browser_host() {

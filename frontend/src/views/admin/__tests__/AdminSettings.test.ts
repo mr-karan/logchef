@@ -57,4 +57,25 @@ describe("AdminSettings reports tab", () => {
     await show("false", "");
     expect(host!.querySelector('[data-testid="external-no-domains"]')).toBeNull();
   });
+
+  it("renders OAuth write grant switches cleanly on the Authentication tab", async () => {
+    listed.splice(0, listed.length, {
+      category: "auth",
+      settings: [
+        { ...setting("oauth.writes_enabled", "true", "boolean"), category: "auth" },
+        { ...setting("oauth.allow_dcr_writes", "false", "boolean"), category: "auth" },
+      ],
+    });
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    app = createApp(AdminSettings);
+    app.use(createPinia()).use(i18n).mount(host);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTick();
+    const tab = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === i18n.global.t("sources.authentication"));
+    expect(tab).toBeDefined();
+    tab!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    await vi.waitFor(() => expect(host!.textContent).toContain("OAuth Writes Enabled"));
+    expect(host.textContent).toContain("OAuth Allow DCR Writes");
+  });
 });

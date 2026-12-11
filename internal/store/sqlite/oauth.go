@@ -53,7 +53,7 @@ func (db *DB) GetOAuthAuthRequest(ctx context.Context, id models.OAuthAuthReques
 	return authRequestFromRow(row), nil
 }
 
-func (db *DB) ApproveOAuthAuthRequest(ctx context.Context, id models.OAuthAuthRequestID, userID models.UserID, now time.Time) (*models.OAuthGrant, error) {
+func (db *DB) ApproveOAuthAuthRequest(ctx context.Context, id models.OAuthAuthRequestID, userID models.UserID, approval models.OAuthGrantApproval, now time.Time) (*models.OAuthGrant, error) {
 	var grant *models.OAuthGrant
 	err := db.inWriteTx(ctx, func(q *sqlc.Queries) error {
 		req, err := q.ClaimOAuthAuthRequestDecision(ctx, sqlc.ClaimOAuthAuthRequestDecisionParams{
@@ -67,19 +67,45 @@ func (db *DB) ApproveOAuthAuthRequest(ctx context.Context, id models.OAuthAuthRe
 		if err != nil {
 			return fmt.Errorf("claiming oauth auth request: %w", err)
 		}
+		readScopes := approval.ReadScopes
+		if readScopes == nil {
+			readScopes = unmarshalTokenScopes(req.Scopes)
+		}
+		readJSON, err := marshalTokenScopes(readScopes)
+		if err != nil {
+			return err
+		}
+		writeJSON, err := marshalTokenScopes(approval.WriteScopes)
+		if err != nil {
+			return err
+		}
+		var writeExpiresAt sql.NullInt64
+		if len(approval.WriteScopes) > 0 && approval.WriteExpiresAt != nil {
+			writeExpiresAt = nullMillis(*approval.WriteExpiresAt)
+		}
 		row, err := q.CreateOAuthGrant(ctx, sqlc.CreateOAuthGrantParams{
-			UserID:        int64(userID),
-			ClientID:      req.ClientID,
-			Resource:      req.Resource,
-			Scopes:        req.Scopes,
-			OfflineAccess: req.OfflineAccess,
-			CreatedAt:     now.UnixMilli(),
+			UserID:         int64(userID),
+			ClientID:       req.ClientID,
+			Resource:       req.Resource,
+			Scopes:         readJSON,
+			WriteScopes:    writeJSON,
+			WriteExpiresAt: writeExpiresAt,
+			OfflineAccess:  req.OfflineAccess,
+			CreatedAt:      now.UnixMilli(),
 		})
 		if err != nil {
 			return fmt.Errorf("creating oauth grant: %w", err)
 		}
+		combined := make([]models.TokenScope, 0, len(readScopes)+len(approval.WriteScopes))
+		combined = append(combined, readScopes...)
+		combined = append(combined, approval.WriteScopes...)
+		combinedJSON, err := marshalTokenScopes(combined)
+		if err != nil {
+			return err
+		}
 		if err := q.SetOAuthAuthRequestGrant(ctx, sqlc.SetOAuthAuthRequestGrantParams{
 			GrantID: sql.NullInt64{Int64: row.ID, Valid: true},
+			Scopes:  combinedJSON,
 			ID:      req.ID,
 		}); err != nil {
 			return fmt.Errorf("linking oauth grant: %w", err)
@@ -248,6 +274,38 @@ func (db *DB) RevokeGrant(ctx context.Context, id models.OAuthGrantID, userID mo
 	return grantFromRow(row), nil
 }
 
+func (db *DB) RevokeGrantWrites(ctx context.Context, id models.OAuthGrantID, userID models.UserID) (before, after *models.OAuthGrant, err error) {
+	err = db.inWriteTx(ctx, func(q *sqlc.Queries) error {
+		cur, err := q.GetActiveOAuthGrantForUser(ctx, sqlc.GetActiveOAuthGrantForUserParams{
+			ID:     int64(id),
+			UserID: int64(userID),
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return models.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("loading oauth grant for write revoke: %w", err)
+		}
+		updated, err := q.ClearOAuthGrantWritesForUser(ctx, sqlc.ClearOAuthGrantWritesForUserParams{
+			ID:     int64(id),
+			UserID: int64(userID),
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return models.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("clearing oauth grant write scopes: %w", err)
+		}
+		before = grantFromRow(cur)
+		after = grantFromRow(updated)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return before, after, nil
+}
+
 func (db *DB) RevokeGrantByToken(ctx context.Context, tokenHash models.OAuthSecretHash, clientID models.OAuthClientID, now time.Time) (*models.OAuthGrant, error) {
 	row, err := db.writeQueries.RevokeOAuthGrantByToken(ctx, sqlc.RevokeOAuthGrantByTokenParams{
 		Now:       nullMillis(now),
@@ -384,16 +442,18 @@ func revokeOAuthGrant(ctx context.Context, q *sqlc.Queries, id int64, reason mod
 
 func grantFromRow(row sqlc.OauthGrant) *models.OAuthGrant {
 	return &models.OAuthGrant{
-		ID:            models.OAuthGrantID(row.ID),
-		UserID:        models.UserID(row.UserID),
-		ClientID:      models.OAuthClientID(row.ClientID),
-		Resource:      row.Resource,
-		Scopes:        unmarshalTokenScopes(row.Scopes),
-		OfflineAccess: row.OfflineAccess == 1,
-		CreatedAt:     fromMillis(row.CreatedAt),
-		LastUsedAt:    fromNullMillis(row.LastUsedAt),
-		RevokedAt:     fromNullMillis(row.RevokedAt),
-		RevokeReason:  models.OAuthRevokeReason(row.RevokeReason.String),
+		ID:             models.OAuthGrantID(row.ID),
+		UserID:         models.UserID(row.UserID),
+		ClientID:       models.OAuthClientID(row.ClientID),
+		Resource:       row.Resource,
+		Scopes:         unmarshalTokenScopes(row.Scopes),
+		WriteScopes:    unmarshalTokenScopes(row.WriteScopes),
+		WriteExpiresAt: fromNullMillis(row.WriteExpiresAt),
+		OfflineAccess:  row.OfflineAccess == 1,
+		CreatedAt:      fromMillis(row.CreatedAt),
+		LastUsedAt:     fromNullMillis(row.LastUsedAt),
+		RevokedAt:      fromNullMillis(row.RevokedAt),
+		RevokeReason:   models.OAuthRevokeReason(row.RevokeReason.String),
 	}
 }
 

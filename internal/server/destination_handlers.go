@@ -31,7 +31,7 @@ func (s *Server) sendDestinationError(c fiber.Ctx, err error, action string) err
 	case errors.Is(err, core.ErrDestinationInUse):
 		return SendErrorWithType(c, fiber.StatusConflict, err.Error(), models.ConflictErrorType)
 	case errors.Is(err, access.ErrInsufficientScope):
-		return sendInsufficientScope(c, principalFromLocals(c).User, err)
+		return s.sendInsufficientScope(c, principalFromLocals(c).User, err)
 	default:
 		s.log.Error("notification destination request failed", "action", action, "error", err)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to "+action+" notification destination", models.GeneralErrorType)

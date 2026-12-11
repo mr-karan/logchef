@@ -82,7 +82,7 @@ func issueToken(t *testing.T, s *Server, scopes []models.TokenScope, resource st
 	if err := s.db.CreateOAuthAuthRequest(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	grant, err := s.db.ApproveOAuthAuthRequest(ctx, req.ID, user.ID, now)
+	grant, err := s.db.ApproveOAuthAuthRequest(ctx, req.ID, user.ID, models.OAuthGrantApproval{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestAccessTokenIDTamperRejected(t *testing.T) {
 	tokenID, subject, _ := strings.Cut(plain, ":")
 	parts := strings.Split(tokenID, ".")
 
-	widened := parts[0] + "." + strconv.FormatUint(uint64(scopeMask(scopeStrings(ReadScopes, false))), 10) + "." + parts[2]
+	widened := parts[0] + "." + strconv.FormatUint(scopeMask(scopeStrings(ReadScopes, false)), 10) + "." + parts[2]
 	later := parts[0] + "." + parts[1] + "." + strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
 	for name, id := range map[string]string{"widened scopes": widened, "later expiry": later, "other subject": tokenID} {
 		sub := subject
@@ -196,27 +196,41 @@ func TestAccessTokenIDTamperRejected(t *testing.T) {
 
 func TestParseScopes(t *testing.T) {
 	t.Parallel()
-	scopes, offline, err := parseScopes([]string{"logs:read", "offline_access", "profile:read", "logs:read"})
-	if err != nil || !offline || !slices.Equal(scopes, []models.TokenScope{models.TokenScopeProfileRead, models.TokenScopeLogsRead}) {
-		t.Fatalf("parseScopes = %v %v %v", scopes, offline, err)
+	read, write, offline, err := parseScopes([]string{"logs:read", "offline_access", "profile:read", "logs:read"}, true)
+	if err != nil || !offline || len(write) != 0 || !slices.Equal(read, []models.TokenScope{models.TokenScopeProfileRead, models.TokenScopeLogsRead}) {
+		t.Fatalf("parseScopes = %v %v %v %v", read, write, offline, err)
 	}
-	for _, bad := range [][]string{nil, {"offline_access"}, {"openid"}, {"logs:read", "logs:write"}, {"*"}, {"tokens:read"}} {
-		if _, _, err := parseScopes(bad); err == nil {
+	read, write, offline, err = parseScopes([]string{"alerts:read", "alerts:write", "offline_access"}, true)
+	if err != nil || !offline || !slices.Equal(read, []models.TokenScope{models.TokenScopeAlertsRead}) || !slices.Equal(write, []models.TokenScope{models.TokenScopeAlertsWrite}) {
+		t.Fatalf("parseScopes(with write) = %v %v %v %v", read, write, offline, err)
+	}
+	// Write scopes rejected when writes disabled.
+	if _, _, _, err := parseScopes([]string{"alerts:read", "alerts:write"}, false); err == nil {
+		t.Errorf("parseScopes accepted alerts:write when allowWrites=false")
+	}
+	// Unreleased write scopes are rejected even when allowWrites=true.
+	for _, reserved := range WriteScopes[1:] {
+		if _, _, _, err := parseScopes([]string{"logs:read", string(reserved)}, true); err == nil {
+			t.Errorf("parseScopes accepted reserved write scope %s", reserved)
+		}
+	}
+	for _, bad := range [][]string{nil, {"offline_access"}, {"alerts:write"}, {"openid"}, {"logs:read", "logs:write"}, {"*"}, {"tokens:read"}} {
+		if _, _, _, err := parseScopes(bad, true); err == nil {
 			t.Errorf("parseScopes(%v) accepted", bad)
 		}
 	}
-	for mask := range uint(1 << len(ReadScopes)) {
+	for mask := range uint64(1 << len(ReadScopes)) {
 		if got := scopeMask(scopeStrings(scopesFromMask(mask), false)); got != mask {
 			t.Fatalf("mask %d round-trips to %d", mask, got)
 		}
 	}
 }
 
-// TestScopeMaskPositions pins the bit of every read scope: access tokens
-// already issued carry these masks and must keep decoding to the same scopes.
+// TestScopeMaskPositions pins the bit of every read and write scope: access
+// tokens already issued carry these masks and must keep decoding to the same scopes.
 func TestScopeMaskPositions(t *testing.T) {
 	t.Parallel()
-	want := []models.TokenScope{
+	wantRead := []models.TokenScope{
 		models.TokenScopeProfileRead,
 		models.TokenScopeTeamsRead,
 		models.TokenScopeSourcesRead,
@@ -228,18 +242,39 @@ func TestScopeMaskPositions(t *testing.T) {
 		models.TokenScopeDestinationsRead,
 		models.TokenScopeDashboardsRead,
 	}
-	if len(ReadScopes) != len(want) {
-		t.Fatalf("ReadScopes has %d entries, want %d: pin the new scope's bit here", len(ReadScopes), len(want))
+	if len(ReadScopes) != len(wantRead) {
+		t.Fatalf("ReadScopes has %d entries, want %d: pin the new scope's bit here", len(ReadScopes), len(wantRead))
 	}
-	for bit, scope := range want {
-		if got := scopeMask([]string{string(scope)}); got != 1<<bit {
+	for bit, scope := range wantRead {
+		if got := scopeMask([]string{string(scope)}); got != uint64(1)<<bit {
 			t.Errorf("%s encodes as %b, want bit %d", scope, got, bit)
+		}
+	}
+	wantWrite := []models.TokenScope{
+		models.TokenScopeAlertsWrite,
+		models.TokenScopeSavedQueriesWrite,
+		models.TokenScopeSavedViewsWrite,
+		models.TokenScopeCollectionsWrite,
+		models.TokenScopeDashboardsWrite,
+		models.TokenScopeQuerySharesWrite,
+		models.TokenScopeReportsWrite,
+	}
+	if len(WriteScopes) != len(wantWrite) {
+		t.Fatalf("WriteScopes has %d entries, want %d: pin the new scope's bit here", len(WriteScopes), len(wantWrite))
+	}
+	for bit, scope := range wantWrite {
+		wantMask := uint64(1) << (writeScopeBitOffset + bit)
+		if got := scopeMask([]string{string(scope)}); got != wantMask {
+			t.Errorf("%s encodes as %b, want bit %d", scope, got, writeScopeBitOffset+bit)
 		}
 	}
 	if got := scopesFromMask(1<<3 | 1<<6); !slices.Equal(got, []models.TokenScope{models.TokenScopeLogsRead, models.TokenScopeAlertsRead}) {
 		t.Errorf("an existing logs+alerts mask decodes to %v", got)
 	}
-	scopes, _, err := parseScopes([]string{"saved_views:read"})
+	if got := scopesFromMask(1<<6 | 1<<16); !slices.Equal(got, []models.TokenScope{models.TokenScopeAlertsRead, models.TokenScopeAlertsWrite}) {
+		t.Errorf("alerts read+write mask decodes to %v", got)
+	}
+	scopes, _, _, err := parseScopes([]string{"saved_views:read"}, false)
 	if err != nil || !slices.Equal(scopes, []models.TokenScope{models.TokenScopeSavedViewsRead}) {
 		t.Errorf("parseScopes(saved_views:read) = %v, %v", scopes, err)
 	}

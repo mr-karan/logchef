@@ -274,6 +274,22 @@ function actorLabel(event: AuditEvent): string {
   return event.actor_label || event.actor_type;
 }
 
+const KNOWN_OAUTH_CLIENT_NAMES: Record<string, string> = {
+  "logchef-cli": "Logchef CLI",
+  "logchef-mcp": "Local MCP client",
+};
+
+function oauthActorSuffix(event: AuditEvent): string | null {
+  if (event.auth_method !== "oauth_api" && event.auth_method !== "oauth_mcp") return null;
+  const rawName = typeof event.detail?.client_name === "string" ? event.detail.client_name.trim() : "";
+  let client = rawName || KNOWN_OAUTH_CLIENT_NAMES[event.client_id] || event.client_id;
+  if (!client) return null;
+  if (event.detail?.client_kind === "dynamic" && !client.includes("(unverified)")) {
+    client = `${client} (unverified)`;
+  }
+  return t("admin.auditViaClientSignIn", { client });
+}
+
 function nameOf(names: Map<number, string>, id: number | null): string {
   if (id === null) return "";
   return names.get(id) ?? `#${id}`;
@@ -505,6 +521,11 @@ const COLUMN_COUNT = 7;
                   <TableCell class="whitespace-nowrap text-sm tabular-nums">{{ formatTime(event.occurred_at) }}</TableCell>
                   <TableCell class="text-sm">
                     <span>{{ actorLabel(event) }}</span>
+                    <span
+                      v-if="oauthActorSuffix(event)"
+                      class="ml-1.5 text-xs text-muted-foreground"
+                      data-audit-oauth-via
+                    >{{ oauthActorSuffix(event) }}</span>
                     <Badge v-if="event.auth_method !== 'session'" variant="outline" class="ml-2 font-mono text-[10px] font-normal">
                       {{ event.auth_method }}
                     </Badge>

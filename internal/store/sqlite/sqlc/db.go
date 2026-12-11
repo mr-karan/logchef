@@ -60,6 +60,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.claimReportStmt, err = db.PrepareContext(ctx, claimReport); err != nil {
 		return nil, fmt.Errorf("error preparing query ClaimReport: %w", err)
 	}
+	if q.clearOAuthGrantWritesForUserStmt, err = db.PrepareContext(ctx, clearOAuthGrantWritesForUser); err != nil {
+		return nil, fmt.Errorf("error preparing query ClearOAuthGrantWritesForUser: %w", err)
+	}
 	if q.clearSavedViewScopeDefaultStmt, err = db.PrepareContext(ctx, clearSavedViewScopeDefault); err != nil {
 		return nil, fmt.Errorf("error preparing query ClearSavedViewScopeDefault: %w", err)
 	}
@@ -284,6 +287,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getAPITokenByHashStmt, err = db.PrepareContext(ctx, getAPITokenByHash); err != nil {
 		return nil, fmt.Errorf("error preparing query GetAPITokenByHash: %w", err)
+	}
+	if q.getActiveOAuthGrantForUserStmt, err = db.PrepareContext(ctx, getActiveOAuthGrantForUser); err != nil {
+		return nil, fmt.Errorf("error preparing query GetActiveOAuthGrantForUser: %w", err)
 	}
 	if q.getAlertStmt, err = db.PrepareContext(ctx, getAlert); err != nil {
 		return nil, fmt.Errorf("error preparing query GetAlert: %w", err)
@@ -953,6 +959,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing claimReportStmt: %w", cerr)
 		}
 	}
+	if q.clearOAuthGrantWritesForUserStmt != nil {
+		if cerr := q.clearOAuthGrantWritesForUserStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing clearOAuthGrantWritesForUserStmt: %w", cerr)
+		}
+	}
 	if q.clearSavedViewScopeDefaultStmt != nil {
 		if cerr := q.clearSavedViewScopeDefaultStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing clearSavedViewScopeDefaultStmt: %w", cerr)
@@ -1326,6 +1337,11 @@ func (q *Queries) Close() error {
 	if q.getAPITokenByHashStmt != nil {
 		if cerr := q.getAPITokenByHashStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getAPITokenByHashStmt: %w", cerr)
+		}
+	}
+	if q.getActiveOAuthGrantForUserStmt != nil {
+		if cerr := q.getActiveOAuthGrantForUserStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getActiveOAuthGrantForUserStmt: %w", cerr)
 		}
 	}
 	if q.getAlertStmt != nil {
@@ -2384,6 +2400,7 @@ type Queries struct {
 	claimJobsStmt                            *sql.Stmt
 	claimOAuthAuthRequestDecisionStmt        *sql.Stmt
 	claimReportStmt                          *sql.Stmt
+	clearOAuthGrantWritesForUserStmt         *sql.Stmt
 	clearSavedViewScopeDefaultStmt           *sql.Stmt
 	completeExportJobStmt                    *sql.Stmt
 	consumeOAuthAuthCodeStmt                 *sql.Stmt
@@ -2459,6 +2476,7 @@ type Queries struct {
 	finishReportRunStmt                      *sql.Stmt
 	getAPITokenStmt                          *sql.Stmt
 	getAPITokenByHashStmt                    *sql.Stmt
+	getActiveOAuthGrantForUserStmt           *sql.Stmt
 	getAlertStmt                             *sql.Stmt
 	getAlertHistoryEntryStmt                 *sql.Stmt
 	getAlertSilenceStmt                      *sql.Stmt
@@ -2678,6 +2696,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		claimJobsStmt:                            q.claimJobsStmt,
 		claimOAuthAuthRequestDecisionStmt:        q.claimOAuthAuthRequestDecisionStmt,
 		claimReportStmt:                          q.claimReportStmt,
+		clearOAuthGrantWritesForUserStmt:         q.clearOAuthGrantWritesForUserStmt,
 		clearSavedViewScopeDefaultStmt:           q.clearSavedViewScopeDefaultStmt,
 		completeExportJobStmt:                    q.completeExportJobStmt,
 		consumeOAuthAuthCodeStmt:                 q.consumeOAuthAuthCodeStmt,
@@ -2753,6 +2772,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		finishReportRunStmt:                      q.finishReportRunStmt,
 		getAPITokenStmt:                          q.getAPITokenStmt,
 		getAPITokenByHashStmt:                    q.getAPITokenByHashStmt,
+		getActiveOAuthGrantForUserStmt:           q.getActiveOAuthGrantForUserStmt,
 		getAlertStmt:                             q.getAlertStmt,
 		getAlertHistoryEntryStmt:                 q.getAlertHistoryEntryStmt,
 		getAlertSilenceStmt:                      q.getAlertSilenceStmt,

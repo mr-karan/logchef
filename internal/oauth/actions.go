@@ -87,8 +87,9 @@ var routeActions = map[RouteKey]Action{
 	"DELETE /api/v1/me/tokens/:tokenID": {ID: ActionID(audit.APITokenDelete), Disposition: GrantDenied},
 
 	// OAuth consent & connected apps (Tier C).
-	"POST /api/v1/oauth/requests/:requestID/decision": {ID: ActionID(audit.OAuthConsentApprove), Disposition: GrantDenied},
-	"DELETE /api/v1/me/connected-apps/:grantID":       {ID: ActionID(audit.OAuthGrantRevoke), Disposition: GrantDenied},
+	"POST /api/v1/oauth/requests/:requestID/decision":  {ID: ActionID(audit.OAuthConsentApprove), Disposition: GrantDenied},
+	"DELETE /api/v1/me/connected-apps/:grantID":        {ID: ActionID(audit.OAuthGrantRevoke), Disposition: GrantDenied},
+	"DELETE /api/v1/me/connected-apps/:grantID/writes": {ID: ActionID(audit.OAuthGrantWritesRevoke), Disposition: GrantDenied},
 
 	// Query shares (Tier A).
 	"DELETE /api/v1/query-shares/:token":              {ID: ActionID(audit.QueryShareDelete), Disposition: GrantDirect},

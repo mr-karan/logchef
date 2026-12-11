@@ -388,6 +388,7 @@ func (s *Server) routeEvent(c fiber.Ctx, st *auditStage, status int) (ev audit.E
 		}
 		detail.Set("unstaged", true)
 	}
+	s.attachOAuthClientDetail(actor, &detail)
 
 	return audit.Event{
 		Action:  action,
@@ -406,6 +407,28 @@ func (s *Server) routeEvent(c fiber.Ctx, st *auditStage, status int) (ev audit.E
 		After:  st.after,
 		Detail: detail,
 	}, true
+}
+
+// attachOAuthClientDetail records the OAuth client's display name (and
+// client_kind for dynamically registered clients) in detail so the Audit Log
+// UI and CLI can render "via <client> sign-in" even if a client is later
+// removed from config.
+func (s *Server) attachOAuthClientDetail(actor audit.Actor, detail **audit.Fields) {
+	if (actor.AuthMethod != models.AuditAuthOAuthAPI && actor.AuthMethod != models.AuditAuthOAuthMCP) || actor.ClientID == "" || s.oauth == nil {
+		return
+	}
+	info := s.oauth.ClientInfo(models.OAuthClientID(actor.ClientID))
+	if *detail == nil {
+		*detail = audit.NewFields()
+	} else {
+		*detail = (*detail).Clone()
+	}
+	if info.Name != "" {
+		(*detail).Set("client_name", info.Name)
+	}
+	if info.IsDynamic() {
+		(*detail).Set("client_kind", string(info.Kind))
+	}
 }
 
 // routeTarget builds a target from the route parameters when the handler

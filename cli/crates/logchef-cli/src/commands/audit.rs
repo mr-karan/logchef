@@ -198,19 +198,19 @@ fn render_table(events: &[AuditEvent]) -> String {
         return "No audit events found.\n".to_owned();
     }
     let mut out = format!(
-        "{:<24} {:<30} {:<28} {:<30} {:<8} IP\n{}\n",
+        "{:<24} {:<46} {:<28} {:<30} {:<8} IP\n{}\n",
         "TIME (UTC)",
         "ACTOR",
         "ACTION",
         "TARGET",
         "OUTCOME",
-        "-".repeat(130)
+        "-".repeat(146)
     );
     for event in events {
         out.push_str(&format!(
-            "{:<24} {:<30} {:<28} {:<30} {:<8} {}\n",
+            "{:<24} {:<46} {:<28} {:<30} {:<8} {}\n",
             event.occurred_at.format("%Y-%m-%d %H:%M:%S%.3f"),
-            ui::truncate(&actor(event), 30),
+            ui::truncate(&actor(event), 46),
             ui::truncate(&event.action, 28),
             ui::truncate(&target(event), 30),
             event.outcome,
@@ -221,14 +221,44 @@ fn render_table(events: &[AuditEvent]) -> String {
     out
 }
 
-/// The actor label, with the auth method when it is not a browser session.
+fn oauth_client_display(event: &AuditEvent) -> Option<String> {
+    if event.auth_method != "oauth_api" && event.auth_method != "oauth_mcp" {
+        return None;
+    }
+    let from_detail = event
+        .detail
+        .get("client_name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let mut client = from_detail.unwrap_or_else(|| match event.client_id.as_str() {
+        "logchef-cli" => "Logchef CLI".to_owned(),
+        "logchef-mcp" => "Local MCP client".to_owned(),
+        other => other.to_owned(),
+    });
+    if client.is_empty() {
+        return None;
+    }
+    if event.detail.get("client_kind").and_then(|v| v.as_str()) == Some("dynamic")
+        && !client.contains("(unverified)")
+    {
+        client.push_str(" (unverified)");
+    }
+    Some(client)
+}
+
+/// The actor label, with "via <client> sign-in" for OAuth sign-ins and the
+/// auth method for other non-session callers.
 fn actor(event: &AuditEvent) -> String {
     let label = if event.actor_label.is_empty() {
         &event.actor_type
     } else {
         &event.actor_label
     };
-    if event.auth_method == "session" {
+    if let Some(client) = oauth_client_display(event) {
+        format!("{label} via {client} sign-in")
+    } else if event.auth_method == "session" {
         label.clone()
     } else {
         format!("{label} ({})", event.auth_method)
@@ -317,5 +347,78 @@ mod tests {
             "{text}"
         );
         assert_eq!(crate::ui::hint_for_error(&err), None);
+    }
+
+    #[test]
+    fn renders_oauth_actor_as_via_client_sign_in() {
+        let mut detail = serde_json::Map::new();
+        detail.insert("client_name".into(), serde_json::json!("Logchef CLI"));
+        let cli_event = AuditEvent {
+            id: "1".into(),
+            occurred_at: now(),
+            action: "alert.create".into(),
+            outcome: "success".into(),
+            reason: String::new(),
+            actor_type: "user".into(),
+            actor_id: Some(1),
+            actor_label: "alice@example.com".into(),
+            auth_method: "oauth_api".into(),
+            credential_id: "9".into(),
+            client_id: "logchef-cli".into(),
+            target_type: "alert".into(),
+            target_id: "4".into(),
+            target_label: "High 5xx".into(),
+            team_id: None,
+            source_id: Some(2),
+            ip: "127.0.0.1".into(),
+            user_agent: "logchef-cli/test".into(),
+            http_method: "POST".into(),
+            route: "/api/v1/alerts/".into(),
+            status: 201,
+            changes: serde_json::Map::new(),
+            detail,
+        };
+        assert_eq!(
+            actor(&cli_event),
+            "alice@example.com via Logchef CLI sign-in"
+        );
+        let table = render_table(&[cli_event]);
+        assert!(
+            table.contains("alice@example.com via Logchef CLI sign-in"),
+            "{table}"
+        );
+
+        let mut dcr_detail = serde_json::Map::new();
+        dcr_detail.insert("client_name".into(), serde_json::json!("Acme Agent"));
+        dcr_detail.insert("client_kind".into(), serde_json::json!("dynamic"));
+        let dcr_event = AuditEvent {
+            id: "2".into(),
+            occurred_at: now(),
+            action: "query.run".into(),
+            outcome: "success".into(),
+            reason: String::new(),
+            actor_type: "user".into(),
+            actor_id: Some(1),
+            actor_label: "alice@example.com".into(),
+            auth_method: "oauth_mcp".into(),
+            credential_id: "10".into(),
+            client_id: "dcr-acme".into(),
+            target_type: "source".into(),
+            target_id: "2".into(),
+            target_label: "app".into(),
+            team_id: Some(1),
+            source_id: Some(2),
+            ip: "127.0.0.1".into(),
+            user_agent: "acme/1.0".into(),
+            http_method: "POST".into(),
+            route: "/mcp".into(),
+            status: 200,
+            changes: serde_json::Map::new(),
+            detail: dcr_detail,
+        };
+        assert_eq!(
+            actor(&dcr_event),
+            "alice@example.com via Acme Agent (unverified) sign-in"
+        );
     }
 }

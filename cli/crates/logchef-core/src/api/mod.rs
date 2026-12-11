@@ -9,7 +9,9 @@ pub use models::*;
 pub use reports::*;
 
 use crate::auth::{self, API_TOKENS_PAGE, SavedCredential};
-use crate::error::{Error, INSUFFICIENT_SCOPE, Result};
+use crate::error::{
+    Error, INSUFFICIENT_SCOPE, OUTBOUND_APPROVAL_REQUIRED, Result, WRITE_GRANT_EXPIRED,
+};
 use reqwest::Client as HttpClient;
 use reqwest::header::{
     AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, USER_AGENT, WWW_AUTHENTICATE,
@@ -244,6 +246,14 @@ impl Client {
             return Error::api(Some(status), format!("HTTP {status}: {body}"));
         };
         if status == 403
+            && matches!(
+                api_error.error_type.as_deref(),
+                Some(WRITE_GRANT_EXPIRED) | Some(OUTBOUND_APPROVAL_REQUIRED)
+            )
+        {
+            return Error::api_with_type(Some(status), api_error.message, api_error.error_type);
+        }
+        if status == 403
             && let Some(scope) = denied_scope(challenge.as_deref(), &api_error.message)
         {
             return self.scope_error(scope, api_error).await;
@@ -253,10 +263,9 @@ impl Client {
 
     /// A saved OAuth sign-in keeps the scopes it was granted across refreshes,
     /// so it gets a read scope the server added later only by signing in
-    /// again. It never holds another scope, and an API token never gains one,
-    /// so those need a new API token. For a sign-in the server's message is
-    /// left out: it says the same, or on servers before v2.8.2 names an API
-    /// token the caller does not use.
+    /// again, and a live write scope by running `logchef auth --allow-writes
+    /// <area>`. Other scopes (and API tokens, which cannot gain scopes) need a
+    /// new API token.
     async fn scope_error(&self, scope: Option<String>, api_error: ApiErrorResponse) -> Error {
         let needs = scope
             .as_ref()
@@ -269,9 +278,15 @@ impl Client {
                 if let Some(reason) = sign_in_lacks(&saved, scope.as_deref()).await {
                     return Error::auth_required(&saved.context, reason);
                 }
-                format!(
-                    "A `logchef auth` sign-in cannot hold {needs}. Pass an API token that has it with --token or LOGCHEF_AUTH_TOKEN. Create one under {API_TOKENS_PAGE}."
-                )
+                if let Some(area) = scope.as_deref().and_then(auth::write_area_for_scope) {
+                    format!(
+                        "This `logchef auth` sign-in does not have temporary write access for {area} ({needs}). Run `logchef auth --allow-writes {area}` to grant temporary write access, or pass an API token that has it with --token or LOGCHEF_AUTH_TOKEN. Create one under {API_TOKENS_PAGE}."
+                    )
+                } else {
+                    format!(
+                        "A `logchef auth` sign-in cannot hold {needs}. Pass an API token that has it with --token or LOGCHEF_AUTH_TOKEN. Create one under {API_TOKENS_PAGE}."
+                    )
+                }
             }
             Credential::Bearer(_) | Credential::None => format!(
                 "{}. A token cannot gain scopes after it is created. Create one with {needs} under {API_TOKENS_PAGE}.",

@@ -34,7 +34,7 @@ func TestRotationReplayRecordsOnce(t *testing.T) {
 	if err := db.CreateOAuthAuthRequest(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	grant, err := db.ApproveOAuthAuthRequest(ctx, req.ID, user.ID, now)
+	grant, err := db.ApproveOAuthAuthRequest(ctx, req.ID, user.ID, models.OAuthGrantApproval{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

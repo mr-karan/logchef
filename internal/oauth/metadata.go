@@ -1,5 +1,7 @@
 package oauth
 
+import "context"
+
 // AuthorizationServerMetadata is the RFC 8414 document. Logchef serves its own
 // instead of ZITADEL's discovery (adapter A3), so it advertises only what is
 // implemented: no OpenID Connect fields, no registration, no JWKS.
@@ -26,8 +28,10 @@ type ProtectedResourceMetadata struct {
 	BearerMethodsSupported []string `json:"bearer_methods_supported"`
 }
 
-// Metadata returns the authorization server metadata.
-func (s *Server) Metadata() AuthorizationServerMetadata {
+// Metadata returns the authorization server metadata. Live write scopes are
+// advertised only while OAuth writes are enabled.
+func (s *Server) Metadata(ctx context.Context) AuthorizationServerMetadata {
+	writesEnabled := s.WritesEnabled(ctx)
 	return AuthorizationServerMetadata{
 		Issuer:                                     s.issuer,
 		AuthorizationEndpoint:                      s.browserURL + AuthorizePath,
@@ -39,19 +43,21 @@ func (s *Server) Metadata() AuthorizationServerMetadata {
 		CodeChallengeMethodsSupported:              []string{"S256"},
 		TokenEndpointAuthMethodsSupported:          []string{"none"},
 		RevocationEndpointAuthMethodsSupported:     []string{"none"},
-		ScopesSupported:                            scopeStrings(ReadScopes, true),
+		ScopesSupported:                            scopeStrings(allSupportedScopes(writesEnabled), true),
 		AuthorizationResponseIssParameterSupported: true,
 	}
 }
 
 // MCPResourceMetadata returns the protected resource metadata for /mcp. Its
 // authorization server is the exact issuer string. offline_access is not a
-// resource scope, so it is not listed.
-func (s *Server) MCPResourceMetadata() ProtectedResourceMetadata {
+// resource scope, so it is not listed. Live write scopes are advertised only
+// while OAuth writes are enabled.
+func (s *Server) MCPResourceMetadata(ctx context.Context) ProtectedResourceMetadata {
+	writesEnabled := s.WritesEnabled(ctx)
 	return ProtectedResourceMetadata{
 		Resource:               s.mcpResource,
 		AuthorizationServers:   []string{s.issuer},
-		ScopesSupported:        scopeStrings(ReadScopes, false),
+		ScopesSupported:        scopeStrings(allSupportedScopes(writesEnabled), false),
 		BearerMethodsSupported: []string{"header"},
 	}
 }

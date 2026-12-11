@@ -149,13 +149,17 @@ const getCategoryDescription = (category: string) => {
 const formatKey = (key: string) => {
   const parts = key.split('.')
   const name = parts[parts.length - 1]
-  const acronyms = ['url', 'api', 'ai', 'tls', 'id', 'smtp']
-  return name.split('_').map(word => {
+  const acronyms = ['url', 'api', 'ai', 'tls', 'id', 'smtp', 'dcr']
+  const formatted = name.split('_').map(word => {
     if (acronyms.includes(word.toLowerCase())) {
       return word.toUpperCase()
     }
     return word.charAt(0).toUpperCase() + word.slice(1)
   }).join(' ')
+  if (parts[0] === 'oauth') {
+    return `OAuth ${formatted}`
+  }
+  return formatted
 }
 
 const openTestEmailDialog = () => {

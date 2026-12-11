@@ -616,6 +616,7 @@ func TestEveryMutatingAPIRouteHasOAuthActionAndFailsClosed(t *testing.T) {
 		"POST /api/v1/ask-chef/turns":                                   true,
 		"POST /api/v1/oauth/requests/:requestID/decision":               true,
 		"DELETE /api/v1/me/connected-apps/:grantID":                     true,
+		"DELETE /api/v1/me/connected-apps/:grantID/writes":              true,
 	}
 	// Public/cookie session lifecycle routes do not authenticate OAuth bearers.
 	authLifecycleRoutes := map[oauth.RouteKey]bool{
@@ -664,8 +665,8 @@ func TestEveryMutatingAPIRouteHasOAuthActionAndFailsClosed(t *testing.T) {
 		}
 		checked403++
 	}
-	if checked403 != 42 || checked401 != 19 {
-		t.Errorf("live route walk checked %d 403 routes and %d 401 routes, want 42 and 19", checked403, checked401)
+	if checked403 != 42 || checked401 != 20 {
+		t.Errorf("live route walk checked %d 403 routes and %d 401 routes, want 42 and 20", checked403, checked401)
 	}
 
 	// Read-only GrantDirect POST routes continue working for real OAuth tokens.

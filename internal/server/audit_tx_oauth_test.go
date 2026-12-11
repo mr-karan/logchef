@@ -22,6 +22,7 @@ import (
 var oauthTxAuditRoutes = []txAuditCase{
 	{name: "consent decision", route: "POST /api/v1/oauth/requests/:requestID/decision"},
 	{name: "connected app revoke", route: "DELETE /api/v1/me/connected-apps/:grantID"},
+	{name: "connected app write revoke", route: "DELETE /api/v1/me/connected-apps/:grantID/writes"},
 }
 
 // newFaultyOAuthEnv is newOAuthEnv on db, with audit inserts that fail when
@@ -96,9 +97,31 @@ func TestOAuthConsentAndRevokeRollBackWithTheirAuditEvent(t *testing.T) {
 		}
 
 		p := newPKCE()
-		e.tokens(cliAuthorizeParams(p), p)
+		params := cliAuthorizeParams(p)
+		params.Set("scope", "alerts:read alerts:write offline_access")
+		e.tokensWithWrites(params, p, e.session, []models.TokenScope{models.TokenScopeAlertsWrite})
 		apps := e.connectedApps(e.session)
 		path := "/api/v1/me/connected-apps/" + strconv.Itoa(int(apps[0].ID))
+		writesPath := path + "/writes"
+
+		// Write-only revoke rolls back cleanly when its audit insert fails.
+		hasWrites := `SELECT count(*) FROM oauth_grants WHERE id = $1 AND write_expires_at IS NOT NULL`
+		if count(hasWrites, int(apps[0].ID)) != 1 {
+			t.Fatalf("expected active write grant before write revoke")
+		}
+		faults.arm(auditFault{tx: true, action: string(audit.OAuthGrantWritesRevoke)})
+		want503(e.consentRequest(http.MethodDelete, writesPath, e.session, "", sameOriginJSON))
+		faults.disarm()
+		if count(hasWrites, int(apps[0].ID)) != 1 || failures(audit.OAuthGrantWritesRevoke) != 1 {
+			t.Fatalf("rolled-back write revoke left writes=%d failures=%d", count(hasWrites, int(apps[0].ID)), failures(audit.OAuthGrantWritesRevoke))
+		}
+		if resp := e.consentRequest(http.MethodDelete, writesPath, e.session, "", sameOriginJSON); resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("retried write revoke status %d, want 204", resp.StatusCode)
+		}
+		if count(hasWrites, int(apps[0].ID)) != 0 {
+			t.Fatalf("retried write revoke did not clear write_expires_at")
+		}
+
 		active := `SELECT count(*) FROM oauth_grants WHERE revoked_at IS NULL`
 		before := count(active)
 		faults.arm(auditFault{tx: true, action: string(audit.OAuthGrantRevoke)})

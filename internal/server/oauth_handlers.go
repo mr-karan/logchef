@@ -14,12 +14,12 @@ import (
 
 // handleOAuthMetadata serves the RFC 8414 authorization server metadata.
 func (s *Server) handleOAuthMetadata(c fiber.Ctx) error {
-	return sendPublicJSON(c, s.oauth.Metadata())
+	return sendPublicJSON(c, s.oauth.Metadata(c.Context()))
 }
 
 // handleMCPResourceMetadata serves the RFC 9728 metadata for /mcp.
 func (s *Server) handleMCPResourceMetadata(c fiber.Ctx) error {
-	return sendPublicJSON(c, s.oauth.MCPResourceMetadata())
+	return sendPublicJSON(c, s.oauth.MCPResourceMetadata(c.Context()))
 }
 
 // sendPublicJSON writes a bare JSON document (no API envelope) that any origin
@@ -43,21 +43,25 @@ func (s *Server) handleGetOAuthRequest(c fiber.Ctx) error {
 	}
 	user := currentUser(c)
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{
-		"id":             req.ID,
-		"client":         req.Client,
-		"instance":       req.Instance,
-		"resource":       req.Resource,
-		"resource_kind":  req.ResourceKind,
-		"scopes":         req.Scopes,
-		"offline_access": req.OfflineAccess,
-		"redirect_uri":   req.RedirectURI,
-		"expires_at":     req.ExpiresAt,
-		"user":           fiber.Map{"id": user.ID, "email": user.Email, "full_name": user.FullName},
+		"id":                      req.ID,
+		"client":                  req.Client,
+		"instance":                req.Instance,
+		"resource":                req.Resource,
+		"resource_kind":           req.ResourceKind,
+		"scopes":                  req.Scopes,
+		"write_scopes":            req.WriteScopes,
+		"write_grant_ttl_seconds": req.WriteGrantTTLSeconds,
+		"offline_access":          req.OfflineAccess,
+		"redirect_uri":            req.RedirectURI,
+		"redirect_origin":         req.RedirectOrigin,
+		"expires_at":              req.ExpiresAt,
+		"user":                    fiber.Map{"id": user.ID, "email": user.Email, "full_name": user.FullName},
 	})
 }
 
 type oauthDecisionRequest struct {
-	Approve *bool `json:"approve"`
+	Approve             *bool               `json:"approve"`
+	ApprovedWriteScopes []models.TokenScope `json:"approved_write_scopes"`
 }
 
 // handleOAuthDecision records the session user's approval or denial and
@@ -74,10 +78,16 @@ func (s *Server) handleOAuthDecision(c fiber.Ctx) error {
 	}
 	user := currentUser(c)
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
-	decision, err := s.oauth.Decide(c.Context(), requestID, user, *body.Approve, func(tx store.StoreOps, decision *oauth.Decision) error {
+	decision, err := s.oauth.Decide(c.Context(), requestID, user, *body.Approve, body.ApprovedWriteScopes, func(tx store.StoreOps, decision *oauth.Decision) error {
 		var grantID *models.OAuthGrantID
 		if decision.Grant != nil {
 			grantID = &decision.Grant.ID
+			if len(decision.Grant.WriteScopes) > 0 {
+				auditDetail(c, "write_scopes", decision.Grant.WriteScopes)
+				if decision.Grant.WriteExpiresAt != nil {
+					auditDetail(c, "write_expires_at", decision.Grant.WriteExpiresAt)
+				}
+			}
 		}
 		auditSet(c, audit.OAuthConsentTarget(requestID), nil,
 			audit.OAuthConsentFields(decision.Request, s.oauth.ResourceKind(decision.Request.Resource), grantID))
@@ -89,6 +99,8 @@ func (s *Server) handleOAuthDecision(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusNotFound, err.Error(), models.NotFoundErrorType)
 	case errors.Is(err, oauth.ErrRequestDecided):
 		return SendErrorWithType(c, fiber.StatusConflict, err.Error(), models.ConflictErrorType)
+	case errors.Is(err, oauth.ErrWritesDisabled):
+		return SendErrorWithType(c, fiber.StatusForbidden, err.Error(), models.AuthorizationErrorType)
 	case err != nil:
 		s.log.Error("failed to record OAuth decision", "error", err, "user_id", user.ID)
 		return SendError(c, fiber.StatusInternalServerError, "Failed to record decision")
@@ -130,5 +142,31 @@ func (s *Server) handleRevokeConnectedApp(c fiber.Ctx) error {
 		return SendError(c, fiber.StatusInternalServerError, "Failed to revoke connected app")
 	}
 	s.log.Info("connected app revoked", "user_id", user.ID, "grant_id", id)
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// handleRevokeConnectedAppWrites clears temporary write access on one of the
+// session user's active OAuth grants while keeping read access intact.
+func (s *Server) handleRevokeConnectedAppWrites(c fiber.Ctx) error {
+	id, err := parsePositiveIntParam(c, "grantID")
+	if err != nil {
+		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
+	}
+	user := currentUser(c)
+	w := s.beginAuditedWrite(c, fiber.StatusNoContent)
+	_, err = s.oauth.RevokeConnectedAppWrites(c.Context(), user.ID, models.OAuthGrantID(id), func(tx store.StoreOps, before, after *models.OAuthGrant) error {
+		resourceKind := s.oauth.ResourceKind(before.Resource)
+		auditSet(c, audit.OAuthGrantTarget(before.ID), audit.OAuthGrantFields(before, resourceKind), audit.OAuthGrantFields(after, resourceKind))
+		return w.record(tx)
+	})
+	err = w.done(err)
+	if errors.Is(err, oauth.ErrGrantNotFound) {
+		return SendErrorWithType(c, fiber.StatusNotFound, err.Error(), models.NotFoundErrorType)
+	}
+	if err != nil {
+		s.log.Error("failed to revoke connected app write access", "error", err, "user_id", user.ID, "grant_id", id)
+		return SendError(c, fiber.StatusInternalServerError, "Failed to revoke write access")
+	}
+	s.log.Info("connected app write access revoked", "user_id", user.ID, "grant_id", id)
 	return c.SendStatus(fiber.StatusNoContent)
 }

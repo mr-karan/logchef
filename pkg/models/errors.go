@@ -26,6 +26,14 @@ const (
 	// AuthorizationErrorType indicates an authorization error
 	AuthorizationErrorType ErrorType = "AuthorizationError"
 
+	// OutboundApprovalRequiredErrorType indicates an OAuth grant attempted to
+	// attach or mutate a rule with an outside notification destination.
+	OutboundApprovalRequiredErrorType ErrorType = "outbound_approval_required"
+
+	// WriteGrantExpiredErrorType indicates an OAuth sign-in's temporary write
+	// grant has expired and the caller must re-authorize write access.
+	WriteGrantExpiredErrorType ErrorType = "write_grant_expired"
+
 	// ConflictErrorType indicates a resource conflict (e.g., already exists)
 	ConflictErrorType ErrorType = "ConflictError"
 

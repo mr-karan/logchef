@@ -1251,10 +1251,7 @@ fn alerts_dry_run_surfaces_403_for_oauth_and_creator_denied() {
     let out = run_with_stdin(cmd, &create_rule_body().to_string());
     assert!(!out.status.success());
     let err = stderr(&out);
-    assert!(
-        err.contains("A `logchef auth` sign-in cannot hold the alerts:write scope"),
-        "{err}"
-    );
+    assert!(err.contains("logchef auth --allow-writes alerts"), "{err}");
     assert!(err.contains("API token"), "{err}");
     assert!(server.requests_to("POST", "/api/v1/alerts").is_empty());
     assert!(server.requests_to("POST", "/api/v1/alerts/test").is_empty());
@@ -2032,10 +2029,8 @@ fn alerts_errors_match_section_2_and_emit_json_errors_on_stderr() {
     let out = logchef(&oauth_home, &["alerts", "pause", "4"]);
     assert!(!out.status.success());
     let err = stderr(&out);
-    assert!(
-        err.contains("A `logchef auth` sign-in cannot hold the alerts:write scope. Pass an API token that has it with --token or LOGCHEF_AUTH_TOKEN."),
-        "{err}"
-    );
+    assert!(err.contains("logchef auth --allow-writes alerts"), "{err}");
+    assert!(err.contains("LOGCHEF_AUTH_TOKEN"), "{err}");
 
     server.stub(
         "PUT",

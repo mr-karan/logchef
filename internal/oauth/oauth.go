@@ -1,9 +1,9 @@
 // Package oauth is Logchef's OAuth 2.1 authorization server. It wraps the
 // ZITADEL op provider with Logchef policy: static public clients, S256-only
-// PKCE, one fixed resource per client (RFC 8707), read-only scopes, RFC 9207
-// issuer identification, and storage in the metadata store. It also
-// authenticates the opaque access tokens it issues for the /api and /mcp
-// resource servers.
+// PKCE, one fixed resource per client (RFC 8707), read scopes plus temporary
+// step-up write scopes, RFC 9207 issuer identification, and storage in the
+// metadata store. It also authenticates the opaque access tokens it issues for
+// the /api and /mcp resource servers.
 package oauth
 
 import (
@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/zitadel/oidc/v3/pkg/op"
@@ -74,15 +76,29 @@ type Server struct {
 	// server.browser_url is set.
 	browserURL    string
 	browserOrigin string
+	consentURL    string
 	apiResource   string
 	mcpResource   string
+	allowWrites   bool
+	writeGrantTTL time.Duration
 	db            store.Store
-	clients       map[models.OAuthClientID]*client
-	hashKey       models.OAuthHashKey
-	crypto        op.Crypto
-	provider      *op.Provider
-	audit         *audit.Recorder
-	log           *slog.Logger
+
+	clientsMu sync.RWMutex
+	clients   map[models.OAuthClientID]*client
+
+	policyMu       sync.Mutex
+	cachedPolicy   writePolicy
+	cachedPolicyAt time.Time
+	policyCached   bool
+
+	clockMu sync.RWMutex
+	nowFn   func() time.Time
+
+	hashKey  models.OAuthHashKey
+	crypto   op.Crypto
+	provider *op.Provider
+	audit    *audit.Recorder
+	log      *slog.Logger
 }
 
 // New builds the authorization server from the validated configuration. The
@@ -117,8 +133,11 @@ func New(cfg *config.Config, db store.Store, rec *audit.Recorder, log *slog.Logg
 		origin:        u.Scheme + "://" + u.Host,
 		browserURL:    browserURL,
 		browserOrigin: b.Scheme + "://" + b.Host,
+		consentURL:    consentURL,
 		apiResource:   issuer + "/api",
 		mcpResource:   issuer + "/mcp",
+		allowWrites:   cfg.Auth.OAuth.WritesAllowed(),
+		writeGrantTTL: cfg.Auth.OAuth.EffectiveWriteGrantTTL(),
 		db:            db,
 		clients:       newClients(cfg.Auth.OAuth, issuer, consentURL),
 		hashKey:       models.OAuthHashKey(hashKey),
@@ -143,7 +162,7 @@ func New(cfg *config.Config, db store.Store, rec *audit.Recorder, log *slog.Logg
 		CryptoKey:             cryptoKey,
 		CodeMethodS256:        true,
 		GrantTypeRefreshToken: true,
-		SupportedScopes:       scopeStrings(ReadScopes, true),
+		SupportedScopes:       scopeStrings(allSupportedScopes(true), true),
 	}, &storage{server: s, signingKey: signingKey}, op.StaticIssuer(issuer), opts...)
 	if err != nil {
 		return nil, fmt.Errorf("creating OAuth provider: %w", err)
@@ -162,6 +181,53 @@ func (s *Server) IssuerOrigin() string { return s.origin }
 // BrowserOrigin returns the origin of the browser URL. Session-only routes
 // that change state require the browser Origin header to equal it.
 func (s *Server) BrowserOrigin() string { return s.browserOrigin }
+
+// WriteGrantTTL returns the configured TTL for temporary write grants.
+func (s *Server) WriteGrantTTL() time.Duration { return s.writeGrantTTL }
+
+// SetClock overrides the server's clock, intended for deterministic tests.
+func (s *Server) SetClock(fn func() time.Time) {
+	s.clockMu.Lock()
+	s.nowFn = fn
+	s.clockMu.Unlock()
+}
+
+func (s *Server) now() time.Time {
+	s.clockMu.RLock()
+	fn := s.nowFn
+	s.clockMu.RUnlock()
+	if fn != nil {
+		return fn().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// registerDynamicClient registers an in-memory dynamically-classified client.
+// Logchef has no HTTP dynamic client registration endpoint in P3; this exists
+// so tests can exercise the oauth.allow_dcr_writes switch and dynamic-client
+// consent/audit paths without adding DCR.
+func (s *Server) registerDynamicClient(id models.OAuthClientID, name string, resource Resource, redirectURIs []string) {
+	s.clientsMu.Lock()
+	s.clients[id] = &client{
+		info: ClientInfo{
+			ID:             id,
+			Name:           name,
+			Kind:           ClientDynamic,
+			Classification: ClientClassDynamic,
+		},
+		redirectURIs: slices.Clone(redirectURIs),
+		resource:     s.resourceURL(resource),
+		consentURL:   s.consentURL,
+	}
+	s.clientsMu.Unlock()
+}
+
+func (s *Server) clientByID(id models.OAuthClientID) (*client, bool) {
+	s.clientsMu.RLock()
+	c, ok := s.clients[id]
+	s.clientsMu.RUnlock()
+	return c, ok
+}
 
 func (s *Server) resourceURL(r Resource) string {
 	if r == ResourceMCP {
@@ -183,10 +249,10 @@ func (s *Server) ResourceKind(resource string) string {
 
 // ClientInfo describes a client, including one removed from config.
 func (s *Server) ClientInfo(id models.OAuthClientID) ClientInfo {
-	if c, ok := s.clients[id]; ok {
+	if c, ok := s.clientByID(id); ok {
 		return c.info
 	}
-	return ClientInfo{ID: id, Name: string(id), Kind: ClientUnknown}
+	return ClientInfo{ID: id, Name: string(id), Kind: ClientUnknown, Classification: ClientClassUnknown}
 }
 
 func (s *Server) hash(secret string) models.OAuthSecretHash {
