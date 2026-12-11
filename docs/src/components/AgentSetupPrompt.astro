@@ -1,7 +1,28 @@
 ---
 // The agent setup prompt for docs pages, with Starlight's copy button.
+// Each `command` in the prompt is marked so it never wraps at a hyphen on
+// narrow screens (`logchef --version` must not split after the dashes).
 import { Code } from '@astrojs/starlight/components';
 import { agentSetupPrompt } from '../data/agentSetupPrompt';
 ---
 
-<Code code={agentSetupPrompt} lang="text" title="Prompt" meta="wrap" />
+<div class="agent-setup-prompt">
+  <Code code={agentSetupPrompt} lang="text" title="Prompt" meta="wrap" mark={[/`[^`\n]+`/g]} />
+</div>
+
+<style>
+  .agent-setup-prompt :global(mark) {
+    white-space: nowrap;
+    background: none !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    color: inherit !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .agent-setup-prompt :global(mark)::before,
+  .agent-setup-prompt :global(mark)::after {
+    content: none !important;
+    display: none !important;
+  }
+</style>

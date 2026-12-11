@@ -1,5 +1,5 @@
 // The prompt a reader pastes into a coding agent to set up the Logchef CLI.
-// The landing page and the CLI and Agent Setup docs pages all show this text.
+// The Quick Start, CLI and Agent Setup docs pages all show this text.
 // Every command must exist in the latest CLI release.
 export const agentSetupPrompt = `Set up the Logchef CLI on this machine.
 

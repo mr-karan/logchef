@@ -1,7 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import HeroLogAnimation from '../components/home/HeroLogAnimation.astro';
-import { agentSetupPrompt } from '../data/agentSetupPrompt';
 
 // Read the star count once at build time so the button stays static and
 // themed. If GitHub is unreachable, the button renders without a count.
@@ -439,24 +438,6 @@ try {
       .agent-cli img { width: 720px; height: auto; }
     }
     .agent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .agent-setup {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-      gap: 2rem;
-      align-items: start;
-      margin-top: 3rem;
-    }
-    .agent-setup-copy h3 { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 0.5rem; }
-    .agent-setup-copy p { color: var(--color-text-secondary); font-size: 0.9375rem; line-height: 1.65; }
-    .term-label { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-text-muted); padding: 0 0.3rem; }
-    .term-body.agent-prompt { font-size: 0.8125rem; line-height: 1.7; }
-    .agent-prompt pre { white-space: pre-wrap; overflow-wrap: break-word; }
-    @media (max-width: 860px) {
-      .agent-setup { grid-template-columns: 1fr; gap: 1rem; }
-    }
-    @media (max-width: 640px) {
-      .term-body.agent-prompt { padding: 1rem 1.1rem; }
-    }
     .agent-proof {
       align-self: flex-start;
       margin-top: auto;
@@ -1234,20 +1215,6 @@ try {
           <span class="agent-proof">SQL · LogsQL · LogQL · LogchefQL</span>
         </a>
       </div>
-
-      <div class="agent-setup" id="agent-setup">
-        <div class="agent-setup-copy">
-          <h3>Set up with your agent</h3>
-          <p>Paste this prompt into Claude Code, Codex, or Cursor.</p>
-        </div>
-        <div class="term">
-          <div class="term-head">
-            <span class="term-label">Prompt</span>
-            <button class="copy-btn" id="agent-prompt-copy" type="button">Copy</button>
-          </div>
-          <div class="term-body agent-prompt"><pre id="agent-prompt">{agentSetupPrompt}</pre></div>
-        </div>
-      </div>
     </div>
   </section>
 
@@ -1479,16 +1446,6 @@ curl -LO https://raw.githubusercontent.com/mr-karan/logchef/main/config.toml
         (document.getElementById('code-docker') as HTMLElement).style.display = id === 'docker' ? 'block' : 'none';
         (document.getElementById('code-binary') as HTMLElement).style.display = id === 'binary' ? 'block' : 'none';
       });
-    });
-
-    document.getElementById('agent-prompt-copy')?.addEventListener('click', async function (this: HTMLElement) {
-      try {
-        await navigator.clipboard.writeText(document.getElementById('agent-prompt')?.textContent ?? '');
-        this.textContent = 'Copied!';
-      } catch {
-        this.textContent = 'Copy failed';
-      }
-      setTimeout(() => { this.textContent = 'Copy'; }, 2000);
     });
 
     document.querySelector('.quickstart-inner .copy-btn')?.addEventListener('click', function (this: HTMLElement) {

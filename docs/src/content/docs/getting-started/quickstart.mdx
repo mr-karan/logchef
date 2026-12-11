@@ -6,6 +6,8 @@ head:
 description: "Start self-hosted Logchef with Docker Compose (ClickHouse, Vector, local auth, and auto-provisioning) or a single binary, send your first log, and query it with LogchefQL."
 ---
 
+import AgentSetupPrompt from '../../../components/AgentSetupPrompt.astro';
+
 Start a self-hosted Logchef stack with Docker Compose in a few minutes, or run the single binary against an existing ClickHouse, VictoriaLogs, or Grafana Loki backend.
 
 ## Self-Hosted Docker Starter (Recommended)
@@ -102,6 +104,12 @@ Stable release builds starting with the next release after `v2.8.3` check for a 
 3. Pick a team and source, enter a LogchefQL filter, and choose a time series, stat, breakdown, or table panel.
 4. Use **group by** on a time series or breakdown to split counts by `service_name` or `severity_text`.
 5. Save the dashboard. See [Dashboards](/features/dashboards/) for mixed-source grids and caching.
+
+## Set up the CLI with your agent
+
+Paste this prompt into a coding agent such as Claude Code, Codex, or Cursor. The agent installs the [Logchef CLI](/integration/cli/), walks you through signing in to your server, and adds a line to your agent instructions so it uses the CLI for log investigations.
+
+<AgentSetupPrompt />
 
 <a id="explore-your-next-workflow"></a>
 
