@@ -331,6 +331,10 @@ tidy:
 # Run all checks
 check: fmt vet lint sqlc-generate test
 
+# Print the Markdown capability matrix from internal/parity/manifest.json
+parity-matrix:
+    @go run ./internal/parity/cmd/parity-matrix
+
 # === Docker ===
 docker-image := "mr-karan/logchef"
 docker-tag := version # Use the simple git describe output for the tag

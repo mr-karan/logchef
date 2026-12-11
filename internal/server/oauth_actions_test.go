@@ -42,14 +42,16 @@ var allOAuthWriteAndReadScopes = []models.TokenScope{
 	models.TokenScopeAuditRead,
 }
 
-func newFullOAuthEnv(t *testing.T, role models.UserRole) *oauthEnv {
+// newFullOAuthEnv starts a server with every conditional route registered,
+// signed in as a global admin.
+func newFullOAuthEnv(t *testing.T) *oauthEnv {
 	t.Helper()
 	cfg := testOAuthConfig()
 	cfg.Alerts.Enabled = true
 	cfg.Alerts.DefaultLookback = 5 * time.Minute
 	cfg.Reports = config.ReportsConfig{Enabled: true, QueryBudget: 5 * time.Minute, MaxConcurrentRuns: 2}
 	cfg.Auth.Local.Enabled = true
-	return newOAuthEnvWithConfig(t, cfg, role)
+	return newOAuthEnvWithConfig(t, cfg, models.UserRoleAdmin)
 }
 
 // attachWriteScopedOAuth wires a test OAuth bearer token holding every read and
@@ -103,7 +105,7 @@ func TestOAuthDelegatedAdminMutationMatrix(t *testing.T) {
 	t.Parallel()
 	const oauthToken = "oauth-admin-all-writes"
 
-	e := newFullOAuthEnv(t, models.UserRoleAdmin)
+	e := newFullOAuthEnv(t)
 	attachWriteScopedOAuth(e, oauthToken, e.user)
 	ctx := context.Background()
 
@@ -572,7 +574,7 @@ func TestEveryMutatingAPIRouteHasOAuthActionAndFailsClosed(t *testing.T) {
 	t.Parallel()
 	const oauthToken = "oauth-walk-all-writes"
 
-	e := newFullOAuthEnv(t, models.UserRoleAdmin)
+	e := newFullOAuthEnv(t)
 	attachWriteScopedOAuth(e, oauthToken, e.user)
 	team, src := mkTestTeam(t, e.db, "walk-team", e.user)
 

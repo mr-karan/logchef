@@ -1,0 +1,1140 @@
+[
+  {
+    "route": "GET /metrics",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "infra"
+  },
+  {
+    "route": "GET /api/v1/health",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "infra"
+  },
+  {
+    "route": "GET /api/v1/meta",
+    "tier": "A",
+    "effect": "read",
+    "mcp": "get_meta",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/auth/login",
+    "tier": "C",
+    "effect": "read",
+    "exempt": "human_only"
+  },
+  {
+    "route": "POST /api/v1/auth/local/login",
+    "tier": "C",
+    "effect": "credential",
+    "exempt": "human_only"
+  },
+  {
+    "route": "GET /api/v1/auth/callback",
+    "tier": "C",
+    "effect": "credential",
+    "exempt": "human_only",
+    "note": "completes OIDC sign-in and creates a browser session"
+  },
+  {
+    "route": "POST /api/v1/auth/logout",
+    "tier": "C",
+    "effect": "credential",
+    "exempt": "human_only"
+  },
+  {
+    "route": "GET /api/v1/me",
+    "tier": "A",
+    "effect": "read",
+    "cli": "whoami",
+    "mcp": "get_profile"
+  },
+  {
+    "route": "GET /api/v1/me/teams",
+    "tier": "A",
+    "effect": "read",
+    "cli": "teams",
+    "mcp": "get_teams"
+  },
+  {
+    "route": "GET /api/v1/me/preferences",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "ui_only"
+  },
+  {
+    "route": "PUT /api/v1/me/preferences",
+    "tier": "D",
+    "effect": "write",
+    "exempt": "ui_only"
+  },
+  {
+    "route": "PUT /api/v1/me/password",
+    "tier": "C",
+    "effect": "credential",
+    "exempt": "human_only"
+  },
+  {
+    "route": "GET /api/v1/me/query-history",
+    "tier": "A",
+    "effect": "read",
+    "cli": "history",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/me/tokens",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/me/tokens",
+    "tier": "C",
+    "effect": "credential",
+    "exempt": "human_only"
+  },
+  {
+    "route": "DELETE /api/v1/me/tokens/:tokenID",
+    "tier": "C",
+    "effect": "credential",
+    "exempt": "human_only"
+  },
+  {
+    "route": "GET /api/v1/query-shares/:token",
+    "tier": "A",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/query-shares/:token",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/query-shares",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/users",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/users",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/admin/users",
+    "tier": "C",
+    "effect": "access",
+    "exempt": "human_only"
+  },
+  {
+    "route": "GET /api/v1/admin/users/:userID",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/admin/users/:userID",
+    "tier": "C",
+    "effect": "access",
+    "exempt": "human_only"
+  },
+  {
+    "route": "DELETE /api/v1/admin/users/:userID",
+    "tier": "C",
+    "effect": "destructive",
+    "exempt": "human_only"
+  },
+  {
+    "route": "POST /api/v1/admin/users/:userID/password",
+    "tier": "C",
+    "effect": "credential",
+    "exempt": "human_only"
+  },
+  {
+    "route": "GET /api/v1/admin/service-accounts",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/admin/service-accounts",
+    "tier": "C",
+    "effect": "access",
+    "exempt": "human_only"
+  },
+  {
+    "route": "DELETE /api/v1/admin/service-accounts/:userID",
+    "tier": "C",
+    "effect": "destructive",
+    "exempt": "human_only"
+  },
+  {
+    "route": "GET /api/v1/admin/service-accounts/:userID/tokens",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/admin/service-accounts/:userID/tokens",
+    "tier": "C",
+    "effect": "credential",
+    "exempt": "human_only"
+  },
+  {
+    "route": "DELETE /api/v1/admin/service-accounts/:userID/tokens/:tokenID",
+    "tier": "C",
+    "effect": "credential",
+    "exempt": "human_only"
+  },
+  {
+    "route": "GET /api/v1/admin/service-accounts/:userID/teams",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/admin/service-accounts/:userID/teams",
+    "tier": "C",
+    "effect": "access",
+    "exempt": "human_only"
+  },
+  {
+    "route": "DELETE /api/v1/admin/service-accounts/:userID/teams/:teamID",
+    "tier": "C",
+    "effect": "access",
+    "exempt": "human_only"
+  },
+  {
+    "route": "GET /api/v1/admin/teams",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/team-memberships",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/admin/teams",
+    "tier": "B",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/admin/teams/:teamID",
+    "tier": "B",
+    "effect": "destructive",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/teams/:teamID",
+    "tier": "B",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/members",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/members",
+    "tier": "B",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/teams/:teamID/members/:userID",
+    "tier": "B",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/teams/:teamID/members/:userID",
+    "tier": "B",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources",
+    "tier": "A",
+    "effect": "read",
+    "cli": "sources",
+    "mcp": [
+      "get_team_sources",
+      "get_sources"
+    ]
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources",
+    "tier": "B",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/teams/:teamID/sources/:sourceID",
+    "tier": "B",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/sources",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/admin/sources",
+    "tier": "B",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/admin/sources/validate",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/admin/sources/:sourceID",
+    "tier": "B",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/admin/sources/:sourceID",
+    "tier": "B",
+    "effect": "destructive",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/sources/:sourceID/stats",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/sources/:sourceID/activity",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/sources/:sourceID/advisor",
+    "tier": "B",
+    "effect": "read",
+    "cli": "advisor"
+  },
+  {
+    "route": "POST /api/v1/admin/sources/:sourceID/advisor/refresh",
+    "tier": "B",
+    "effect": "write",
+    "cli": "advisor --refresh"
+  },
+  {
+    "route": "PUT /api/v1/admin/sources/:sourceID/advisor/schedule",
+    "tier": "B",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/admin/sources/:sourceID/advisor/findings/:findingID/dismissal",
+    "tier": "B",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/admin/sources/:sourceID/advisor/findings/:findingID/dismissal",
+    "tier": "B",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/query-stats",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/audit-events",
+    "tier": "B",
+    "effect": "read",
+    "cli": "audit list"
+  },
+  {
+    "route": "GET /api/v1/admin/audit-events/export",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/provisioning/export",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/settings",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/settings/category/:category",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/settings/:key",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/admin/settings/:key",
+    "tier": "C",
+    "effect": "write",
+    "exempt": "human_only"
+  },
+  {
+    "route": "DELETE /api/v1/admin/settings/:key",
+    "tier": "C",
+    "effect": "destructive",
+    "exempt": "human_only"
+  },
+  {
+    "route": "POST /api/v1/admin/settings/test-email",
+    "tier": "C",
+    "effect": "send",
+    "exempt": "human_only"
+  },
+  {
+    "route": "GET /api/v1/admin/update-status",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "ui_only"
+  },
+  {
+    "route": "GET /api/v1/admin/saved-queries",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/admin/collection-links/report",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources/:sourceID",
+    "tier": "A",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources/:sourceID/stats",
+    "tier": "A",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources/:sourceID/activity",
+    "tier": "A",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/logs/query",
+    "tier": "A",
+    "effect": "read",
+    "cli": [
+      "sql",
+      "find"
+    ],
+    "mcp": "query_logs"
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/logs/windowed",
+    "tier": "D",
+    "effect": "read",
+    "variant_of": "POST /api/v1/teams/:teamID/sources/:sourceID/logs/query"
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources/:sourceID/logs/stream-fields",
+    "tier": "A",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources/:sourceID/logs/tail",
+    "tier": "A",
+    "effect": "read",
+    "cli": "tail",
+    "mcp_exempt": "stream"
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/logs/export",
+    "tier": "A",
+    "effect": "read",
+    "cli": "sql --stream",
+    "mcp_exempt": "stream"
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/logs/query/:queryID/cancel",
+    "tier": "A",
+    "effect": "write",
+    "mcp_exempt": "sync_call",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/exports",
+    "tier": "A",
+    "effect": "write",
+    "cli": "sql --output csv",
+    "mcp_exempt": "file_export"
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources/:sourceID/exports/:exportID",
+    "tier": "A",
+    "effect": "read",
+    "cli": "sql --output csv",
+    "mcp_exempt": "file_export"
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources/:sourceID/exports/:exportID/download",
+    "tier": "A",
+    "effect": "read",
+    "cli": "sql --output csv",
+    "mcp_exempt": "file_export"
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources/:sourceID/schema",
+    "tier": "A",
+    "effect": "read",
+    "cli": [
+      "schema",
+      "fields"
+    ],
+    "mcp": "get_source_schema"
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/logs/histogram",
+    "tier": "A",
+    "effect": "read",
+    "cli": "histogram",
+    "mcp": "get_log_histogram"
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/logs/context",
+    "tier": "A",
+    "effect": "read",
+    "mcp": "get_log_context",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/logchefql/translate",
+    "tier": "A",
+    "effect": "read",
+    "cli": "explain",
+    "mcp": "translate_logchefql"
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/logchefql/validate",
+    "tier": "A",
+    "effect": "read",
+    "cli": "explain",
+    "mcp": "validate_logchefql"
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/logchefql/query",
+    "tier": "A",
+    "effect": "read",
+    "cli": "query",
+    "mcp": "query_logchefql"
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources/:sourceID/fields/values",
+    "tier": "A",
+    "effect": "read",
+    "mcp": "get_all_field_dimensions",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources/:sourceID/fields/:fieldName/values",
+    "tier": "A",
+    "effect": "read",
+    "cli": "fields",
+    "mcp": "get_field_values"
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/generate-sql",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "ai_assistant"
+  },
+  {
+    "route": "POST /api/v1/ask-chef/turns",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "ai_assistant"
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources/:sourceID/views",
+    "tier": "A",
+    "effect": "read",
+    "cli": "views list",
+    "mcp": "list_saved_views"
+  },
+  {
+    "route": "POST /api/v1/teams/:teamID/sources/:sourceID/views",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/teams/:teamID/sources/:sourceID/views/:viewID",
+    "tier": "A",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/teams/:teamID/sources/:sourceID/views/:viewID",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/teams/:teamID/sources/:sourceID/views/:viewID",
+    "tier": "A",
+    "effect": "destructive",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/teams/:teamID/sources/:sourceID/views/:viewID/default",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/teams/:teamID/sources/:sourceID/views/:viewID/default",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/saved-queries",
+    "tier": "A",
+    "effect": "read",
+    "cli": [
+      "saved-queries",
+      "collections"
+    ],
+    "mcp": "list_saved_queries"
+  },
+  {
+    "route": "POST /api/v1/saved-queries",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/saved-queries/:queryID",
+    "tier": "A",
+    "effect": "read",
+    "mcp": "get_saved_query",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/saved-queries/:queryID",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/saved-queries/:queryID",
+    "tier": "A",
+    "effect": "destructive",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/saved-queries/:queryID/resolve",
+    "tier": "A",
+    "effect": "read",
+    "cli": "saved-queries",
+    "mcp_exempt": "cli_team_helper"
+  },
+  {
+    "route": "GET /api/v1/collections",
+    "tier": "A",
+    "effect": "write",
+    "mcp": "list_collections",
+    "planned": true,
+    "note": "auto-creates personal collection on first call"
+  },
+  {
+    "route": "GET /api/v1/collections/:collectionID",
+    "tier": "A",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/collections/:collectionID/members",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/collections/:collectionID/teams",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/collections/:collectionID/items",
+    "tier": "A",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/collections",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/collections/:collectionID",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/collections/:collectionID",
+    "tier": "A",
+    "effect": "destructive",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/collections/:collectionID/members",
+    "tier": "B",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/collections/:collectionID/members/:userID",
+    "tier": "B",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/collections/:collectionID/members/:userID",
+    "tier": "B",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/collections/:collectionID/teams",
+    "tier": "B",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/collections/:collectionID/teams/:teamID",
+    "tier": "B",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/collections/:collectionID/items",
+    "tier": "A",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/collections/:collectionID/items/:queryID",
+    "tier": "A",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/collections/:collectionID/items/:queryID",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/alerts",
+    "tier": "A",
+    "effect": "read",
+    "cli": "alerts list",
+    "mcp": "list_alerts"
+  },
+  {
+    "route": "POST /api/v1/alerts",
+    "tier": "A",
+    "effect": "write",
+    "cli": "alerts create",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/alerts/preview",
+    "tier": "A",
+    "effect": "read",
+    "class": "preview",
+    "preview_of": "POST /api/v1/alerts",
+    "cli": "alerts create --dry-run"
+  },
+  {
+    "route": "POST /api/v1/alerts/test",
+    "tier": "A",
+    "effect": "read",
+    "cli": "alerts test",
+    "mcp": "test_alert"
+  },
+  {
+    "route": "POST /api/v1/alerts/backtest",
+    "tier": "A",
+    "effect": "read",
+    "cli": "alerts backtest",
+    "mcp": "backtest_alert"
+  },
+  {
+    "route": "GET /api/v1/alerts/:alertID",
+    "tier": "A",
+    "effect": "read",
+    "cli": "alerts get",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/alerts/:alertID",
+    "tier": "A",
+    "effect": "write",
+    "cli": [
+      "alerts update",
+      "alerts pause",
+      "alerts resume"
+    ],
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/alerts/:alertID/preview",
+    "tier": "A",
+    "effect": "read",
+    "class": "preview",
+    "preview_of": "PUT /api/v1/alerts/:alertID",
+    "cli": "alerts update --dry-run"
+  },
+  {
+    "route": "DELETE /api/v1/alerts/:alertID",
+    "tier": "A",
+    "effect": "destructive",
+    "cli": "alerts delete",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/alerts/:alertID/history",
+    "tier": "A",
+    "effect": "read",
+    "cli": "alerts history",
+    "mcp": "get_alert_history"
+  },
+  {
+    "route": "GET /api/v1/alerts/:alertID/instances",
+    "tier": "A",
+    "effect": "read",
+    "cli": "alerts instances",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/alerts/:alertID/resolve",
+    "tier": "A",
+    "effect": "send",
+    "cli": "alerts resolve",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/alert-silences",
+    "tier": "A",
+    "effect": "read",
+    "cli": "silences list",
+    "mcp": "list_alert_silences"
+  },
+  {
+    "route": "POST /api/v1/alert-silences",
+    "tier": "B",
+    "effect": "write",
+    "cli": "silences create"
+  },
+  {
+    "route": "PUT /api/v1/alert-silences/:silenceID",
+    "tier": "B",
+    "effect": "write",
+    "cli": "silences update"
+  },
+  {
+    "route": "DELETE /api/v1/alert-silences/:silenceID",
+    "tier": "B",
+    "effect": "destructive",
+    "cli": "silences delete"
+  },
+  {
+    "route": "GET /api/v1/notification-destinations",
+    "tier": "A",
+    "effect": "read",
+    "cli": "destinations list",
+    "mcp": "list_destinations"
+  },
+  {
+    "route": "POST /api/v1/notification-destinations",
+    "tier": "B",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/notification-destinations/test",
+    "tier": "B",
+    "effect": "send",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/notification-destinations/:destinationID",
+    "tier": "B",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/notification-destinations/:destinationID",
+    "tier": "B",
+    "effect": "destructive",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/dashboards",
+    "tier": "A",
+    "effect": "read",
+    "cli": "dashboards list",
+    "mcp": "list_dashboards"
+  },
+  {
+    "route": "POST /api/v1/dashboards",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/dashboards/:dashboardID",
+    "tier": "A",
+    "effect": "read",
+    "mcp": "get_dashboard",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/dashboards/:dashboardID",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/dashboards/:dashboardID",
+    "tier": "A",
+    "effect": "destructive",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/reports",
+    "tier": "A",
+    "effect": "read",
+    "cli": "reports list",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/reports",
+    "tier": "B",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/reports/recipient-options",
+    "tier": "A",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/reports/:reportID",
+    "tier": "A",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "PUT /api/v1/reports/:reportID",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/reports/:reportID",
+    "tier": "B",
+    "effect": "destructive",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/reports/:reportID/pause",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/reports/:reportID/resume",
+    "tier": "A",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/reports/:reportID/claim",
+    "tier": "A",
+    "effect": "access",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/reports/:reportID/run",
+    "tier": "A",
+    "effect": "send",
+    "cli": "reports run",
+    "planned": true
+  },
+  {
+    "route": "POST /api/v1/reports/:reportID/preview",
+    "tier": "B",
+    "effect": "read",
+    "planned": true
+  },
+  {
+    "route": "GET /api/v1/reports/:reportID/runs",
+    "tier": "A",
+    "effect": "read",
+    "cli": "reports runs",
+    "planned": true
+  },
+  {
+    "route": "DELETE /api/v1/reports/:reportID/recipients/me",
+    "tier": "B",
+    "effect": "write",
+    "planned": true
+  },
+  {
+    "route": "GET /oauth/authorize",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "protocol"
+  },
+  {
+    "route": "POST /oauth/authorize",
+    "tier": "D",
+    "effect": "credential",
+    "exempt": "protocol"
+  },
+  {
+    "route": "POST /oauth/token",
+    "tier": "D",
+    "effect": "credential",
+    "exempt": "protocol"
+  },
+  {
+    "route": "POST /oauth/revoke",
+    "tier": "D",
+    "effect": "credential",
+    "exempt": "protocol"
+  },
+  {
+    "route": "GET /.well-known/oauth-authorization-server",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "protocol"
+  },
+  {
+    "route": "GET /.well-known/oauth-protected-resource/mcp",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "protocol"
+  },
+  {
+    "route": "GET /.well-known/oauth-protected-resource",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "protocol"
+  },
+  {
+    "route": "GET /api/v1/oauth/requests/:requestID",
+    "tier": "C",
+    "effect": "read",
+    "exempt": "human_only"
+  },
+  {
+    "route": "POST /api/v1/oauth/requests/:requestID/decision",
+    "tier": "C",
+    "effect": "credential",
+    "exempt": "human_only"
+  },
+  {
+    "route": "GET /api/v1/me/connected-apps",
+    "tier": "C",
+    "effect": "read",
+    "exempt": "human_only"
+  },
+  {
+    "route": "DELETE /api/v1/me/connected-apps/:grantID",
+    "tier": "C",
+    "effect": "credential",
+    "exempt": "human_only"
+  },
+  {
+    "route": "DELETE /api/v1/me/connected-apps/:grantID/writes",
+    "tier": "C",
+    "effect": "credential",
+    "exempt": "human_only"
+  },
+  {
+    "route": "POST /mcp",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "protocol"
+  },
+  {
+    "route": "GET /mcp",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "protocol"
+  },
+  {
+    "route": "DELETE /mcp",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "protocol"
+  },
+  {
+    "route": "GET /*",
+    "tier": "D",
+    "effect": "read",
+    "exempt": "ui_only"
+  }
+]

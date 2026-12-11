@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "cli/**"
+      - "internal/parity/**"
       - ".agents/skills/logchef/**"
       - ".agents/skills/logchef-setup/**"
       - "rust-toolchain.toml"
@@ -11,6 +12,7 @@ on:
   pull_request:
     paths:
       - "cli/**"
+      - "internal/parity/**"
       - ".agents/skills/logchef/**"
       - ".agents/skills/logchef-setup/**"
       - "rust-toolchain.toml"

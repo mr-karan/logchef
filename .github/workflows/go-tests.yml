@@ -11,6 +11,7 @@ on:
       - '.golangci.yml'
       - 'internal/**/migrations/**'
       - 'internal/**/queries.sql'
+      - 'internal/parity/**'
       - '.github/workflows/go-tests.yml'
       - '.github/scripts/go-test-shards.py'
   pull_request:
@@ -23,6 +24,7 @@ on:
       - '.golangci.yml'
       - 'internal/**/migrations/**'
       - 'internal/**/queries.sql'
+      - 'internal/parity/**'
       - '.github/workflows/go-tests.yml'
       - '.github/scripts/go-test-shards.py'
 

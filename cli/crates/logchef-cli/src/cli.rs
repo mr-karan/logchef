@@ -275,6 +275,52 @@ fn wants_update_check(command: Option<&Commands>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use clap::Command;
+    use serde::Deserialize;
+
+    const PARITY_MANIFEST_JSON: &str = include_str!("../../../../internal/parity/manifest.json");
+    const CORE_SKILL_MD: &str = include_str!("../../../../.agents/skills/logchef/SKILL.md");
+
+    /// Top-level commands whose whole subtree is local, so they need no entry
+    /// in internal/parity/manifest.json. A new subcommand under one of these
+    /// that calls the server must be mapped by hand; this check won't flag it.
+    const CLI_LOCAL: &[&str] = &[
+        "auth",
+        "config",
+        "doctor",
+        "open",
+        "agent",
+        "skills",
+        "completions",
+    ];
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum StringOrVec {
+        One(String),
+        Many(Vec<String>),
+    }
+
+    impl StringOrVec {
+        fn as_slice(&self) -> Vec<&str> {
+            match self {
+                StringOrVec::One(s) => vec![s.as_str()],
+                StringOrVec::Many(v) => v.iter().map(String::as_str).collect(),
+            }
+        }
+    }
+
+    // Only the fields this test reads. The Go parity test parses the
+    // manifest strictly, so a new field there needs no change here.
+    #[derive(Deserialize)]
+    struct ManifestEntry {
+        route: String,
+        tier: String,
+        #[serde(default)]
+        cli: Option<StringOrVec>,
+    }
 
     fn update_check_for(args: &[&str]) -> bool {
         let cli = Cli::try_parse_from(args).unwrap();
@@ -325,5 +371,349 @@ mod tests {
             "-f",
             "patch.json"
         ]));
+    }
+
+    /// Resolves a manifest `cli` spec (subcommand path + optional named flags,
+    /// e.g. `alerts create --dry-run` or `sql --output csv`) against `root`
+    /// (`Cli::command()`), returning the resolved leaf subcommand path.
+    fn resolve_cli_spec(root: &Command, spec: &str) -> std::result::Result<String, String> {
+        let tokens: Vec<&str> = spec.split_whitespace().collect();
+        if tokens.is_empty() {
+            return Err("empty cli spec".to_string());
+        }
+
+        let mut cmd = root;
+        let mut path = Vec::new();
+        let mut idx = 0;
+
+        while idx < tokens.len() && !tokens[idx].starts_with('-') {
+            let tok = tokens[idx];
+            match cmd
+                .get_subcommands()
+                .find(|sub| sub.get_name() == tok && sub.get_name() != "help")
+            {
+                Some(sub) => {
+                    path.push(sub.get_name());
+                    cmd = sub;
+                    idx += 1;
+                }
+                None => {
+                    let under = if path.is_empty() {
+                        "logchef".to_string()
+                    } else {
+                        format!("logchef {}", path.join(" "))
+                    };
+                    return Err(format!("subcommand '{tok}' does not exist under '{under}'"));
+                }
+            }
+        }
+
+        if path.is_empty() {
+            return Err("cli spec must start with a subcommand".to_string());
+        }
+        if cmd.is_subcommand_required_set() {
+            return Err(format!("'{}' requires a leaf subcommand", path.join(" ")));
+        }
+
+        while idx < tokens.len() {
+            let flag_tok = tokens[idx];
+            let Some(rest) = flag_tok.strip_prefix("--") else {
+                return Err(format!(
+                    "expected a long flag starting with '--', got '{flag_tok}'"
+                ));
+            };
+            let (flag_name, inline_val) = match rest.split_once('=') {
+                Some((n, v)) => (n, Some(v)),
+                None => (rest, None),
+            };
+            let arg = cmd
+                .get_arguments()
+                .chain(root.get_arguments().filter(|a| a.is_global_set()))
+                .find(|a| {
+                    a.get_long() == Some(flag_name)
+                        || a.get_visible_aliases()
+                            .is_some_and(|aliases| aliases.contains(&flag_name))
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "flag '--{flag_name}' does not exist on 'logchef {}'",
+                        path.join(" ")
+                    )
+                })?;
+
+            idx += 1;
+            let takes_value = arg.get_action().takes_values();
+            if takes_value {
+                let value = match inline_val {
+                    Some(v) => Some(v),
+                    None if idx < tokens.len() && !tokens[idx].starts_with('-') => {
+                        let v = tokens[idx];
+                        idx += 1;
+                        Some(v)
+                    }
+                    None => None,
+                };
+                if let Some(val) = value {
+                    let possible = arg.get_possible_values();
+                    if !possible.is_empty() && !possible.iter().any(|pv| pv.matches(val, false)) {
+                        let valid: Vec<&str> = possible.iter().map(|pv| pv.get_name()).collect();
+                        return Err(format!(
+                            "value '{val}' is not valid for '--{flag_name}' on 'logchef {}' (valid: {})",
+                            path.join(" "),
+                            valid.join(", ")
+                        ));
+                    }
+                }
+            } else if inline_val.is_some() {
+                return Err(format!(
+                    "boolean flag '--{flag_name}' on 'logchef {}' does not take a value",
+                    path.join(" ")
+                ));
+            }
+        }
+
+        Ok(path.join(" "))
+    }
+
+    fn collect_leaf_subcommands(cmd: &Command, prefix: &[&str], out: &mut BTreeSet<String>) {
+        let children: Vec<&Command> = cmd
+            .get_subcommands()
+            .filter(|sub| sub.get_name() != "help")
+            .collect();
+        if children.is_empty() {
+            if !prefix.is_empty() {
+                out.insert(prefix.join(" "));
+            }
+            return;
+        }
+        if !prefix.is_empty() && !cmd.is_subcommand_required_set() {
+            out.insert(prefix.join(" "));
+        }
+        for sub in children {
+            let mut next = prefix.to_vec();
+            next.push(sub.get_name());
+            collect_leaf_subcommands(sub, &next, out);
+        }
+    }
+
+    fn is_ident_byte(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+    }
+
+    /// Reports whether `haystack` contains `needle` bounded on both sides by
+    /// non-identifier characters (so `history` does not match `alert-history`).
+    fn contains_phrase_bounded(haystack: &str, needle: &str) -> bool {
+        let bytes = haystack.as_bytes();
+        let mut start = 0;
+        while let Some(rel) = haystack[start..].find(needle) {
+            let pos = start + rel;
+            let end = pos + needle.len();
+            let left_ok = pos == 0 || !is_ident_byte(bytes[pos - 1]);
+            let right_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
+            if left_ok && right_ok {
+                return true;
+            }
+            start = pos + 1;
+        }
+        false
+    }
+
+    /// Splits the first column of a Markdown table row (`| col1 | col2 |`),
+    /// respecting escaped `\|` pipes inside the cell.
+    fn markdown_first_cell(line: &str) -> Option<&str> {
+        let trimmed = line.trim_start();
+        let rest = trimmed.strip_prefix('|')?;
+        let bytes = rest.as_bytes();
+        for i in 0..bytes.len() {
+            if bytes[i] == b'|' && (i == 0 || bytes[i - 1] != b'\\') {
+                return Some(&rest[..i]);
+            }
+        }
+        None
+    }
+
+    fn line_mentions_command(line: &str, cmd_tokens: &[&str]) -> bool {
+        if cmd_tokens.len() == 1 {
+            return contains_phrase_bounded(line, &format!("logchef {}", cmd_tokens[0]));
+        }
+
+        let full = format!("logchef {}", cmd_tokens.join(" "));
+        if contains_phrase_bounded(line, &full) {
+            return true;
+        }
+
+        // Support compact documentation forms used in SKILL.md's cheat-sheet table:
+        // 1. Pipe alternation: `logchef alerts test\|backtest\|create\|update...`
+        // 2. Same-cell slash shorthand: | `logchef alerts list` / `get <id>` / `history <id>` |
+        if cmd_tokens.len() == 2 {
+            let (parent, sub) = (cmd_tokens[0], cmd_tokens[1]);
+            let parent_prefix = format!("logchef {parent} ");
+            let mut search = 0;
+            while let Some(rel) = line[search..].find(&parent_prefix) {
+                let pos = search + rel;
+                let left_ok = pos == 0 || !is_ident_byte(line.as_bytes()[pos - 1]);
+                if left_ok {
+                    let after = &line[pos + parent_prefix.len()..];
+                    let token_end = after
+                        .find(|c: char| c.is_whitespace() || c == '`')
+                        .unwrap_or(after.len());
+                    let token = &after[..token_end];
+                    let normalized = token.replace("\\|", "|");
+                    if normalized.split('|').any(|part| part == sub) {
+                        return true;
+                    }
+                }
+                search = pos + 1;
+            }
+
+            if let Some(cell) = markdown_first_cell(line) {
+                let has_parent = contains_phrase_bounded(cell, &format!("logchef {parent}"));
+                let has_backticked_sub = cell.contains(&format!("`{sub} "))
+                    || cell.contains(&format!("`{sub}`"))
+                    || cell.contains(&format!("`{sub}<"))
+                    || cell.contains(&format!("`{sub}["));
+                if has_parent && has_backticked_sub {
+                    return true;
+                }
+            }
+        }
+
+        false
+    }
+
+    fn skill_documents_command(skill: &str, spec: &str) -> bool {
+        let tokens: Vec<&str> = spec.split_whitespace().collect();
+        let split = tokens
+            .iter()
+            .position(|t| t.starts_with('-'))
+            .unwrap_or(tokens.len());
+        let cmd_tokens = &tokens[..split];
+        let flag_tokens = &tokens[split..];
+        let flag_phrase = flag_tokens.join(" ");
+
+        skill.lines().any(|line| {
+            line_mentions_command(line, cmd_tokens)
+                && (flag_tokens.is_empty() || contains_phrase_bounded(line, &flag_phrase))
+        })
+    }
+
+    #[test]
+    fn cli_parity_manifest_and_skills() {
+        let entries: Vec<ManifestEntry> = serde_json::from_str(PARITY_MANIFEST_JSON)
+            .expect("failed to parse internal/parity/manifest.json");
+        let root = Cli::command();
+
+        let mut problems = Vec::new();
+        let mut manifest_leaves: BTreeMap<String, Vec<String>> = BTreeMap::new();
+
+        // 1. Every `cli` value resolves against Cli::command(), including named flags.
+        // 2. Every manifested Tier A CLI command appears in .agents/skills/logchef/SKILL.md.
+        for entry in &entries {
+            let Some(cli_specs) = &entry.cli else {
+                continue;
+            };
+            for spec in cli_specs.as_slice() {
+                match resolve_cli_spec(&root, spec) {
+                    Ok(leaf) => {
+                        manifest_leaves
+                            .entry(leaf)
+                            .or_default()
+                            .push(entry.route.clone());
+                    }
+                    Err(err) => {
+                        problems.push(format!(
+                            "manifest route '{}' has invalid cli '{}': {}; fix internal/parity/manifest.json or update clap in cli.rs",
+                            entry.route, spec, err
+                        ));
+                    }
+                }
+
+                if entry.tier == "A" && !skill_documents_command(CORE_SKILL_MD, spec) {
+                    problems.push(format!(
+                        "Tier A CLI command '{}' (route '{}') is not documented in .agents/skills/logchef/SKILL.md; document it there and run cli/scripts/sync-skill.sh",
+                        spec, entry.route
+                    ));
+                }
+            }
+        }
+
+        // 3. Every leaf clap subcommand appears in the manifest or in CLI_LOCAL.
+        let top_commands: BTreeSet<&str> = root
+            .get_subcommands()
+            .filter(|s| s.get_name() != "help")
+            .map(|s| s.get_name())
+            .collect();
+        for local in CLI_LOCAL {
+            if !top_commands.contains(local) {
+                problems.push(format!(
+                    "CLI_LOCAL entry '{local}' is not a top-level command in Cli::command(); remove it from CLI_LOCAL"
+                ));
+            }
+        }
+
+        let mut all_leaves = BTreeSet::new();
+        collect_leaf_subcommands(&root, &[], &mut all_leaves);
+        for leaf in &all_leaves {
+            let top = leaf.split_whitespace().next().unwrap_or("");
+            let is_local = CLI_LOCAL.contains(&top);
+            let in_manifest = manifest_leaves.contains_key(leaf);
+            if !is_local && !in_manifest {
+                problems.push(format!(
+                    "CLI leaf subcommand '{leaf}' is not mapped in internal/parity/manifest.json and not in CLI_LOCAL; map it to its HTTP route in manifest.json or add it to CLI_LOCAL if purely local"
+                ));
+            }
+            if is_local && in_manifest {
+                problems.push(format!(
+                    "CLI leaf subcommand '{leaf}' is in both CLI_LOCAL and internal/parity/manifest.json ({:?}); keep local commands only in CLI_LOCAL",
+                    manifest_leaves[leaf]
+                ));
+            }
+        }
+
+        assert!(
+            problems.is_empty(),
+            "CLI parity check failed with {} problem(s):\n  - {}",
+            problems.len(),
+            problems.join("\n  - ")
+        );
+    }
+
+    #[test]
+    fn cli_parity_helpers_reject_bad_inputs() {
+        let root = Cli::command();
+
+        assert!(resolve_cli_spec(&root, "alerts create --dry-run").is_ok());
+        assert!(resolve_cli_spec(&root, "sql --output csv").is_ok());
+        assert!(resolve_cli_spec(&root, "advisor --refresh").is_ok());
+
+        assert!(resolve_cli_spec(&root, "alerts nonexistent").is_err());
+        assert!(resolve_cli_spec(&root, "alerts create --nonexistent-flag").is_err());
+        assert!(resolve_cli_spec(&root, "sql --output bogus").is_err());
+        assert!(resolve_cli_spec(&root, "alerts").is_err());
+        assert!(resolve_cli_spec(&root, "alerts create --dry-run=yes").is_err());
+
+        // Prose mentioning "alert history" must not satisfy the `history` command.
+        assert!(!skill_documents_command(
+            "Read alert history for the last 24h.",
+            "history"
+        ));
+        // A two-word command needs the `logchef` prefix, as in a shell line.
+        for prose in [
+            "Open the alerts list page in the UI.",
+            "Use `alerts list` there.",
+            "kubectl alerts list",
+        ] {
+            assert!(!skill_documents_command(prose, "alerts list"), "{prose}");
+        }
+        assert!(skill_documents_command(
+            "Run `logchef alerts list`.",
+            "alerts list"
+        ));
+        assert!(!skill_documents_command(CORE_SKILL_MD, "dashboards get"));
+        assert!(!skill_documents_command(
+            CORE_SKILL_MD,
+            "saved-queries create"
+        ));
+        assert!(!skill_documents_command(CORE_SKILL_MD, "sql --nonexistent"));
     }
 }
