@@ -233,13 +233,21 @@ func TestReportExternalSettingsUpgrade(t *testing.T) {
 	}
 	storetest.CheckReportExternalSettings(t, opener(dsn)(t))
 
-	// The statement adds nothing when it runs again.
+	// The statement adds nothing when it runs again. Later migrations add
+	// settings of their own, so compare with the count before the rerun.
+	countSettings := func() int {
+		var n int
+		if err := conn.QueryRow(ctx, `SELECT count(*) FROM system_settings`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := countSettings()
 	if _, err := conn.Exec(ctx, readMigration(t, "000031_add_report_external_settings.up.sql")); err != nil {
 		t.Fatal(err)
 	}
-	var n int
-	if err := conn.QueryRow(ctx, `SELECT count(*) FROM system_settings`).Scan(&n); err != nil || n != 3 {
-		t.Errorf("settings after a second run = %d, %v; want 3", n, err)
+	if n := countSettings(); n != before {
+		t.Errorf("settings after a second run = %d; want %d", n, before)
 	}
 }
 
