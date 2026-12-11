@@ -88,7 +88,7 @@ refer to that text.
 
 ## Not built
 
-Phase 2 waits for the log patterns RFC (`rfcs/0002-log-patterns-and-compare.md`):
+Phase 2 waits for the log patterns RFC (`rfcs/0004-log-patterns-and-compare.md`):
 
 - New-pattern rules (units P0 and P1).
 - Triage on fire (P2). Webhook version 2 sends `triage` as null.
