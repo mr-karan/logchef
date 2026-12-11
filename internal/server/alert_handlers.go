@@ -248,7 +248,7 @@ func (s *Server) bindUpdateAlertRequest(c fiber.Ctx) (*models.Alert, *models.Use
 	if !ok {
 		return nil, nil, nil, false
 	}
-	if !core.UserCanEditAlert(alert, user) {
+	if !core.UserCanEditAlert(alert, principalFromLocals(c)) {
 		_ = SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can edit this alert", models.AuthorizationErrorType)
 		return nil, nil, nil, false
 	}
@@ -304,11 +304,11 @@ func (s *Server) handlePreviewUpdateAlert(c fiber.Ctx) error {
 
 // handleDeleteAlert removes an alert (creator + global admin only).
 func (s *Server) handleDeleteAlert(c fiber.Ctx) error {
-	alert, user, ok := s.loadAlertWithVisibility(c)
+	alert, _, ok := s.loadAlertWithVisibility(c)
 	if !ok {
 		return nil
 	}
-	if !core.UserCanEditAlert(alert, user) {
+	if !core.UserCanEditAlert(alert, principalFromLocals(c)) {
 		return SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can delete this alert", models.AuthorizationErrorType)
 	}
 
@@ -329,11 +329,11 @@ func (s *Server) handleDeleteAlert(c fiber.Ctx) error {
 // handleResolveAlert manually resolves one group, named by group_key, or every
 // group of the alert.
 func (s *Server) handleResolveAlert(c fiber.Ctx) error {
-	alert, user, ok := s.loadAlertWithVisibility(c)
+	alert, _, ok := s.loadAlertWithVisibility(c)
 	if !ok {
 		return nil
 	}
-	if !core.UserCanEditAlert(alert, user) {
+	if !core.UserCanEditAlert(alert, principalFromLocals(c)) {
 		return SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can resolve this alert", models.AuthorizationErrorType)
 	}
 

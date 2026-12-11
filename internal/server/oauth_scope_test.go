@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/mr-karan/logchef/internal/core"
+	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -68,7 +69,7 @@ func TestOAuthListsDestinationSummaries(t *testing.T) {
 	e := newOAuthEnvWithConfig(t, testOAuthConfig(), models.UserRoleAdmin)
 	other := mkTestUser(t, e.db, "other@example.com", models.UserRoleMember)
 	for owner, name := range map[*models.User]string{e.user: "mine", other: "theirs"} {
-		if _, err := core.CreateDestination(t.Context(), e.db, owner, &models.DestinationRequest{
+		if _, err := core.CreateDestination(t.Context(), e.db, access.SessionPrincipal(owner), &models.DestinationRequest{
 			Name: name, Type: models.DestinationTypeWebhook, Scope: models.DestinationScopePrivate,
 			Secret: "https://hooks.example.com/services/secret-" + name,
 		}, nil); err != nil {
@@ -111,7 +112,7 @@ func TestOAuthDashboardsWithoutAdminBypass(t *testing.T) {
 	team, src := mkTestTeam(t, e.db, "teamb", other)
 	create := func(owner *models.User, name string) *models.Dashboard {
 		panels := fmt.Sprintf(`{"version":2,"tabs":[{"id":"main","title":"Main","layout":[{"id":"p","x":0,"y":0,"w":6,"h":2}]}],"panels":[{"id":"p","kind":"query","title":"Errors","team_id":%d,"source_id":%d,"query":{"mode":"count","language":"logchefql","text":"level=\"error\""},"viz":{"type":"stat"}}]}`, team.ID, src.ID)
-		d, err := core.CreateDashboard(t.Context(), e.db, slog.New(slog.NewTextHandler(io.Discard, nil)), owner, &models.CreateDashboardRequest{Name: name, Panels: json.RawMessage(panels)})
+		d, err := core.CreateDashboard(t.Context(), e.db, slog.New(slog.NewTextHandler(io.Discard, nil)), access.SessionPrincipal(owner), &models.CreateDashboardRequest{Name: name, Panels: json.RawMessage(panels)})
 		if err != nil {
 			t.Fatalf("CreateDashboard(%s): %v", name, err)
 		}

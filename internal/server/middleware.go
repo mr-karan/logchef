@@ -7,8 +7,10 @@ import (
 	"github.com/mr-karan/logchef/internal/oauth"
 	"github.com/mr-karan/logchef/pkg/models"
 
+	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -55,7 +57,7 @@ func (s *Server) requireAuth(c fiber.Ctx) error {
 	authHeader := c.Get("Authorization")
 	if authHeader != "" && strings.HasPrefix(authHeader, "Bearer ") {
 		bearer := strings.TrimPrefix(authHeader, "Bearer ")
-		if s.oauth != nil && bearer != "" && !strings.HasPrefix(bearer, core.TokenPrefix) {
+		if (s.oauth != nil || s.authenticateOAuth != nil) && bearer != "" && !strings.HasPrefix(bearer, core.TokenPrefix) {
 			return s.authenticateWithOAuth(c, bearer)
 		}
 		return s.authenticateWithToken(c, authHeader)
@@ -101,11 +103,18 @@ func (s *Server) authenticateWithToken(c fiber.Ctx, authHeader string) error {
 	return c.Next()
 }
 
+func (s *Server) authenticateOAuthToken(ctx context.Context, bearer string) (*oauth.AccessToken, error) {
+	if s.authenticateOAuth != nil {
+		return s.authenticateOAuth(ctx, bearer)
+	}
+	return s.oauth.AuthenticateAccessToken(ctx, bearer, oauth.ResourceAPI)
+}
+
 // authenticateWithOAuth accepts only access tokens issued for the API
 // resource. A token issued for /mcp, an ID token or a refresh token is
 // rejected with invalid_token.
 func (s *Server) authenticateWithOAuth(c fiber.Ctx, bearer string) error {
-	token, err := s.oauth.AuthenticateAccessToken(c.Context(), bearer, oauth.ResourceAPI)
+	token, err := s.authenticateOAuthToken(c.Context(), bearer)
 	if err != nil {
 		metrics.RecordAuthAttempt("oauth", false, nil)
 		if errors.Is(err, oauth.ErrInvalidAccessToken) {
@@ -506,4 +515,144 @@ func (s *Server) authorizedSource(c fiber.Ctx) (src access.AuthorizedSource, ok 
 // notFoundHandler returns a standardized 404 Not Found error for API routes.
 func (s *Server) notFoundHandler(c fiber.Ctx) error {
 	return SendErrorWithType(c, fiber.StatusNotFound, "API route not found", models.NotFoundErrorType)
+}
+
+// requireOAuthAction enforces the S2 per-action allowlist on mutating /api/v1
+// routes for OAuth principals. Sessions and API tokens short-circuit before any
+// lookup or DB work. Unlisted routes, GrantDenied, and GrantWithApproval (until
+// S4 approvals exist) all fail closed with 403.
+func (s *Server) requireOAuthAction(c fiber.Ctx) error {
+	if c.Locals("auth_method") != "oauth" {
+		return c.Next()
+	}
+	if !oauth.IsMutatingMethod(c.Method()) {
+		return c.Next()
+	}
+	var routePath string
+	if route := c.Route(); route != nil {
+		routePath = route.Path
+	}
+	action, ok := oauth.LookupRouteAction(c.Method(), routePath)
+	reason := "oauth_action_unlisted"
+	message := "This action is not allowed for OAuth clients"
+	if ok {
+		switch action.Disposition {
+		case oauth.GrantDirect:
+			return c.Next()
+		case oauth.GrantDenied:
+			reason = "oauth_action_denied"
+		case oauth.GrantWithApproval:
+			reason = "oauth_action_approval_required"
+			message = "This action requires explicit approval and is not available to OAuth clients"
+		}
+	}
+	metrics.RecordAuthorizationFailure(routePath, currentUser(c), reason)
+	return SendErrorWithType(c, fiber.StatusForbidden, message, models.AuthorizationErrorType)
+}
+
+// oauthActionRouter wraps /api/v1 and its subgroups so every mutating route
+// runs requireOAuthAction after requireAuth and after Fiber has matched the
+// concrete route pattern (c.Route().Path).
+type oauthActionRouter struct {
+	fiber.Router
+	requireAuthPtr uintptr
+	gate           fiber.Handler
+}
+
+func newOAuthActionRouter(base fiber.Router, requireAuth, gate fiber.Handler) fiber.Router {
+	return &oauthActionRouter{
+		Router:         base,
+		requireAuthPtr: handlerPtr(requireAuth),
+		gate:           gate,
+	}
+}
+
+func handlerPtr(h any) uintptr {
+	if h == nil {
+		return 0
+	}
+	v := reflect.ValueOf(h)
+	if v.Kind() != reflect.Func {
+		return 0
+	}
+	return v.Pointer()
+}
+
+func (r *oauthActionRouter) wrap(sub fiber.Router) fiber.Router {
+	return &oauthActionRouter{
+		Router:         sub,
+		requireAuthPtr: r.requireAuthPtr,
+		gate:           r.gate,
+	}
+}
+
+func (r *oauthActionRouter) insertGate(handler any, handlers []any) (first any, rest []any) {
+	chain := make([]any, 0, len(handlers)+1)
+	chain = append(chain, handler)
+	chain = append(chain, handlers...)
+
+	insertAt := 0
+	if r.requireAuthPtr != 0 {
+		for i, h := range chain {
+			if handlerPtr(h) == r.requireAuthPtr {
+				insertAt = i + 1
+			}
+		}
+	}
+	out := make([]any, 0, len(chain)+1)
+	out = append(out, chain[:insertAt]...)
+	out = append(out, r.gate)
+	out = append(out, chain[insertAt:]...)
+	return out[0], out[1:]
+}
+
+func (r *oauthActionRouter) Post(path string, handler any, handlers ...any) fiber.Router {
+	first, rest := r.insertGate(handler, handlers)
+	return r.wrap(r.Router.Post(path, first, rest...))
+}
+
+func (r *oauthActionRouter) Put(path string, handler any, handlers ...any) fiber.Router {
+	first, rest := r.insertGate(handler, handlers)
+	return r.wrap(r.Router.Put(path, first, rest...))
+}
+
+func (r *oauthActionRouter) Patch(path string, handler any, handlers ...any) fiber.Router {
+	first, rest := r.insertGate(handler, handlers)
+	return r.wrap(r.Router.Patch(path, first, rest...))
+}
+
+func (r *oauthActionRouter) Delete(path string, handler any, handlers ...any) fiber.Router {
+	first, rest := r.insertGate(handler, handlers)
+	return r.wrap(r.Router.Delete(path, first, rest...))
+}
+
+func (r *oauthActionRouter) All(path string, handler any, handlers ...any) fiber.Router {
+	first, rest := r.insertGate(handler, handlers)
+	return r.wrap(r.Router.All(path, first, rest...))
+}
+
+func (r *oauthActionRouter) Add(methods []string, path string, handler any, handlers ...any) fiber.Router {
+	if slices.ContainsFunc(methods, oauth.IsMutatingMethod) {
+		first, rest := r.insertGate(handler, handlers)
+		return r.wrap(r.Router.Add(methods, path, first, rest...))
+	}
+	return r.wrap(r.Router.Add(methods, path, handler, handlers...))
+}
+
+func (r *oauthActionRouter) Group(prefix string, handlers ...any) fiber.Router {
+	return r.wrap(r.Router.Group(prefix, handlers...))
+}
+
+func (r *oauthActionRouter) Domain(host string) fiber.Router {
+	return r.wrap(r.Router.Domain(host))
+}
+
+func (r *oauthActionRouter) Route(prefix string, fn func(router fiber.Router), name ...string) fiber.Router {
+	return r.wrap(r.Router.Route(prefix, func(sub fiber.Router) {
+		fn(r.wrap(sub))
+	}, name...))
+}
+
+func (r *oauthActionRouter) Name(name string) fiber.Router {
+	return r.wrap(r.Router.Name(name))
 }

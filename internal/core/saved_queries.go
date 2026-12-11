@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/datasource"
 	"github.com/mr-karan/logchef/internal/logchefql"
 	"github.com/mr-karan/logchef/internal/store"
@@ -415,40 +416,42 @@ func MarkSavedQueriesRunnable(ctx context.Context, db userSourcesLister, userID 
 }
 
 // userIsCreatorOrAdmin is the base edit/delete authority: the query's creator or
-// a global admin. Legacy queries (CreatedBy == nil) qualify only for admins.
-func userIsCreatorOrAdmin(query *models.SavedQuery, user *models.User) bool {
-	if user == nil || query == nil {
+// a global admin (not through OAuth, Ask Chef, or a scheduled report). Legacy
+// queries (CreatedBy == nil) qualify only for global admins.
+func userIsCreatorOrAdmin(query *models.SavedQuery, p access.Principal) bool {
+	if p.User == nil || query == nil {
 		return false
 	}
-	if user.Role == models.UserRoleAdmin {
+	if p.RequireGlobalAdmin() == nil {
 		return true
 	}
-	return userIsCreator(query, user)
+	return userIsCreator(query, p.User)
 }
 
 func userIsCreator(query *models.SavedQuery, user *models.User) bool {
 	return user != nil && query != nil && query.CreatedBy != nil && *query.CreatedBy == user.ID
 }
 
-// UserCanEditSavedQuery reports whether the user may edit the query: the creator,
-// a global admin, or an owner/editor of a shared collection that manages the
-// query through a managed link (delegated edit). A pin grants nothing. Source
-// access is enforced separately by the caller (loadSavedQueryWithVisibility),
-// so this only decides edit authority.
-func UserCanEditSavedQuery(ctx context.Context, db store.StoreOps, query *models.SavedQuery, user *models.User) (bool, error) {
-	if userIsCreatorOrAdmin(query, user) {
+// UserCanEditSavedQuery reports whether the principal may edit the query: the
+// creator, a global admin (not through OAuth, Ask Chef, or a scheduled report),
+// or an owner/editor of a shared collection that manages the query through a
+// managed link (delegated edit). A pin grants nothing. Source access is
+// enforced separately by the caller (loadSavedQueryWithVisibility), so this
+// only decides edit authority.
+func UserCanEditSavedQuery(ctx context.Context, db store.StoreOps, query *models.SavedQuery, p access.Principal) (bool, error) {
+	if userIsCreatorOrAdmin(query, p) {
 		return true, nil
 	}
-	if user == nil || query == nil {
+	if p.User == nil || query == nil {
 		return false, nil
 	}
-	return db.UserCanEditSavedQueryViaSharedCollection(ctx, user.ID, query.ID)
+	return db.UserCanEditSavedQueryViaSharedCollection(ctx, p.User.ID, query.ID)
 }
 
-// UserCanDeleteSavedQuery reports whether the user may delete the query. Deletion
-// removes the shared row globally (cascading to every collection that references
-// it), so it stays restricted to the creator or a global admin — collection
-// editors can edit but not delete.
-func UserCanDeleteSavedQuery(query *models.SavedQuery, user *models.User) bool {
-	return userIsCreatorOrAdmin(query, user)
+// UserCanDeleteSavedQuery reports whether the principal may delete the query.
+// Deletion removes the shared row globally (cascading to every collection that
+// references it), so it stays restricted to the creator or a global admin —
+// collection editors can edit but not delete.
+func UserCanDeleteSavedQuery(query *models.SavedQuery, p access.Principal) bool {
+	return userIsCreatorOrAdmin(query, p)
 }

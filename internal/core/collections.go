@@ -654,7 +654,7 @@ func RemoveCollectionTeam(ctx context.Context, db store.Store, log *slog.Logger,
 // it touches the row: the collection, whether the caller takes part in it,
 // and the saved query the link points at.
 type linkWrite struct {
-	caller       *models.User
+	caller       access.Principal
 	collection   *models.Collection
 	role         models.CollectionRole
 	participates bool
@@ -670,18 +670,23 @@ func (w *linkWrite) curates() bool {
 // beginLinkWrite locks the collection and loads what every link write needs.
 // A missing collection is ErrCollectionNotFound. A missing query is left to
 // the caller, because POST and DELETE answer it differently.
-func beginLinkWrite(ctx context.Context, tx store.StoreOps, log *slog.Logger, collectionID int, caller *models.User, savedQueryID int) (*linkWrite, error) {
+func beginLinkWrite(ctx context.Context, tx store.StoreOps, log *slog.Logger, collectionID int, p access.Principal, savedQueryID int) (*linkWrite, error) {
+	if p.User == nil {
+		return nil, ErrCollectionNotParticipant
+	}
 	if err := lockCollection(ctx, tx, collectionID); err != nil {
 		return nil, err
 	}
-	caller, err := tx.GetUserForUpdate(ctx, caller.ID)
-	if models.IsNotFound(err) || (err == nil && caller.Status != models.UserStatusActive) {
+	user, err := tx.GetUserForUpdate(ctx, p.User.ID)
+	if models.IsNotFound(err) || (err == nil && user.Status != models.UserStatusActive) {
 		return nil, ErrCollectionNotParticipant
 	}
 	if err != nil {
 		return nil, err
 	}
-	collection, role, participates, err := collectionParticipation(ctx, tx, log, collectionID, caller.ID)
+	fresh := p
+	fresh.User = user
+	collection, role, participates, err := collectionParticipation(ctx, tx, log, collectionID, user.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -689,7 +694,7 @@ func beginLinkWrite(ctx context.Context, tx store.StoreOps, log *slog.Logger, co
 	if err != nil && !models.IsNotFound(err) {
 		return nil, err
 	}
-	return &linkWrite{caller: caller, collection: collection, role: role, participates: participates, query: query}, nil
+	return &linkWrite{caller: fresh, collection: collection, role: role, participates: participates, query: query}, nil
 }
 
 // validateLinkKind rejects a kind outside pin and managed, and a managed link
@@ -712,7 +717,7 @@ func validateLinkKind(collection *models.Collection, kind models.CollectionLinkK
 // unchanged, and a POST over a link of the other kind fails with
 // ErrCollectionLinkKindConflict. A POST never converts a link.
 // record, when set, runs last in the transaction with the result.
-func AddCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller *models.User, savedQueryID, sortOrder int, kind models.CollectionLinkKind,
+func AddCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller access.Principal, savedQueryID, sortOrder int, kind models.CollectionLinkKind,
 	record func(tx store.StoreOps, link *models.CollectionItemLink, created bool) error,
 ) (link *models.CollectionItemLink, created bool, err error) {
 	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
@@ -735,14 +740,14 @@ func AddCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, co
 		if kind == models.CollectionLinkManaged && !userIsCreatorOrAdmin(w.query, w.caller) {
 			return ErrCollectionLinkAuthority
 		}
-		hasAccess, err := tx.UserHasSourceAccess(ctx, caller.ID, w.query.SourceID)
+		hasAccess, err := tx.UserHasSourceAccess(ctx, w.caller.User.ID, w.query.SourceID)
 		if err != nil {
 			return err
 		}
 		if !hasAccess {
 			return ErrSourceAccessDenied
 		}
-		created, err = tx.AddCollectionItem(ctx, collectionID, savedQueryID, sortOrder, kind, &caller.ID)
+		created, err = tx.AddCollectionItem(ctx, collectionID, savedQueryID, sortOrder, kind, &w.caller.User.ID)
 		if err != nil {
 			return err
 		}
@@ -773,7 +778,7 @@ func AddCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, co
 // the other kind. A link already of that kind is returned unchanged. before
 // is the link as it was when it changed, and nil when it did not.
 // record, when set, runs last in the transaction with the result.
-func UpdateCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller *models.User, savedQueryID int, kind models.CollectionLinkKind,
+func UpdateCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller access.Principal, savedQueryID int, kind models.CollectionLinkKind,
 	record func(tx store.StoreOps, before, link *models.CollectionItemLink) error,
 ) (before, link *models.CollectionItemLink, err error) {
 	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
@@ -781,7 +786,7 @@ func UpdateCollectionItem(ctx context.Context, db store.Store, log *slog.Logger,
 		if err != nil {
 			return err
 		}
-		admin := w.caller.Role == models.UserRoleAdmin
+		admin := w.caller.RequireGlobalAdmin() == nil
 		if !w.participates && !admin {
 			return ErrCollectionNotParticipant
 		}
@@ -812,7 +817,7 @@ func UpdateCollectionItem(ctx context.Context, db store.Store, log *slog.Logger,
 			log.Info("collection link kind changed",
 				"collection_id", collectionID, "saved_query_id", savedQueryID,
 				"old_kind", kind.Other(), "new_kind", kind,
-				"user_id", caller.ID, "user_role", w.caller.Role)
+				"user_id", w.caller.User.ID, "user_role", w.caller.User.Role)
 		}
 		return nil
 	}, func(tx store.StoreOps) error {
@@ -833,7 +838,7 @@ func UpdateCollectionItem(ctx context.Context, db store.Store, log *slog.Logger,
 // from any role in the collection. The kind is read under the collection
 // lock, so it cannot change before the delete. It returns the link it removed.
 // record, when set, runs last in the transaction with the result.
-func RemoveCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller *models.User, savedQueryID int,
+func RemoveCollectionItem(ctx context.Context, db store.Store, log *slog.Logger, collectionID int, caller access.Principal, savedQueryID int,
 	record func(tx store.StoreOps, link *models.CollectionItemLink) error,
 ) (*models.CollectionItemLink, error) {
 	var link *models.CollectionItemLink

@@ -69,7 +69,7 @@ func mkDestination(t *testing.T, e *auditRouteEnv) *models.NotificationDestinati
 	if err := json.Unmarshal([]byte(destinationBody), &req); err != nil {
 		t.Fatal(err)
 	}
-	d, err := core.CreateDestination(context.Background(), e.db, e.admin, &req, nil)
+	d, err := core.CreateDestination(context.Background(), e.db, access.SessionPrincipal(e.admin), &req, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

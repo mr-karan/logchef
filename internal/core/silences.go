@@ -182,7 +182,7 @@ func editableSilence(ctx context.Context, db store.StoreOps, p access.Principal,
 		}
 		return nil, err
 	}
-	if p.User.Role != models.UserRoleAdmin && (silence.CreatedBy == nil || *silence.CreatedBy != p.User.ID) {
+	if p.RequireGlobalAdmin() != nil && (silence.CreatedBy == nil || *silence.CreatedBy != p.User.ID) {
 		return nil, ErrSilenceForbidden
 	}
 	return silence, nil

@@ -15,6 +15,7 @@ import (
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/core"
+	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -90,7 +91,7 @@ func TestAlertCreatePreviewNormalizesAndWritesNothing(t *testing.T) {
 	e, sourceID, _ := newDryRunEnv(t)
 
 	d1 := mkDestination(t, e)
-	d2, err := core.CreateDestination(t.Context(), e.db, e.admin, &models.DestinationRequest{
+	d2, err := core.CreateDestination(t.Context(), e.db, access.SessionPrincipal(e.admin), &models.DestinationRequest{
 		Name:   "hook-2",
 		Type:   models.DestinationTypeWebhook,
 		Scope:  models.DestinationScopePrivate,
@@ -160,7 +161,7 @@ func TestAlertUpdatePreviewNormalizesProjectsRegroupStateAndWritesNothing(t *tes
 	e, sourceID, _ := newDryRunEnv(t)
 
 	d1 := mkDestination(t, e)
-	d2, err := core.CreateDestination(t.Context(), e.db, e.admin, &models.DestinationRequest{
+	d2, err := core.CreateDestination(t.Context(), e.db, access.SessionPrincipal(e.admin), &models.DestinationRequest{
 		Name:   "hook-2",
 		Type:   models.DestinationTypeWebhook,
 		Scope:  models.DestinationScopePrivate,

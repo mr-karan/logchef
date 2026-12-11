@@ -12,6 +12,7 @@ import (
 
 	"github.com/mr-karan/logchef/internal/alerts"
 	"github.com/mr-karan/logchef/internal/clickhouse"
+	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/datasource"
 	"github.com/mr-karan/logchef/internal/util"
 	"github.com/mr-karan/logchef/pkg/models"
@@ -76,10 +77,17 @@ func TestUserCanEditAlert(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := UserCanEditAlert(tc.alert, tc.user); got != tc.want {
+			if got := UserCanEditAlert(tc.alert, access.SessionPrincipal(tc.user)); got != tc.want {
 				t.Errorf("UserCanEditAlert(%+v, %+v) = %v, want %v", tc.alert, tc.user, got, tc.want)
 			}
 		})
+	}
+	admin := &models.User{ID: creator, Role: models.UserRoleAdmin}
+	if UserCanEditAlert(&models.Alert{CreatedBy: &other}, access.OAuthPrincipal(admin, 1, "logchef-cli", []models.TokenScope{models.TokenScopeAlertsWrite})) {
+		t.Error("OAuth principal for global admin must not edit another user's alert")
+	}
+	if !UserCanEditAlert(&models.Alert{CreatedBy: &creator}, access.OAuthPrincipal(admin, 1, "logchef-cli", []models.TokenScope{models.TokenScopeAlertsWrite})) {
+		t.Error("OAuth principal for creator should still edit their own alert")
 	}
 }
 
@@ -689,7 +697,7 @@ func TestAlertDestinationUse(t *testing.T) {
 	src := newTestSource(t, db, "use-src")
 	ds := newFakeDatasourceService(db, log, nil)
 	private := func(user *models.User) models.DestinationID {
-		d, err := CreateDestination(ctx, db, user, &models.DestinationRequest{Name: "hook", Type: models.DestinationTypeWebhook,
+		d, err := CreateDestination(ctx, db, access.SessionPrincipal(user), &models.DestinationRequest{Name: "hook", Type: models.DestinationTypeWebhook,
 			Scope: models.DestinationScopePrivate, Secret: "https://hooks.example.com/" + user.Email}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -724,7 +732,7 @@ func TestAlertDestinationUse(t *testing.T) {
 	if _, renamed, err := UpdateAlert(ctx, db, ds, log, owner, alert.ID, &models.UpdateAlertRequest{Name: &name}, nil); err != nil || len(renamed.DestinationIDs) != 2 {
 		t.Errorf("an edit without destination_ids = %+v, %v; want the destinations kept", renamed, err)
 	}
-	if _, err := DeleteDestination(ctx, db, owner, ownerDest, nil); !errors.Is(err, ErrDestinationInUse) {
+	if _, err := DeleteDestination(ctx, db, access.SessionPrincipal(owner), ownerDest, nil); !errors.Is(err, ErrDestinationInUse) {
 		t.Errorf("delete a destination in use: %v, want ErrDestinationInUse", err)
 	}
 }

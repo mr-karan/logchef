@@ -146,7 +146,7 @@ func TestUserCanEditSavedQueryDelegation(t *testing.T) {
 		{"stranger with no collection membership", &models.User{ID: stranger.ID, Role: models.UserRoleMember}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := UserCanEditSavedQuery(ctx, db, sq, tc.user)
+			got, err := UserCanEditSavedQuery(ctx, db, sq, access.SessionPrincipal(tc.user))
 			if err != nil {
 				t.Fatalf("UserCanEditSavedQuery: %v", err)
 			}
@@ -159,7 +159,7 @@ func TestUserCanEditSavedQueryDelegation(t *testing.T) {
 	// The creator's own base authority (not delegation) is unaffected: they
 	// can always edit their own query regardless of collection membership.
 	creatorUser := &models.User{ID: creator.ID, Role: models.UserRoleMember}
-	if got, err := UserCanEditSavedQuery(ctx, db, sq, creatorUser); err != nil || !got {
+	if got, err := UserCanEditSavedQuery(ctx, db, sq, access.SessionPrincipal(creatorUser)); err != nil || !got {
 		t.Errorf("creator UserCanEditSavedQuery = %v / %v, want true/nil", got, err)
 	}
 
@@ -168,7 +168,7 @@ func TestUserCanEditSavedQueryDelegation(t *testing.T) {
 		t.Fatalf("SetCollectionItemKind(pin): %v", err)
 	}
 	for _, id := range []models.UserID{collOwner.ID, editor.ID} {
-		if got, err := UserCanEditSavedQuery(ctx, db, sq, &models.User{ID: id, Role: models.UserRoleMember}); err != nil || got {
+		if got, err := UserCanEditSavedQuery(ctx, db, sq, access.SessionPrincipal(&models.User{ID: id, Role: models.UserRoleMember})); err != nil || got {
 			t.Errorf("UserCanEditSavedQuery(user=%d) over a pin = %v / %v, want false", id, got, err)
 		}
 	}
@@ -423,10 +423,14 @@ func TestUserCanDeleteSavedQuery(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := UserCanDeleteSavedQuery(tc.query, tc.user); got != tc.want {
+			if got := UserCanDeleteSavedQuery(tc.query, access.SessionPrincipal(tc.user)); got != tc.want {
 				t.Errorf("UserCanDeleteSavedQuery(%+v, %+v) = %v, want %v", tc.query, tc.user, got, tc.want)
 			}
 		})
+	}
+	admin := &models.User{ID: creator, Role: models.UserRoleAdmin}
+	if UserCanDeleteSavedQuery(&models.SavedQuery{CreatedBy: &other}, access.OAuthPrincipal(admin, 1, "logchef-cli", []models.TokenScope{models.TokenScopeSavedQueriesWrite})) {
+		t.Error("OAuth principal for global admin must not delete another user's saved query")
 	}
 }
 

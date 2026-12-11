@@ -58,7 +58,7 @@ func (rr *ReportRunner) planDashboard(ctx context.Context, r *models.Report, own
 	if err != nil {
 		return nil, sourceInvalid(err), nil
 	}
-	canView, err := UserCanViewDashboard(ctx, rr.DB, owner, d)
+	canView, err := UserCanViewDashboard(ctx, rr.DB, access.ReportPrincipal(owner), d)
 	if err != nil {
 		return nil, nil, fmt.Errorf("checking the owner's view of dashboard %d: %w", d.ID, err)
 	}

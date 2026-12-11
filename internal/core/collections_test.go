@@ -231,7 +231,7 @@ func TestAddCollectionItemSourceAccessGate(t *testing.T) {
 	}
 
 	// Without source access, adding the saved-query as an item is denied.
-	_, _, err = AddCollectionItem(context.Background(), db, log, personal.ID, owner, savedQuery.ID, 0, models.CollectionLinkPin, nil)
+	_, _, err = AddCollectionItem(context.Background(), db, log, personal.ID, access.SessionPrincipal(owner), savedQuery.ID, 0, models.CollectionLinkPin, nil)
 	if !errors.Is(err, ErrSourceAccessDenied) {
 		t.Errorf("AddCollectionItem without source access = %v, want ErrSourceAccessDenied", err)
 	}
@@ -271,7 +271,7 @@ func TestCollectionItemParticipationAndRosterVisibility(t *testing.T) {
 	}
 
 	// A plain member reads and runs; removing a pin needs Owner or Editor.
-	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, member, sq.ID, nil); !errors.Is(err, ErrCollectionNotCurator) {
+	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, access.SessionPrincipal(member), sq.ID, nil); !errors.Is(err, ErrCollectionNotCurator) {
 		t.Errorf("member removing a pin = %v, want ErrCollectionNotCurator", err)
 	}
 	if _, err := db.GetCollectionItemLink(ctx, coll.ID, sq.ID); err != nil {
@@ -286,7 +286,7 @@ func TestCollectionItemParticipationAndRosterVisibility(t *testing.T) {
 	if _, err := db.AddCollectionItem(ctx, coll.ID, own.ID, 0, models.CollectionLinkManaged, &member.ID); err != nil {
 		t.Fatalf("seed managed item: %v", err)
 	}
-	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, member, own.ID, nil); err != nil {
+	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, access.SessionPrincipal(member), own.ID, nil); err != nil {
 		t.Errorf("creator with the member role removing their managed link: %v", err)
 	}
 
@@ -635,7 +635,7 @@ func TestCollectionTeamShareSourceSeparation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
-	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, owner, sq.ID, 0, models.CollectionLinkManaged, nil); err != nil {
+	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, access.SessionPrincipal(owner), sq.ID, 0, models.CollectionLinkManaged, nil); err != nil {
 		t.Fatalf("AddCollectionItem(owner): %v", err)
 	}
 	if _, err := AddCollectionTeam(ctx, db, log, coll.ID, access.SessionPrincipal(owner), shared.ID, nil); err != nil {
@@ -663,36 +663,36 @@ func TestCollectionTeamShareSourceSeparation(t *testing.T) {
 	// Curating: a team-derived member may not remove the creator's managed
 	// link, the creator may; a team-derived member may not pin, even with
 	// source access.
-	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, infraMember, sq.ID, nil); !errors.Is(err, ErrCollectionNotCurator) {
+	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, access.SessionPrincipal(infraMember), sq.ID, nil); !errors.Is(err, ErrCollectionNotCurator) {
 		t.Errorf("team-derived member removing a managed link = %v, want ErrCollectionNotCurator", err)
 	}
-	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, owner, sq.ID, nil); err != nil {
+	if _, err := RemoveCollectionItem(ctx, db, log, coll.ID, access.SessionPrincipal(owner), sq.ID, nil); err != nil {
 		t.Errorf("creator should remove the managed link, got %v", err)
 	}
-	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, infraMember, sq.ID, 0, models.CollectionLinkPin, nil); !errors.Is(err, ErrCollectionNotCurator) {
+	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, access.SessionPrincipal(infraMember), sq.ID, 0, models.CollectionLinkPin, nil); !errors.Is(err, ErrCollectionNotCurator) {
 		t.Errorf("team-derived member pinning = %v, want ErrCollectionNotCurator", err)
 	}
 
 	// Editing: a team share (even from a team admin) does not delegate edit
 	// rights, nor does a pin. Only a managed link does.
-	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, owner, sq.ID, 0, models.CollectionLinkPin, nil); err != nil {
+	if _, _, err := AddCollectionItem(ctx, db, log, coll.ID, access.SessionPrincipal(owner), sq.ID, 0, models.CollectionLinkPin, nil); err != nil {
 		t.Fatalf("AddCollectionItem(pin): %v", err)
 	}
-	canEdit, err := UserCanEditSavedQuery(ctx, db, sq, infraMember)
+	canEdit, err := UserCanEditSavedQuery(ctx, db, sq, access.SessionPrincipal(infraMember))
 	if err != nil || canEdit {
 		t.Errorf("UserCanEditSavedQuery(team-derived) = %v / %v, want false", canEdit, err)
 	}
 	if _, err := AddCollectionMember(ctx, db, log, coll.ID, owner.ID, infraMember.ID, models.CollectionRoleEditor, nil); err != nil {
 		t.Fatalf("AddCollectionMember(editor): %v", err)
 	}
-	canEdit, err = UserCanEditSavedQuery(ctx, db, sq, infraMember)
+	canEdit, err = UserCanEditSavedQuery(ctx, db, sq, access.SessionPrincipal(infraMember))
 	if err != nil || canEdit {
 		t.Errorf("UserCanEditSavedQuery(direct editor, pin) = %v / %v, want false", canEdit, err)
 	}
-	if _, _, err := UpdateCollectionItem(ctx, db, log, coll.ID, owner, sq.ID, models.CollectionLinkManaged, nil); err != nil {
+	if _, _, err := UpdateCollectionItem(ctx, db, log, coll.ID, access.SessionPrincipal(owner), sq.ID, models.CollectionLinkManaged, nil); err != nil {
 		t.Fatalf("UpdateCollectionItem(managed): %v", err)
 	}
-	canEdit, err = UserCanEditSavedQuery(ctx, db, sq, infraMember)
+	canEdit, err = UserCanEditSavedQuery(ctx, db, sq, access.SessionPrincipal(infraMember))
 	if err != nil || !canEdit {
 		t.Errorf("UserCanEditSavedQuery(direct editor, managed) = %v / %v, want true", canEdit, err)
 	}

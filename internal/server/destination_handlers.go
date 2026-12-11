@@ -46,14 +46,15 @@ func parseDestinationID(c fiber.Ctx) (models.DestinationID, error) {
 // handleListDestinations lists the destinations the caller may use. An OAuth
 // client gets summaries: no recipient address, user ID or receiver host.
 func (s *Server) handleListDestinations(c fiber.Ctx) error {
-	if p := principalFromLocals(c); p.Method == access.AuthOAuth {
+	p := principalFromLocals(c)
+	if p.Method == access.AuthOAuth {
 		summaries, err := core.ListDestinationSummariesForPrincipal(c.Context(), s.store, p)
 		if err != nil {
 			return s.sendDestinationError(c, err, "list")
 		}
 		return SendSuccess(c, fiber.StatusOK, summaries)
 	}
-	list, err := core.ListDestinationsForUser(c.Context(), s.store, currentUser(c))
+	list, err := core.ListDestinationsForUser(c.Context(), s.store, p)
 	if err != nil {
 		return s.sendDestinationError(c, err, "list")
 	}
@@ -66,7 +67,7 @@ func (s *Server) handleCreateDestination(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 	w := s.beginAuditedWrite(c, fiber.StatusCreated)
-	d, err := core.CreateDestination(c.Context(), s.store, currentUser(c), &req, func(tx store.StoreOps, d *models.NotificationDestination) error {
+	d, err := core.CreateDestination(c.Context(), s.store, principalFromLocals(c), &req, func(tx store.StoreOps, d *models.NotificationDestination) error {
 		auditSet(c, audit.NotificationDestinationTarget(d), nil, audit.NotificationDestinationFields(d))
 		return w.record(tx)
 	})
@@ -86,7 +87,7 @@ func (s *Server) handleUpdateDestination(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
-	_, after, err := core.UpdateDestination(c.Context(), s.store, currentUser(c), id, &req, func(tx store.StoreOps, before, after *models.NotificationDestination) error {
+	_, after, err := core.UpdateDestination(c.Context(), s.store, principalFromLocals(c), id, &req, func(tx store.StoreOps, before, after *models.NotificationDestination) error {
 		auditSet(c, audit.NotificationDestinationTarget(after), audit.NotificationDestinationFields(before), audit.NotificationDestinationFields(after))
 		return w.record(tx)
 	})
@@ -102,7 +103,7 @@ func (s *Server) handleDeleteDestination(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
-	_, err = core.DeleteDestination(c.Context(), s.store, currentUser(c), id, func(tx store.StoreOps, d *models.NotificationDestination) error {
+	_, err = core.DeleteDestination(c.Context(), s.store, principalFromLocals(c), id, func(tx store.StoreOps, d *models.NotificationDestination) error {
 		auditSet(c, audit.NotificationDestinationTarget(d), audit.NotificationDestinationFields(d), nil)
 		return w.record(tx)
 	})
@@ -119,7 +120,7 @@ func (s *Server) handleTestDestination(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
-	d, err := core.DestinationForTest(c.Context(), s.store, currentUser(c), &req)
+	d, err := core.DestinationForTest(c.Context(), s.store, principalFromLocals(c), &req)
 	if err != nil {
 		return s.sendDestinationError(c, err, "test")
 	}

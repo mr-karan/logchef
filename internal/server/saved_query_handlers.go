@@ -6,6 +6,7 @@ import (
 
 	"github.com/mr-karan/logchef/internal/audit"
 	core "github.com/mr-karan/logchef/internal/core"
+	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 
@@ -53,17 +54,17 @@ func (s *Server) loadSavedQueryWithVisibility(c fiber.Ctx) (*models.SavedQuery, 
 }
 
 // enrichSavedQueryPermissions populates CanEdit/CanDelete on the query for the
-// calling user — UI affordance hints. Best-effort: on error it logs and leaves
-// CanEdit nil so the UI falls back to hiding the action.
-func (s *Server) enrichSavedQueryPermissions(c fiber.Ctx, query *models.SavedQuery, user *models.User) {
-	if query == nil || user == nil {
+// calling principal — UI affordance hints. Best-effort: on error it logs and
+// leaves CanEdit nil so the UI falls back to hiding the action.
+func (s *Server) enrichSavedQueryPermissions(c fiber.Ctx, query *models.SavedQuery, p access.Principal) {
+	if query == nil || p.User == nil {
 		return
 	}
-	canDelete := core.UserCanDeleteSavedQuery(query, user)
+	canDelete := core.UserCanDeleteSavedQuery(query, p)
 	query.CanDelete = &canDelete
-	canEdit, err := core.UserCanEditSavedQuery(c.Context(), s.store, query, user)
+	canEdit, err := core.UserCanEditSavedQuery(c.Context(), s.store, query, p)
 	if err != nil {
-		s.log.Error("failed to compute can_edit for saved query", "error", err, "query_id", query.ID, "user_id", user.ID)
+		s.log.Error("failed to compute can_edit for saved query", "error", err, "query_id", query.ID, "user_id", p.User.ID)
 		return
 	}
 	query.CanEdit = &canEdit
@@ -179,11 +180,11 @@ func (s *Server) handleCreateSavedQuery(c fiber.Ctx) error {
 
 // handleGetSavedQuery returns a single saved query.
 func (s *Server) handleGetSavedQuery(c fiber.Ctx) error {
-	query, user, ok := s.loadSavedQueryWithVisibility(c)
+	query, _, ok := s.loadSavedQueryWithVisibility(c)
 	if !ok {
 		return nil
 	}
-	s.enrichSavedQueryPermissions(c, query, user)
+	s.enrichSavedQueryPermissions(c, query, principalFromLocals(c))
 	return SendSuccess(c, fiber.StatusOK, query)
 }
 
@@ -194,7 +195,7 @@ func (s *Server) handleUpdateSavedQuery(c fiber.Ctx) error {
 	if !ok {
 		return nil
 	}
-	canEdit, editErr := core.UserCanEditSavedQuery(c.Context(), s.store, query, user)
+	canEdit, editErr := core.UserCanEditSavedQuery(c.Context(), s.store, query, principalFromLocals(c))
 	if editErr != nil {
 		s.log.Error("failed to check saved query edit access", "error", editErr, "query_id", query.ID, "user_id", user.ID)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to verify edit access", models.GeneralErrorType)
@@ -254,11 +255,11 @@ func (s *Server) handleUpdateSavedQuery(c fiber.Ctx) error {
 
 // handleDeleteSavedQuery removes a saved query (creator + global admin only).
 func (s *Server) handleDeleteSavedQuery(c fiber.Ctx) error {
-	query, user, ok := s.loadSavedQueryWithVisibility(c)
+	query, _, ok := s.loadSavedQueryWithVisibility(c)
 	if !ok {
 		return nil
 	}
-	if !core.UserCanDeleteSavedQuery(query, user) {
+	if !core.UserCanDeleteSavedQuery(query, principalFromLocals(c)) {
 		return SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can delete this query", models.AuthorizationErrorType)
 	}
 

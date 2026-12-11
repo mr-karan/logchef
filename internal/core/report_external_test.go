@@ -241,7 +241,7 @@ func TestExternalRecipientNeverSeesOwnerLockedPanels(t *testing.T) {
 	ctx := context.Background()
 	setExternal(t, e.reportEnv, true, "partner.example")
 	blob := fmt.Sprintf(lockedKindsBlob, e.team.ID, e.source.ID, e.team2.ID, e.source2.ID)
-	d, err := CreateDashboard(ctx, e.db, discardLogger(), e.owner, &models.CreateDashboardRequest{Name: "Kinds", Panels: json.RawMessage(blob)})
+	d, err := CreateDashboard(ctx, e.db, discardLogger(), access.SessionPrincipal(e.owner), &models.CreateDashboardRequest{Name: "Kinds", Panels: json.RawMessage(blob)})
 	if err != nil {
 		t.Fatalf("CreateDashboard: %v", err)
 	}

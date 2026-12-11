@@ -223,7 +223,7 @@ func validateDashboardReport(ctx context.Context, db store.StoreOps, owner *mode
 		return nil, err
 	}
 	if owner != nil {
-		canView, err := UserCanViewDashboard(ctx, db, owner, d)
+		canView, err := UserCanViewDashboard(ctx, db, access.ReportPrincipal(owner), d)
 		if err != nil {
 			return nil, fmt.Errorf("checking the owner's view of dashboard %d: %w", d.ID, err)
 		}
@@ -654,7 +654,7 @@ func ClaimReport(ctx context.Context, db store.Store, p access.Principal, id mod
 		return nil, nil, fmt.Errorf("loading report %d: %w", id, err)
 	}
 	if p.RequireGlobalAdmin() != nil {
-		reach, err := userCanViewReportSource(ctx, db, p.User, r)
+		reach, err := userCanViewReportSource(ctx, db, p, r)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -690,17 +690,20 @@ func ClaimReport(ctx context.Context, db store.Store, p access.Principal, id mod
 	return claimed, after, nil
 }
 
-// userCanViewReportSource reports whether u can view the report's source:
-// a team of u's own has the saved query's source, or u can view the
+// userCanViewReportSource reports whether p can view the report's source:
+// a team of p's user has the saved query's source, or p can view the
 // dashboard.
-func userCanViewReportSource(ctx context.Context, db store.StoreOps, u *models.User, r *models.Report) (bool, error) {
+func userCanViewReportSource(ctx context.Context, db store.StoreOps, p access.Principal, r *models.Report) (bool, error) {
+	if p.User == nil {
+		return false, nil
+	}
 	switch {
 	case r.SavedQueryID != nil:
 		sq, err := db.GetSavedQuery(ctx, *r.SavedQueryID)
 		if err != nil {
 			return false, fmt.Errorf("loading saved query of report %d: %w", r.ID, err)
 		}
-		reach, err := db.UserHasSourceAccess(ctx, u.ID, sq.SourceID)
+		reach, err := db.UserHasSourceAccess(ctx, p.User.ID, sq.SourceID)
 		if err != nil {
 			return false, fmt.Errorf("checking source access: %w", err)
 		}
@@ -710,7 +713,7 @@ func userCanViewReportSource(ctx context.Context, db store.StoreOps, u *models.U
 		if err != nil {
 			return false, fmt.Errorf("loading dashboard of report %d: %w", r.ID, err)
 		}
-		return UserCanViewDashboard(ctx, db, u, d)
+		return UserCanViewDashboard(ctx, db, p, d)
 	}
 	return false, nil
 }

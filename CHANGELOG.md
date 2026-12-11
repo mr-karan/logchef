@@ -198,6 +198,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Delegated credentials (OAuth sign-ins, Ask Chef, and scheduled reports) no
+  longer inherit global-admin bypass on edit, ownership, or destination checks,
+  and mutating `/api/v1` routes under OAuth are gated through an explicit
+  per-action allowlist that fails closed with HTTP 403. Sessions and API tokens
+  behave as before, with one exception. A global admin can no longer save a
+  dashboard report on a dashboard outside their teams. Such a report already
+  failed every run with `no_access`, because a report runs as its owner
+  without admin bypass.
 - A failed Alertmanager delivery no longer keeps the Alertmanager's response
   body in the server log or the rule's delivery history, for any destination.
   The error names each failed host with its HTTP status or request error. To

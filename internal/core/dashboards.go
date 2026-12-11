@@ -88,9 +88,9 @@ func prepareDashboardPanels(raw json.RawMessage) (json.RawMessage, error) {
 
 // CreateDashboard validates and persists a new dashboard owned by the caller.
 // It rejects panels that reference nonexistent teams/sources (B4) and, for
-// non-admins, teams the caller does not belong to (B2).
-func CreateDashboard(ctx context.Context, db store.StoreOps, log *slog.Logger, user *models.User, req *models.CreateDashboardRequest) (*models.Dashboard, error) {
-	if req == nil || user == nil {
+// callers without global admin rights, teams the caller does not belong to (B2).
+func CreateDashboard(ctx context.Context, db store.StoreOps, log *slog.Logger, p access.Principal, req *models.CreateDashboardRequest) (*models.Dashboard, error) {
+	if req == nil || p.User == nil {
 		return nil, ErrInvalidDashboard
 	}
 	name, description, err := dashboardText(req.Name, req.Description)
@@ -101,15 +101,15 @@ func CreateDashboard(ctx context.Context, db store.StoreOps, log *slog.Logger, u
 	if err != nil {
 		return nil, err
 	}
-	roles, err := dashboardTeamRoles(ctx, db, user)
+	roles, err := dashboardTeamRoles(ctx, db, p)
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyDashboardPanelRefs(ctx, db, user, roles, stored); err != nil {
+	if err := verifyDashboardPanelRefs(ctx, db, p, roles, stored); err != nil {
 		return nil, err
 	}
 
-	owner := user.ID
+	owner := p.User.ID
 	dashboard := &models.Dashboard{
 		Name:        name,
 		Description: description,
@@ -133,9 +133,10 @@ func CreateDashboard(ctx context.Context, db store.StoreOps, log *slog.Logger, u
 //     a panel references (membership + the team↔source link together imply the
 //     caller can reach the source).
 //
-// Global admins bypass the membership check (B2) but not the existence check
-// (B4) — a dangling reference is a data-integrity problem regardless of role.
-func verifyDashboardPanelRefs(ctx context.Context, db store.StoreOps, user *models.User, roles teamRoles, raw json.RawMessage) error {
+// Global admins (not through OAuth, Ask Chef, or a scheduled report) bypass
+// the membership check (B2) but not the existence check (B4) — a dangling
+// reference is a data-integrity problem regardless of role.
+func verifyDashboardPanelRefs(ctx context.Context, db store.StoreOps, p access.Principal, roles teamRoles, raw json.RawMessage) error {
 	refs, err := models.DashboardPanelRefs(raw)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidDashboard, err)
@@ -144,7 +145,7 @@ func verifyDashboardPanelRefs(ctx context.Context, db store.StoreOps, user *mode
 		return nil
 	}
 
-	admin := user.Role == models.UserRoleAdmin
+	admin := p.RequireGlobalAdmin() == nil
 	for _, ref := range refs {
 		teamID := models.TeamID(ref.TeamID)
 		sourceID := models.SourceID(ref.SourceID)
@@ -182,11 +183,11 @@ type teamRoles map[models.TeamID]models.TeamRole
 
 // dashboardTeamRoles loads the caller's current team roles in one read. A
 // global admin passes every team check without one, so it is nil for them.
-func dashboardTeamRoles(ctx context.Context, db store.StoreOps, user *models.User) (teamRoles, error) {
-	if user.Role == models.UserRoleAdmin {
+func dashboardTeamRoles(ctx context.Context, db store.StoreOps, p access.Principal) (teamRoles, error) {
+	if p.RequireGlobalAdmin() == nil {
 		return nil, nil
 	}
-	teams, err := db.ListTeamsForUser(ctx, user.ID)
+	teams, err := db.ListTeamsForUser(ctx, p.User.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load caller teams: %w", err)
 	}
@@ -255,8 +256,8 @@ func GetDashboard(ctx context.Context, db store.StoreOps, log *slog.Logger, id i
 // A stale summary (an older writer, or an older derivation) is repaired before
 // visibility applies. Saves that keep landing between the repair and the list
 // query bound the loop; after three passes the list is unavailable.
-func ListDashboards(ctx context.Context, db store.StoreOps, log *slog.Logger, user *models.User) ([]*models.DashboardSummary, error) {
-	if user == nil {
+func ListDashboards(ctx context.Context, db store.StoreOps, log *slog.Logger, p access.Principal) ([]*models.DashboardSummary, error) {
+	if p.User == nil {
 		return nil, ErrDashboardForbidden
 	}
 	var rows []*models.DashboardSummary
@@ -277,14 +278,14 @@ func ListDashboards(ctx context.Context, db store.StoreOps, log *slog.Logger, us
 		return nil, ErrDashboardListUnavailable
 	}
 
-	roles, err := dashboardTeamRoles(ctx, db, user)
+	roles, err := dashboardTeamRoles(ctx, db, p)
 	if err != nil {
 		return nil, err
 	}
 
 	visible := make([]*models.DashboardSummary, 0, len(rows))
 	for _, s := range rows {
-		s.CanDelete = DashboardCreatorOrAdmin(s.CreatedBy, user)
+		s.CanDelete = DashboardCreatorOrAdmin(s.CreatedBy, p)
 		if !s.CanDelete && !roles.memberOfAny(s.PanelTeamIDs) {
 			continue
 		}
@@ -344,8 +345,8 @@ func BackfillDashboardSummaries(ctx context.Context, db store.StoreOps, log *slo
 
 // lockedDashboardPanels returns the ids of the query panels in panels whose
 // source the viewer cannot reach.
-func lockedDashboardPanels(ctx context.Context, db store.StoreOps, user *models.User, roles teamRoles, refs []models.DashboardPanelRef) (map[string]struct{}, error) {
-	if user.Role == models.UserRoleAdmin {
+func lockedDashboardPanels(ctx context.Context, db store.StoreOps, p access.Principal, roles teamRoles, refs []models.DashboardPanelRef) (map[string]struct{}, error) {
+	if p.RequireGlobalAdmin() == nil {
 		return nil, nil
 	}
 	locked := make(map[string]struct{})
@@ -373,7 +374,7 @@ func lockedDashboardPanels(ctx context.Context, db store.StoreOps, user *models.
 // to a schema 1 client on a schema 2 row, computes the caller's locked panels
 // from their current source access, redacts them and sets can_edit. The
 // caller has already passed UserCanViewDashboard.
-func BuildDashboardResponse(ctx context.Context, db store.StoreOps, log *slog.Logger, user *models.User, client models.DashboardClient, dashboard *models.Dashboard) (*models.DashboardResponse, error) {
+func BuildDashboardResponse(ctx context.Context, db store.StoreOps, log *slog.Logger, p access.Principal, client models.DashboardClient, dashboard *models.Dashboard) (*models.DashboardResponse, error) {
 	resp := &models.DashboardResponse{
 		ID:             dashboard.ID,
 		Name:           dashboard.Name,
@@ -382,7 +383,7 @@ func BuildDashboardResponse(ctx context.Context, db store.StoreOps, log *slog.Lo
 		CreatedByName:  dashboard.CreatedByName,
 		CreatedByEmail: dashboard.CreatedByEmail,
 		Revision:       dashboard.Revision,
-		CanEdit:        DashboardCreatorOrAdmin(dashboard.CreatedBy, user),
+		CanEdit:        DashboardCreatorOrAdmin(dashboard.CreatedBy, p),
 		Timestamps:     dashboard.Timestamps,
 	}
 	if len(models.DashboardPanelsUnknownFeatures(dashboard.PanelsJSON)) > 0 {
@@ -409,11 +410,11 @@ func BuildDashboardResponse(ctx context.Context, db store.StoreOps, log *slog.Lo
 	if err != nil {
 		return nil, fmt.Errorf("failed to read panel references: %w", err)
 	}
-	roles, err := dashboardTeamRoles(ctx, db, user)
+	roles, err := dashboardTeamRoles(ctx, db, p)
 	if err != nil {
 		return nil, err
 	}
-	locked, err := lockedDashboardPanels(ctx, db, user, roles, refs)
+	locked, err := lockedDashboardPanels(ctx, db, p, roles, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -441,14 +442,15 @@ func dashboardStub(resp *models.DashboardResponse) *models.DashboardResponse {
 	return resp
 }
 
-// UserCanViewDashboard reports whether user may view dashboard under the B1
-// visibility model: creator, global admin, or a member of any team referenced
-// by the panels. A corrupt row is visible only to its creator and admins.
-func UserCanViewDashboard(ctx context.Context, db store.StoreOps, user *models.User, dashboard *models.Dashboard) (bool, error) {
-	if user == nil || dashboard == nil {
+// UserCanViewDashboard reports whether p may view dashboard under the B1
+// visibility model: creator, global admin (not through OAuth, Ask Chef, or a
+// scheduled report), or a member of any team referenced by the panels. A
+// corrupt row is visible only to its creator and admins.
+func UserCanViewDashboard(ctx context.Context, db store.StoreOps, p access.Principal, dashboard *models.Dashboard) (bool, error) {
+	if p.User == nil || dashboard == nil {
 		return false, nil
 	}
-	if DashboardCreatorOrAdmin(dashboard.CreatedBy, user) {
+	if DashboardCreatorOrAdmin(dashboard.CreatedBy, p) {
 		return true, nil
 	}
 	// A row with a feature this server does not know is readable enough for
@@ -462,7 +464,7 @@ func UserCanViewDashboard(ctx context.Context, db store.StoreOps, user *models.U
 	if err != nil || len(refs) == 0 {
 		return false, nil //nolint:nilerr // an unreadable blob grants no team-based visibility
 	}
-	roles, err := dashboardTeamRoles(ctx, db, user)
+	roles, err := dashboardTeamRoles(ctx, db, p)
 	if err != nil {
 		return false, err
 	}
@@ -504,10 +506,10 @@ func dashboardWriteContract(existing *models.Dashboard, client models.DashboardC
 // its commit. It returns the dashboard before and after the save; the
 // compare-and-swap proves that before is the row the save replaced.
 // record, when set, runs last in the transaction with the result.
-func UpdateDashboard(ctx context.Context, db store.Store, log *slog.Logger, id int, user *models.User, client models.DashboardClient, req *models.UpdateDashboardRequest,
+func UpdateDashboard(ctx context.Context, db store.Store, log *slog.Logger, id int, p access.Principal, client models.DashboardClient, req *models.UpdateDashboardRequest,
 	record func(tx store.StoreOps, before, updated *models.Dashboard) error,
 ) (before, updated *models.Dashboard, err error) {
-	if req == nil || user == nil {
+	if req == nil || p.User == nil {
 		return nil, nil, ErrInvalidDashboard
 	}
 	if req.Revision == nil {
@@ -530,11 +532,11 @@ func UpdateDashboard(ctx context.Context, db store.Store, log *slog.Logger, id i
 			}
 			return fmt.Errorf("failed to load dashboard: %w", err)
 		}
-		roles, err := dashboardTeamRoles(ctx, tx, user)
+		roles, err := dashboardTeamRoles(ctx, tx, p)
 		if err != nil {
 			return err
 		}
-		if err := authorizeDashboardSave(ctx, tx, user, roles, existing, stored); err != nil {
+		if err := authorizeDashboardSave(ctx, tx, p, roles, existing, stored); err != nil {
 			return err
 		}
 		if err := dashboardWriteContract(existing, client, stored); err != nil {
@@ -544,7 +546,7 @@ func UpdateDashboard(ctx context.Context, db store.Store, log *slog.Logger, id i
 		if existing.Revision != *req.Revision {
 			return ErrDashboardConflict
 		}
-		if err := verifyDashboardPanelRefs(ctx, tx, user, roles, stored); err != nil {
+		if err := verifyDashboardPanelRefs(ctx, tx, p, roles, stored); err != nil {
 			return err
 		}
 
@@ -582,11 +584,11 @@ func UpdateDashboard(ctx context.Context, db store.Store, log *slog.Logger, id i
 	return before, updated, nil
 }
 
-func authorizeDashboardSave(ctx context.Context, tx store.StoreOps, user *models.User, roles teamRoles, existing *models.Dashboard, proposed json.RawMessage) error {
-	if user.Role == models.UserRoleAdmin {
+func authorizeDashboardSave(ctx context.Context, tx store.StoreOps, p access.Principal, roles teamRoles, existing *models.Dashboard, proposed json.RawMessage) error {
+	if p.RequireGlobalAdmin() == nil {
 		return nil
 	}
-	creator := DashboardCreatorOrAdmin(existing.CreatedBy, user)
+	creator := DashboardCreatorOrAdmin(existing.CreatedBy, p)
 	if err := models.ValidateDashboardPanels(existing.PanelsJSON); err != nil {
 		if creator {
 			return nil
@@ -597,7 +599,7 @@ func authorizeDashboardSave(ctx context.Context, tx store.StoreOps, user *models
 	if err != nil {
 		return fmt.Errorf("failed to read stored panel references: %w", err)
 	}
-	locked, err := lockedDashboardPanels(ctx, tx, user, roles, storedRefs)
+	locked, err := lockedDashboardPanels(ctx, tx, p, roles, storedRefs)
 	if err != nil {
 		return err
 	}
@@ -659,26 +661,15 @@ func DeleteDashboard(ctx context.Context, db store.Store, log *slog.Logger, id i
 	return deleted, reports, nil
 }
 
-// DashboardViewer is the user that dashboard visibility and redaction run
-// for. The dashboard rules read global admin rights from the user's role, but
-// an OAuth, assistant or report principal never acts as a global admin, so
-// for one of those an admin user is read as a member.
-func DashboardViewer(p access.Principal) *models.User {
-	if p.User == nil || p.User.Role != models.UserRoleAdmin || p.RequireGlobalAdmin() == nil {
-		return p.User
-	}
-	viewer := *p.User
-	viewer.Role = models.UserRoleMember
-	return &viewer
-}
-
-// DashboardCreatorOrAdmin grants delete access and permits editing without a team role.
-func DashboardCreatorOrAdmin(createdBy *models.UserID, user *models.User) bool {
-	if user == nil {
+// DashboardCreatorOrAdmin grants delete access and permits editing without a
+// team role. Delegated principals (OAuth, Ask Chef, scheduled reports) never
+// pass as global admins.
+func DashboardCreatorOrAdmin(createdBy *models.UserID, p access.Principal) bool {
+	if p.User == nil {
 		return false
 	}
-	if user.Role == models.UserRoleAdmin {
+	if p.RequireGlobalAdmin() == nil {
 		return true
 	}
-	return createdBy != nil && *createdBy == user.ID
+	return createdBy != nil && *createdBy == p.User.ID
 }

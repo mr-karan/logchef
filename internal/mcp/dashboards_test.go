@@ -37,7 +37,7 @@ func createDashboard(t *testing.T, w *world, owner *models.User, name string, pa
 	if err != nil {
 		t.Fatal(err)
 	}
-	dashboard, err := core.CreateDashboard(t.Context(), w.db, discardLogger(), owner, &models.CreateDashboardRequest{Name: name, Panels: raw})
+	dashboard, err := core.CreateDashboard(t.Context(), w.db, discardLogger(), access.SessionPrincipal(owner), &models.CreateDashboardRequest{Name: name, Panels: raw})
 	if err != nil {
 		t.Fatalf("CreateDashboard(%s): %v", name, err)
 	}

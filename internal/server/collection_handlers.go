@@ -363,8 +363,9 @@ func (s *Server) handleListCollectionItems(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to list items", models.GeneralErrorType)
 	}
 	// Per-item edit/delete hints for the Library UI.
+	p := principalFromLocals(c)
 	for i := range items {
-		s.enrichSavedQueryPermissions(c, &items[i].Query, user)
+		s.enrichSavedQueryPermissions(c, &items[i].Query, p)
 	}
 	return SendSuccess(c, fiber.StatusOK, items)
 }
@@ -382,7 +383,6 @@ func parseQueryIDParam(c fiber.Ctx) (int, error) {
 // carries a new link, 200 the stored link on a repeated POST of the same
 // kind, and 409 means a link of the other kind exists.
 func (s *Server) handleAddCollectionItem(c fiber.Ctx) error {
-	user := currentUser(c)
 	id, err := parseCollectionID(c)
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
@@ -392,7 +392,7 @@ func (s *Server) handleAddCollectionItem(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 	w := s.beginAuditedWrite(c, fiber.StatusCreated)
-	link, created, err := core.AddCollectionItem(c.Context(), s.store, s.log, id, user, req.SavedQueryID, req.SortOrder, req.Kind, func(tx store.StoreOps, link *models.CollectionItemLink, created bool) error {
+	link, created, err := core.AddCollectionItem(c.Context(), s.store, s.log, id, principalFromLocals(c), req.SavedQueryID, req.SortOrder, req.Kind, func(tx store.StoreOps, link *models.CollectionItemLink, created bool) error {
 		if created {
 			auditSet(c, audit.CollectionItemTarget(id, req.SavedQueryID), nil, audit.CollectionItemFields(link))
 		} else {
@@ -417,7 +417,6 @@ func (s *Server) handleAddCollectionItem(c fiber.Ctx) error {
 // handleUpdateCollectionItem converts a link between pin and managed. The
 // body must carry the kind.
 func (s *Server) handleUpdateCollectionItem(c fiber.Ctx) error {
-	user := currentUser(c)
 	id, err := parseCollectionID(c)
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
@@ -431,7 +430,7 @@ func (s *Server) handleUpdateCollectionItem(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
-	_, link, err := core.UpdateCollectionItem(c.Context(), s.store, s.log, id, user, queryID, req.Kind, func(tx store.StoreOps, before, link *models.CollectionItemLink) error {
+	_, link, err := core.UpdateCollectionItem(c.Context(), s.store, s.log, id, principalFromLocals(c), queryID, req.Kind, func(tx store.StoreOps, before, link *models.CollectionItemLink) error {
 		if before == nil {
 			auditNoChange(c)
 		} else {
@@ -452,7 +451,6 @@ func (s *Server) handleUpdateCollectionItem(c fiber.Ctx) error {
 // handleRemoveCollectionItem unlinks a saved query. 404 means no link, 403 a
 // managed link the caller may not remove.
 func (s *Server) handleRemoveCollectionItem(c fiber.Ctx) error {
-	user := currentUser(c)
 	id, err := parseCollectionID(c)
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
@@ -462,7 +460,7 @@ func (s *Server) handleRemoveCollectionItem(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid query id", models.ValidationErrorType)
 	}
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
-	_, err = core.RemoveCollectionItem(c.Context(), s.store, s.log, id, user, queryID, func(tx store.StoreOps, removed *models.CollectionItemLink) error {
+	_, err = core.RemoveCollectionItem(c.Context(), s.store, s.log, id, principalFromLocals(c), queryID, func(tx store.StoreOps, removed *models.CollectionItemLink) error {
 		auditSet(c, audit.CollectionItemTarget(id, queryID), audit.CollectionItemFields(removed), nil)
 		return w.record(tx)
 	})

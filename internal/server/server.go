@@ -62,25 +62,26 @@ type ServerOptions struct {
 // Server represents the core HTTP server, encapsulating the Fiber app instance
 // and necessary dependencies like database connections and configuration.
 type Server struct {
-	app           *fiber.App
-	config        *config.Config
-	store         store.Store
-	clickhouse    *clickhouse.Manager
-	datasources   *datasource.Service
-	alertsManager *alerts.Manager    // Alerts manager for manual resolution and notifications.
-	oidcProvider  *auth.OIDCProvider // Handles OIDC authentication logic.
-	oauth         *oauth.Server      // nil when auth.oauth is disabled
-	fs            http.FileSystem
-	indexHTML     []byte // index.html with <base href> set; nil when the UI is not embedded
-	log           *slog.Logger
-	buildInfo     string
-	version       string
-	dashCache     *dashcache.Cache // per-dashboard TTL result cache
-	askChef       *askchef.Agent   // nil when Ask Chef is disabled
-	askChefTurns  askChefTurns
-	audit         *audit.Recorder
-	reports       *core.ReportRunner
-	updates       *updatecheck.Checker // nil when release checks are off
+	app               *fiber.App
+	config            *config.Config
+	store             store.Store
+	clickhouse        *clickhouse.Manager
+	datasources       *datasource.Service
+	alertsManager     *alerts.Manager    // Alerts manager for manual resolution and notifications.
+	oidcProvider      *auth.OIDCProvider // Handles OIDC authentication logic.
+	oauth             *oauth.Server      // nil when auth.oauth is disabled
+	authenticateOAuth func(ctx context.Context, bearer string) (*oauth.AccessToken, error)
+	fs                http.FileSystem
+	indexHTML         []byte // index.html with <base href> set; nil when the UI is not embedded
+	log               *slog.Logger
+	buildInfo         string
+	version           string
+	dashCache         *dashcache.Cache // per-dashboard TTL result cache
+	askChef           *askchef.Agent   // nil when Ask Chef is disabled
+	askChefTurns      askChefTurns
+	audit             *audit.Recorder
+	reports           *core.ReportRunner
+	updates           *updatecheck.Checker // nil when release checks are off
 
 	localLoginLimiter *auth.LoginRateLimiter
 	// passwordChangeLimiter bounds self-service password changes per client
@@ -298,7 +299,7 @@ func (s *Server) setupRoutes() {
 	// Metrics endpoint
 	s.app.Get("/metrics", metrics.MetricsHandler())
 
-	api := s.app.Group("/api/v1")
+	api := newOAuthActionRouter(s.app.Group("/api/v1"), s.requireAuth, s.requireOAuthAction)
 
 	// Build rate-limit middleware once so limiter state persists across
 	// requests. When disabled, registerLimited adds no middleware.

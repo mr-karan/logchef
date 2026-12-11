@@ -16,6 +16,7 @@ import (
 
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/core"
+	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/store/sqlite"
 	"github.com/mr-karan/logchef/internal/store/sqlite/sqlitetest"
 	"github.com/mr-karan/logchef/pkg/models"
@@ -169,7 +170,7 @@ func TestCollectionTeamRoutesSharingFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateCollection: %v", err)
 	}
-	if _, _, err := core.AddCollectionItem(ctx, db, e.s.log, coll.ID, owner, sq.ID, 0, models.CollectionLinkManaged, nil); err != nil {
+	if _, _, err := core.AddCollectionItem(ctx, db, e.s.log, coll.ID, access.SessionPrincipal(owner), sq.ID, 0, models.CollectionLinkManaged, nil); err != nil {
 		t.Fatalf("AddCollectionItem: %v", err)
 	}
 

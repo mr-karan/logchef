@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mr-karan/logchef/internal/core"
+	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -175,7 +176,7 @@ func TestListDestinationsToolHidesConfig(t *testing.T) {
 	w := newWorld(t)
 	s := w.server()
 	for owner, name := range map[*models.User]string{w.member: "mine", w.outsider: "theirs"} {
-		if _, err := core.CreateDestination(t.Context(), w.db, owner, &models.DestinationRequest{
+		if _, err := core.CreateDestination(t.Context(), w.db, access.SessionPrincipal(owner), &models.DestinationRequest{
 			Name: name, Type: models.DestinationTypeEmail, Scope: models.DestinationScopePrivate,
 			Config: models.DestinationConfig{UserIDs: []models.UserID{owner.ID}},
 		}, nil); err != nil {

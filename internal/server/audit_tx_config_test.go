@@ -387,7 +387,7 @@ var configCases = []txAuditCase{
 		setup: func(t *testing.T, e *auditRouteEnv) txAuditRequest {
 			f := mkConfigFixture(t, e)
 			coll := mkCollection(t, e)
-			if _, _, err := core.AddCollectionItem(context.Background(), e.db, e.s.log, coll.ID, e.admin, f.query.ID, 0, models.CollectionLinkPin, nil); err != nil {
+			if _, _, err := core.AddCollectionItem(context.Background(), e.db, e.s.log, coll.ID, access.SessionPrincipal(e.admin), f.query.ID, 0, models.CollectionLinkPin, nil); err != nil {
 				t.Fatal(err)
 			}
 			return txAuditRequest{http.MethodPut, fmt.Sprintf("/api/v1/collections/%d/items/%d", coll.ID, f.query.ID), `{"kind":"managed"}`, e.cookie}
@@ -398,7 +398,7 @@ var configCases = []txAuditCase{
 		setup: func(t *testing.T, e *auditRouteEnv) txAuditRequest {
 			f := mkConfigFixture(t, e)
 			coll := mkCollection(t, e)
-			if _, _, err := core.AddCollectionItem(context.Background(), e.db, e.s.log, coll.ID, e.admin, f.query.ID, 0, models.CollectionLinkPin, nil); err != nil {
+			if _, _, err := core.AddCollectionItem(context.Background(), e.db, e.s.log, coll.ID, access.SessionPrincipal(e.admin), f.query.ID, 0, models.CollectionLinkPin, nil); err != nil {
 				t.Fatal(err)
 			}
 			return txAuditRequest{http.MethodDelete, fmt.Sprintf("/api/v1/collections/%d/items/%d", coll.ID, f.query.ID), "", e.cookie}

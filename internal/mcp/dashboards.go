@@ -43,7 +43,7 @@ func (t *tools) handleListDashboards(ctx context.Context, _ mcp.CallToolRequest,
 	if err != nil {
 		return t.errorResult(t.storeError(op, err)), nil
 	}
-	summaries, err := core.ListDashboards(ctx, t.deps.DB, t.deps.Log, core.DashboardViewer(p))
+	summaries, err := core.ListDashboards(ctx, t.deps.DB, t.deps.Log, p)
 	if errors.Is(err, core.ErrDashboardListUnavailable) {
 		return t.errorResult(fmt.Errorf("%s: the dashboard list is being repaired; retry shortly", op)), nil
 	}
@@ -59,12 +59,11 @@ func (t *tools) handleGetDashboard(ctx context.Context, _ mcp.CallToolRequest, p
 	if err != nil {
 		return t.errorResult(t.storeError(op, err)), nil
 	}
-	viewer := core.DashboardViewer(p)
 	dashboard, err := core.GetDashboard(ctx, t.deps.DB, t.deps.Log, params.DashboardID)
 	if err != nil {
 		return t.errorResult(t.storeError(op, err)), nil
 	}
-	visible, err := core.UserCanViewDashboard(ctx, t.deps.DB, viewer, dashboard)
+	visible, err := core.UserCanViewDashboard(ctx, t.deps.DB, p, dashboard)
 	if err != nil {
 		return t.errorResult(t.storeError(op, err)), nil
 	}
@@ -77,7 +76,7 @@ func (t *tools) handleGetDashboard(ctx context.Context, _ mcp.CallToolRequest, p
 	if err != nil {
 		return nil, fmt.Errorf("building the dashboard client: %w", err)
 	}
-	resp, err := core.BuildDashboardResponse(ctx, t.deps.DB, t.deps.Log, viewer, client, dashboard)
+	resp, err := core.BuildDashboardResponse(ctx, t.deps.DB, t.deps.Log, p, client, dashboard)
 	if err != nil {
 		return t.errorResult(t.storeError(op, err)), nil
 	}

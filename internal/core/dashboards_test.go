@@ -90,7 +90,7 @@ func TestCreateDashboardDanglingAndForeignRefs(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := CreateDashboard(ctx, db, log, tc.user, &models.CreateDashboardRequest{Name: "d", Panels: tc.blob})
+			_, err := CreateDashboard(ctx, db, log, access.SessionPrincipal(tc.user), &models.CreateDashboardRequest{Name: "d", Panels: tc.blob})
 			if tc.wantErr == nil {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
@@ -106,7 +106,7 @@ func TestCreateDashboardDanglingAndForeignRefs(t *testing.T) {
 	// A stranger who is not a member of team-a is forbidden (B2), even though
 	// the refs are otherwise valid.
 	stranger := newTestUser(t, db, "stranger@test.dev", "Stranger")
-	_, err := CreateDashboard(ctx, db, log, stranger, &models.CreateDashboardRequest{Name: "d", Panels: panelBlob(team.ID, src.ID)})
+	_, err := CreateDashboard(ctx, db, log, access.SessionPrincipal(stranger), &models.CreateDashboardRequest{Name: "d", Panels: panelBlob(team.ID, src.ID)})
 	if !errors.Is(err, ErrDashboardForbidden) {
 		t.Fatalf("stranger create: err = %v, want ErrDashboardForbidden", err)
 	}
@@ -125,13 +125,13 @@ func TestUpdateDashboardRejectsForeignTeam(t *testing.T) {
 	// team-b exists and is valid, but the creator is NOT a member.
 	teamB, srcB := seedTeamWithSource(t, db, "team-b")
 
-	dash, err := CreateDashboard(ctx, db, log, creator, &models.CreateDashboardRequest{Name: "d", Panels: panelBlob(teamA.ID, srcA.ID)})
+	dash, err := CreateDashboard(ctx, db, log, access.SessionPrincipal(creator), &models.CreateDashboardRequest{Name: "d", Panels: panelBlob(teamA.ID, srcA.ID)})
 	if err != nil {
 		t.Fatalf("CreateDashboard: %v", err)
 	}
 
 	// Editing to point at team-b (a foreign team) must be forbidden.
-	_, _, err = UpdateDashboard(ctx, db, log, dash.ID, creator, schema2Client(t), &models.UpdateDashboardRequest{Name: "d", Panels: panelBlob(teamB.ID, srcB.ID), Revision: &dash.Revision}, nil)
+	_, _, err = UpdateDashboard(ctx, db, log, dash.ID, access.SessionPrincipal(creator), schema2Client(t), &models.UpdateDashboardRequest{Name: "d", Panels: panelBlob(teamB.ID, srcB.ID), Revision: &dash.Revision}, nil)
 	if !errors.Is(err, ErrDashboardForbidden) {
 		t.Fatalf("update to foreign team: err = %v, want ErrDashboardForbidden", err)
 	}
@@ -142,7 +142,7 @@ func TestUpdateDashboardRejectsForeignTeam(t *testing.T) {
 	if err := db.UpdateUser(ctx, admin); err != nil {
 		t.Fatalf("UpdateUser(admin): %v", err)
 	}
-	if _, _, err := UpdateDashboard(ctx, db, log, dash.ID, admin, schema2Client(t), &models.UpdateDashboardRequest{Name: "d", Panels: panelBlob(teamB.ID, srcB.ID), Revision: &dash.Revision}, nil); err != nil {
+	if _, _, err := UpdateDashboard(ctx, db, log, dash.ID, access.SessionPrincipal(admin), schema2Client(t), &models.UpdateDashboardRequest{Name: "d", Panels: panelBlob(teamB.ID, srcB.ID), Revision: &dash.Revision}, nil); err != nil {
 		t.Fatalf("admin update to team-b: %v", err)
 	}
 }
@@ -166,13 +166,13 @@ func TestListDashboardsVisibility(t *testing.T) {
 
 	// team-a has creator + teamMember; the dashboard panels reference team-a.
 	teamA, srcA := seedTeamWithSource(t, db, "team-a", creator, teamMember)
-	dash, err := CreateDashboard(ctx, db, log, creator, &models.CreateDashboardRequest{Name: "shared", Panels: panelBlob(teamA.ID, srcA.ID)})
+	dash, err := CreateDashboard(ctx, db, log, access.SessionPrincipal(creator), &models.CreateDashboardRequest{Name: "shared", Panels: panelBlob(teamA.ID, srcA.ID)})
 	if err != nil {
 		t.Fatalf("CreateDashboard: %v", err)
 	}
 
 	sees := func(user *models.User) bool {
-		list, err := ListDashboards(ctx, db, log, user)
+		list, err := ListDashboards(ctx, db, log, access.SessionPrincipal(user))
 		if err != nil {
 			t.Fatalf("ListDashboards(%s): %v", user.Email, err)
 		}
@@ -198,7 +198,7 @@ func TestListDashboardsVisibility(t *testing.T) {
 			t.Errorf("%s sees dashboard = %v, want %v", tc.user.Email, got, tc.want)
 		}
 		// UserCanViewDashboard (the get-path gate) must agree with the list.
-		can, err := UserCanViewDashboard(ctx, db, tc.user, dash)
+		can, err := UserCanViewDashboard(ctx, db, access.SessionPrincipal(tc.user), dash)
 		if err != nil {
 			t.Fatalf("UserCanViewDashboard(%s): %v", tc.user.Email, err)
 		}
@@ -225,7 +225,7 @@ func TestListDashboardsReportCount(t *testing.T) {
 		t.Fatalf("UpdateUser(admin): %v", err)
 	}
 	teamA, srcA := seedTeamWithSource(t, db, "team-a", creator, teamMember)
-	dash, err := CreateDashboard(ctx, db, log, creator, &models.CreateDashboardRequest{Name: "reported", Panels: panelBlob(teamA.ID, srcA.ID)})
+	dash, err := CreateDashboard(ctx, db, log, access.SessionPrincipal(creator), &models.CreateDashboardRequest{Name: "reported", Panels: panelBlob(teamA.ID, srcA.ID)})
 	if err != nil {
 		t.Fatalf("CreateDashboard: %v", err)
 	}
@@ -245,7 +245,7 @@ func TestListDashboardsReportCount(t *testing.T) {
 		{admin, 2},
 		{teamMember, 0}, // owns both reports, but cannot delete the dashboard
 	} {
-		list, err := ListDashboards(ctx, db, log, tc.user)
+		list, err := ListDashboards(ctx, db, log, access.SessionPrincipal(tc.user))
 		if err != nil {
 			t.Fatalf("ListDashboards(%s): %v", tc.user.Email, err)
 		}
@@ -338,7 +338,7 @@ func TestBuildDashboardResponseRedaction(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetDashboard: %v", err)
 		}
-		resp, err := BuildDashboardResponse(ctx, db, log, user, client, loaded)
+		resp, err := BuildDashboardResponse(ctx, db, log, access.SessionPrincipal(user), client, loaded)
 		if err != nil {
 			t.Fatalf("BuildDashboardResponse(%s): %v", user.Email, err)
 		}
@@ -411,7 +411,7 @@ func TestBuildDashboardResponseRedaction(t *testing.T) {
 	}
 
 	// The list summary counts the locked panel and names its kind.
-	list, err := ListDashboards(ctx, db, log, partial)
+	list, err := ListDashboards(ctx, db, log, access.SessionPrincipal(partial))
 	if err != nil {
 		t.Fatalf("ListDashboards(partial): %v", err)
 	}
@@ -466,7 +466,7 @@ func TestBuildDashboardResponseSchemas(t *testing.T) {
 		{"newer", "2", "", true},
 	} {
 		t.Run(tc.row+"/client"+tc.client, func(t *testing.T) {
-			resp, err := BuildDashboardResponse(ctx, db, log, creator, dashboardClient(t, tc.client, ""), rows[tc.row])
+			resp, err := BuildDashboardResponse(ctx, db, log, access.SessionPrincipal(creator), dashboardClient(t, tc.client, ""), rows[tc.row])
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -496,7 +496,7 @@ func TestUpdateDashboardClientContract(t *testing.T) {
 	creator := newTestUser(t, db, "creator@test.dev", "Creator")
 	team, src := seedTeamWithSource(t, db, "team-a", creator)
 
-	dash, err := CreateDashboard(ctx, db, log, creator, &models.CreateDashboardRequest{Name: "d", Panels: panelBlob(team.ID, src.ID)})
+	dash, err := CreateDashboard(ctx, db, log, access.SessionPrincipal(creator), &models.CreateDashboardRequest{Name: "d", Panels: panelBlob(team.ID, src.ID)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +508,7 @@ func TestUpdateDashboardClientContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, updated, err := UpdateDashboard(ctx, db, log, dash.ID, creator, client, &models.UpdateDashboardRequest{Name: "d", Panels: body, Revision: &current.Revision}, nil)
+		_, updated, err := UpdateDashboard(ctx, db, log, dash.ID, access.SessionPrincipal(creator), client, &models.UpdateDashboardRequest{Name: "d", Panels: body, Revision: &current.Revision}, nil)
 		return updated, err
 	}
 	stored := func() string {
@@ -554,7 +554,7 @@ func TestUpdateDashboardClientContract(t *testing.T) {
 	if got := stored(); got != newer {
 		t.Fatalf("a refused save changed the row: %s", got)
 	}
-	resp, err := BuildDashboardResponse(ctx, db, log, creator, schema2Client(t), mustLoad(t, db, dash.ID))
+	resp, err := BuildDashboardResponse(ctx, db, log, access.SessionPrincipal(creator), schema2Client(t), mustLoad(t, db, dash.ID))
 	if err != nil || !resp.PanelsCorrupt || resp.MinSchema != 2 {
 		t.Fatalf("row with an unknown feature is not served as the stub: %+v %v", resp, err)
 	}
@@ -595,7 +595,7 @@ func TestDashboardTextBounds(t *testing.T) {
 		{strings.Repeat("é", models.MaxDashboardNameRunes+1), "", true},
 		{"ok", strings.Repeat("日", models.MaxDashboardDescriptionRunes+1), true},
 	} {
-		_, err := CreateDashboard(ctx, db, log, creator, &models.CreateDashboardRequest{Name: tc.name, Description: tc.description, Panels: panelBlob(team.ID, src.ID)})
+		_, err := CreateDashboard(ctx, db, log, access.SessionPrincipal(creator), &models.CreateDashboardRequest{Name: tc.name, Description: tc.description, Panels: panelBlob(team.ID, src.ID)})
 		if tc.wantErr != errors.Is(err, ErrInvalidDashboard) {
 			t.Errorf("name of %d and description of %d runes: err = %v", len([]rune(tc.name)), len([]rune(tc.description)), err)
 		}
@@ -617,7 +617,7 @@ func TestListDashboardsCorruptRowIsolated(t *testing.T) {
 	team, src := seedTeamWithSource(t, db, "team-a", creator, member)
 
 	// A healthy dashboard.
-	good, err := CreateDashboard(ctx, db, log, creator, &models.CreateDashboardRequest{Name: "good", Panels: panelBlob(team.ID, src.ID)})
+	good, err := CreateDashboard(ctx, db, log, access.SessionPrincipal(creator), &models.CreateDashboardRequest{Name: "good", Panels: panelBlob(team.ID, src.ID)})
 	if err != nil {
 		t.Fatalf("CreateDashboard(good): %v", err)
 	}
@@ -633,7 +633,7 @@ func TestListDashboardsCorruptRowIsolated(t *testing.T) {
 		t.Fatalf("store CreateDashboard(invalid): %v", err)
 	}
 
-	list, err := ListDashboards(ctx, db, log, creator)
+	list, err := ListDashboards(ctx, db, log, access.SessionPrincipal(creator))
 	if err != nil {
 		t.Fatalf("ListDashboards: %v", err)
 	}
@@ -651,7 +651,7 @@ func TestListDashboardsCorruptRowIsolated(t *testing.T) {
 	}
 
 	// A team member sees the valid row but neither corrupt one.
-	memberList, err := ListDashboards(ctx, db, log, member)
+	memberList, err := ListDashboards(ctx, db, log, access.SessionPrincipal(member))
 	if err != nil {
 		t.Fatalf("ListDashboards(member): %v", err)
 	}
@@ -663,11 +663,11 @@ func TestListDashboardsCorruptRowIsolated(t *testing.T) {
 		t.Errorf("member sees %v, want only %d", ids, good.ID)
 	}
 	for _, bad := range []*models.Dashboard{corrupt, invalid} {
-		can, err := UserCanViewDashboard(ctx, db, member, bad)
+		can, err := UserCanViewDashboard(ctx, db, access.SessionPrincipal(member), bad)
 		if err != nil || can {
 			t.Errorf("member can view corrupt row %s: %v %v", bad.Name, can, err)
 		}
-		resp, err := BuildDashboardResponse(ctx, db, log, creator, schema2Client(t), bad)
+		resp, err := BuildDashboardResponse(ctx, db, log, access.SessionPrincipal(creator), schema2Client(t), bad)
 		if err != nil || !resp.Corrupt || resp.RawPanelsJSON != string(bad.PanelsJSON) || resp.Panels != nil || !resp.CanEdit {
 			t.Errorf("creator's corrupt response for %s = %+v, %v", bad.Name, resp, err)
 		}
@@ -693,7 +693,7 @@ func TestListDashboardsRepairsStaleSummaries(t *testing.T) {
 
 	var ids []int
 	for i := range 60 {
-		d, err := CreateDashboard(ctx, db, log, creator, &models.CreateDashboardRequest{Name: fmt.Sprintf("d%02d", i), Panels: panelBlob(team.ID, src.ID)})
+		d, err := CreateDashboard(ctx, db, log, access.SessionPrincipal(creator), &models.CreateDashboardRequest{Name: fmt.Sprintf("d%02d", i), Panels: panelBlob(team.ID, src.ID)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -704,7 +704,7 @@ func TestListDashboardsRepairsStaleSummaries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	list, err := ListDashboards(ctx, db, log, member)
+	list, err := ListDashboards(ctx, db, log, access.SessionPrincipal(member))
 	if err != nil {
 		t.Fatalf("ListDashboards: %v", err)
 	}
@@ -763,7 +763,7 @@ func TestUpdateDashboardRevisions(t *testing.T) {
 
 	creator := newTestUser(t, db, "creator@test.dev", "Creator")
 	team, src := seedTeamWithSource(t, db, "team-a", creator)
-	dash, err := CreateDashboard(ctx, db, log, creator, &models.CreateDashboardRequest{Name: "d", Panels: panelBlob(team.ID, src.ID)})
+	dash, err := CreateDashboard(ctx, db, log, access.SessionPrincipal(creator), &models.CreateDashboardRequest{Name: "d", Panels: panelBlob(team.ID, src.ID)})
 	if err != nil {
 		t.Fatalf("CreateDashboard: %v", err)
 	}
@@ -771,7 +771,7 @@ func TestUpdateDashboardRevisions(t *testing.T) {
 		t.Fatalf("new dashboard revision = %d, want 1", dash.Revision)
 	}
 
-	_, _, err = UpdateDashboard(ctx, db, log, dash.ID, creator, schema2Client(t), &models.UpdateDashboardRequest{
+	_, _, err = UpdateDashboard(ctx, db, log, dash.ID, access.SessionPrincipal(creator), schema2Client(t), &models.UpdateDashboardRequest{
 		Name: "d2", Panels: panelBlob(team.ID, src.ID),
 	}, nil)
 	if !errors.Is(err, ErrDashboardRevisionRequired) {
@@ -779,7 +779,7 @@ func TestUpdateDashboardRevisions(t *testing.T) {
 	}
 
 	loaded := dash.Revision
-	_, updated, err := UpdateDashboard(ctx, db, log, dash.ID, creator, schema2Client(t), &models.UpdateDashboardRequest{
+	_, updated, err := UpdateDashboard(ctx, db, log, dash.ID, access.SessionPrincipal(creator), schema2Client(t), &models.UpdateDashboardRequest{
 		Name: "d3", Panels: panelBlob(team.ID, src.ID), Revision: &loaded,
 	}, nil)
 	if err != nil {
@@ -789,7 +789,7 @@ func TestUpdateDashboardRevisions(t *testing.T) {
 		t.Fatalf("update returned name %q revision %d, want d3 at revision 2", updated.Name, updated.Revision)
 	}
 
-	_, _, err = UpdateDashboard(ctx, db, log, dash.ID, creator, schema2Client(t), &models.UpdateDashboardRequest{
+	_, _, err = UpdateDashboard(ctx, db, log, dash.ID, access.SessionPrincipal(creator), schema2Client(t), &models.UpdateDashboardRequest{
 		Name: "d4", Panels: panelBlob(team.ID, src.ID), Revision: &loaded,
 	}, nil)
 	if !errors.Is(err, ErrDashboardConflict) {
@@ -822,7 +822,7 @@ func TestDashboardListConcurrentOldWriter(t *testing.T) {
 			db, path := newTestDBWithPath(t)
 			owner := newTestUser(t, db, "race@test.dev", "Owner")
 			team, src := seedTeamWithSource(t, db, "team", owner)
-			d, err := CreateDashboard(t.Context(), db, discardLogger(), owner, &models.CreateDashboardRequest{Name: "race", Panels: panelBlob(team.ID, src.ID)})
+			d, err := CreateDashboard(t.Context(), db, discardLogger(), access.SessionPrincipal(owner), &models.CreateDashboardRequest{Name: "race", Panels: panelBlob(team.ID, src.ID)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -835,7 +835,7 @@ func TestDashboardListConcurrentOldWriter(t *testing.T) {
 					}
 				}
 			}
-			rows, err := ListDashboards(t.Context(), race, discardLogger(), owner)
+			rows, err := ListDashboards(t.Context(), race, discardLogger(), access.SessionPrincipal(owner))
 			if continuous {
 				if !errors.Is(err, ErrDashboardListUnavailable) || race.lists != 3 {
 					t.Fatalf("%d passes, %v", race.lists, err)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/core"
+	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 
@@ -32,8 +33,8 @@ func dashboardClient(c fiber.Ctx) (models.DashboardClient, error) {
 }
 
 // sendDashboard builds and sends the one response shape for a stored row.
-func (s *Server) sendDashboard(c fiber.Ctx, status int, user *models.User, client models.DashboardClient, dashboard *models.Dashboard) error {
-	resp, err := core.BuildDashboardResponse(c.Context(), s.store, s.log, user, client, dashboard)
+func (s *Server) sendDashboard(c fiber.Ctx, status int, p access.Principal, client models.DashboardClient, dashboard *models.Dashboard) error {
+	resp, err := core.BuildDashboardResponse(c.Context(), s.store, s.log, p, client, dashboard)
 	if err != nil {
 		s.log.Error("failed to build dashboard response", "dashboard_id", dashboard.ID, "error", err)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to load dashboard", models.GeneralErrorType)
@@ -46,13 +47,13 @@ func (s *Server) sendDashboard(c fiber.Ctx, status int, user *models.User, clien
 // by the panels), newest-updated first. No stored blob is returned. A schema 1
 // client gets the constant compatibility fields on every summary.
 func (s *Server) handleListDashboards(c fiber.Ctx) error {
-	user := core.DashboardViewer(principalFromLocals(c))
+	p := principalFromLocals(c)
 	client, err := dashboardClient(c)
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
 
-	summaries, err := core.ListDashboards(c.Context(), s.store, s.log, user)
+	summaries, err := core.ListDashboards(c.Context(), s.store, s.log, p)
 	if err != nil {
 		if errors.Is(err, core.ErrDashboardListUnavailable) {
 			c.Set(fiber.HeaderRetryAfter, "1")
@@ -72,7 +73,7 @@ func (s *Server) handleListDashboards(c fiber.Ctx) error {
 
 // handleCreateDashboard creates a dashboard owned by the caller.
 func (s *Server) handleCreateDashboard(c fiber.Ctx) error {
-	user := currentUser(c)
+	p := principalFromLocals(c)
 	client, err := dashboardClient(c)
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
@@ -86,7 +87,7 @@ func (s *Server) handleCreateDashboard(c fiber.Ctx) error {
 	var dashboard *models.Dashboard
 	err = s.auditedTx(c, fiber.StatusCreated, func(tx store.StoreOps) error {
 		var err error
-		if dashboard, err = core.CreateDashboard(c.Context(), tx, s.log, user, &req); err != nil {
+		if dashboard, err = core.CreateDashboard(c.Context(), tx, s.log, p, &req); err != nil {
 			return err
 		}
 		auditSet(c, audit.DashboardTarget(dashboard.ID, dashboard.Name), nil, audit.DashboardFields(dashboard))
@@ -103,7 +104,7 @@ func (s *Server) handleCreateDashboard(c fiber.Ctx) error {
 			return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to create dashboard", models.GeneralErrorType)
 		}
 	}
-	return s.sendDashboard(c, fiber.StatusCreated, user, client, dashboard)
+	return s.sendDashboard(c, fiber.StatusCreated, p, client, dashboard)
 }
 
 // handleGetDashboard returns a single dashboard. Visibility follows the B1
@@ -112,7 +113,7 @@ func (s *Server) handleCreateDashboard(c fiber.Ctx) error {
 // corrupt row. The response is built in the client's schema with each panel
 // the viewer cannot reach redacted.
 func (s *Server) handleGetDashboard(c fiber.Ctx) error {
-	user := core.DashboardViewer(principalFromLocals(c))
+	p := principalFromLocals(c)
 	client, err := dashboardClient(c)
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
@@ -131,7 +132,7 @@ func (s *Server) handleGetDashboard(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to load dashboard", models.GeneralErrorType)
 	}
 
-	canView, err := core.UserCanViewDashboard(c.Context(), s.store, user, dashboard)
+	canView, err := core.UserCanViewDashboard(c.Context(), s.store, p, dashboard)
 	if err != nil {
 		s.log.Error("failed to authorize dashboard access", "dashboard_id", id, "error", err)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to load dashboard", models.GeneralErrorType)
@@ -139,7 +140,7 @@ func (s *Server) handleGetDashboard(c fiber.Ctx) error {
 	if !canView {
 		return SendErrorWithType(c, fiber.StatusForbidden, "You do not have access to this dashboard", models.AuthorizationErrorType)
 	}
-	return s.sendDashboard(c, fiber.StatusOK, user, client, dashboard)
+	return s.sendDashboard(c, fiber.StatusOK, p, client, dashboard)
 }
 
 // handleUpdateDashboard updates a dashboard. The creator and global admins
@@ -150,7 +151,7 @@ func (s *Server) handleGetDashboard(c fiber.Ctx) error {
 // and when another save already moved the revision it is 409. A save that
 // would drop state its client does not know is 409 as well.
 func (s *Server) handleUpdateDashboard(c fiber.Ctx) error {
-	user := currentUser(c)
+	p := principalFromLocals(c)
 	client, err := dashboardClient(c)
 	if err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
@@ -167,7 +168,7 @@ func (s *Server) handleUpdateDashboard(c fiber.Ctx) error {
 	}
 
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
-	_, updated, updateErr := core.UpdateDashboard(c.Context(), s.store, s.log, id, user, client, &req, func(tx store.StoreOps, before, updated *models.Dashboard) error {
+	_, updated, updateErr := core.UpdateDashboard(c.Context(), s.store, s.log, id, p, client, &req, func(tx store.StoreOps, before, updated *models.Dashboard) error {
 		auditSet(c, audit.DashboardTarget(updated.ID, updated.Name), audit.DashboardFields(before), audit.DashboardFields(updated))
 		return w.record(tx)
 	})
@@ -191,12 +192,12 @@ func (s *Server) handleUpdateDashboard(c fiber.Ctx) error {
 			return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to update dashboard", models.GeneralErrorType)
 		}
 	}
-	return s.sendDashboard(c, fiber.StatusOK, user, client, updated)
+	return s.sendDashboard(c, fiber.StatusOK, p, client, updated)
 }
 
 // handleDeleteDashboard removes a dashboard (creator + global admin only).
 func (s *Server) handleDeleteDashboard(c fiber.Ctx) error {
-	user := currentUser(c)
+	p := principalFromLocals(c)
 	if _, err := dashboardClient(c); err != nil {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
@@ -213,7 +214,7 @@ func (s *Server) handleDeleteDashboard(c fiber.Ctx) error {
 		}
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to load dashboard", models.GeneralErrorType)
 	}
-	if !core.DashboardCreatorOrAdmin(existing.CreatedBy, user) {
+	if !core.DashboardCreatorOrAdmin(existing.CreatedBy, p) {
 		return SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can delete this dashboard", models.AuthorizationErrorType)
 	}
 

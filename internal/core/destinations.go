@@ -62,36 +62,44 @@ func CanUseDestination(ctx context.Context, db store.StoreOps, user *models.User
 	return false, nil
 }
 
-// canEditDestination: global admins edit everything; the creator edits a
-// private or team destination; team owners and admins edit a team one.
-func canEditDestination(ctx context.Context, db store.StoreOps, user *models.User, d *models.NotificationDestination) (bool, error) {
-	if user.Role == models.UserRoleAdmin {
+// canEditDestination: global admins edit everything (not through OAuth,
+// Ask Chef, or a scheduled report); the creator edits a private or team
+// destination; team owners and admins edit a team one.
+func canEditDestination(ctx context.Context, db store.StoreOps, p access.Principal, d *models.NotificationDestination) (bool, error) {
+	if p.User == nil {
+		return false, nil
+	}
+	if p.RequireGlobalAdmin() == nil {
 		return true, nil
 	}
 	if d.Scope == models.DestinationScopeGlobal {
 		return false, nil
 	}
-	if d.CreatedBy != nil && *d.CreatedBy == user.ID {
+	if d.CreatedBy != nil && *d.CreatedBy == p.User.ID {
 		return true, nil
 	}
 	if d.Scope == models.DestinationScopeTeam {
-		role, err := teamRole(ctx, db, *d.TeamID, user.ID)
+		role, err := teamRole(ctx, db, *d.TeamID, p.User.ID)
 		return role == models.TeamRoleOwner || role == models.TeamRoleAdmin, err
 	}
 	return false, nil
 }
 
 // canCreateInScope: anyone creates a private destination, a team owner, admin
-// or editor a team one, a global admin a global one.
-func canCreateInScope(ctx context.Context, db store.StoreOps, user *models.User, scope models.DestinationScope, teamID *models.TeamID) (bool, error) {
-	if user.Role == models.UserRoleAdmin {
+// or editor a team one, a global admin (not through OAuth, Ask Chef, or a
+// scheduled report) a global one.
+func canCreateInScope(ctx context.Context, db store.StoreOps, p access.Principal, scope models.DestinationScope, teamID *models.TeamID) (bool, error) {
+	if p.User == nil {
+		return false, nil
+	}
+	if p.RequireGlobalAdmin() == nil {
 		return true, nil
 	}
 	switch scope {
 	case models.DestinationScopePrivate:
 		return true, nil
 	case models.DestinationScopeTeam:
-		role, err := teamRole(ctx, db, *teamID, user.ID)
+		role, err := teamRole(ctx, db, *teamID, p.User.ID)
 		return role == models.TeamRoleOwner || role == models.TeamRoleAdmin || role == models.TeamRoleEditor, err
 	case models.DestinationScopeGlobal:
 		return false, nil
@@ -105,7 +113,10 @@ func invalidDestination(format string, args ...any) error {
 
 // buildDestination validates req into d. existing is nil on create. A blank
 // secret on update keeps the stored one.
-func buildDestination(ctx context.Context, db store.StoreOps, user *models.User, req *models.DestinationRequest, existing *models.NotificationDestination) (*models.NotificationDestination, error) {
+func buildDestination(ctx context.Context, db store.StoreOps, p access.Principal, req *models.DestinationRequest, existing *models.NotificationDestination) (*models.NotificationDestination, error) {
+	if p.User == nil {
+		return nil, ErrDestinationForbidden
+	}
 	d := &models.NotificationDestination{IsActive: true}
 	if existing != nil {
 		*d = *existing
@@ -114,7 +125,7 @@ func buildDestination(ctx context.Context, db store.StoreOps, user *models.User,
 		}
 	} else {
 		d.Type = req.Type
-		d.CreatedBy = &user.ID
+		d.CreatedBy = &p.User.ID
 	}
 	if req.IsActive != nil {
 		d.IsActive = *req.IsActive
@@ -127,7 +138,7 @@ func buildDestination(ctx context.Context, db store.StoreOps, user *models.User,
 	if err := applyDestinationScope(ctx, db, d, req); err != nil {
 		return nil, err
 	}
-	if err := applyDestinationConfig(ctx, db, user, d, req, existing); err != nil {
+	if err := applyDestinationConfig(ctx, db, p, d, req, existing); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -160,10 +171,10 @@ func applyDestinationScope(ctx context.Context, db store.StoreOps, d *models.Not
 
 // applyDestinationConfig sets and checks the config and secret of d for its
 // type.
-func applyDestinationConfig(ctx context.Context, db store.StoreOps, user *models.User, d *models.NotificationDestination, req *models.DestinationRequest, existing *models.NotificationDestination) error {
+func applyDestinationConfig(ctx context.Context, db store.StoreOps, p access.Principal, d *models.NotificationDestination, req *models.DestinationRequest, existing *models.NotificationDestination) error {
 	switch d.Type {
 	case models.DestinationTypeEmail:
-		return applyEmailConfig(ctx, db, user, d, req, existing)
+		return applyEmailConfig(ctx, db, p, d, req, existing)
 	case models.DestinationTypeWebhook:
 		if len(req.Config.UserIDs) > 0 || len(req.Config.Addresses) > 0 {
 			return invalidDestination("config: a webhook destination has no recipients")
@@ -257,7 +268,7 @@ func addsOrigin(prev, next []string) bool {
 	return false
 }
 
-func applyEmailConfig(ctx context.Context, db store.StoreOps, user *models.User, d *models.NotificationDestination, req *models.DestinationRequest, existing *models.NotificationDestination) error {
+func applyEmailConfig(ctx context.Context, db store.StoreOps, p access.Principal, d *models.NotificationDestination, req *models.DestinationRequest, existing *models.NotificationDestination) error {
 	config, err := notify.NormalizeEmailConfig(req.Config)
 	if err != nil {
 		return invalidDestination("config: %v", err)
@@ -271,7 +282,7 @@ func applyEmailConfig(ctx context.Context, db store.StoreOps, user *models.User,
 		}
 	}
 	addressesChanged := existing == nil || !slices.Equal(existing.Config.Addresses, config.Addresses)
-	if len(config.Addresses) > 0 && addressesChanged && user.Role != models.UserRoleAdmin {
+	if len(config.Addresses) > 0 && addressesChanged && p.RequireGlobalAdmin() != nil {
 		return fmt.Errorf("%w: only a global admin can add an email address that is not a Logchef user", ErrDestinationForbidden)
 	}
 	if req.Secret != "" {
@@ -296,13 +307,17 @@ func applyDestinationSecret(d *models.NotificationDestination, req *models.Desti
 	return nil
 }
 
-// ListDestinationsForUser lists the destinations the user can use. A global
-// admin sees every destination, so it can manage them.
-func ListDestinationsForUser(ctx context.Context, db store.StoreOps, user *models.User) ([]*models.NotificationDestination, error) {
-	if user.Role == models.UserRoleAdmin {
+// ListDestinationsForUser lists the destinations the principal can use. Only
+// a global admin's session or API token sees every destination; an OAuth,
+// assistant, or report principal never does.
+func ListDestinationsForUser(ctx context.Context, db store.StoreOps, p access.Principal) ([]*models.NotificationDestination, error) {
+	if p.User == nil {
+		return nil, ErrDestinationForbidden
+	}
+	if p.RequireGlobalAdmin() == nil {
 		return db.ListNotificationDestinations(ctx)
 	}
-	return db.ListUsableNotificationDestinations(ctx, user.ID)
+	return db.ListUsableNotificationDestinations(ctx, p.User.ID)
 }
 
 // ListDestinationSummariesForPrincipal lists the destinations the principal
@@ -312,15 +327,7 @@ func ListDestinationSummariesForPrincipal(ctx context.Context, db store.StoreOps
 	if err := p.Require(models.TokenScopeDestinationsRead); err != nil {
 		return nil, err
 	}
-	var (
-		list []*models.NotificationDestination
-		err  error
-	)
-	if p.RequireGlobalAdmin() == nil {
-		list, err = db.ListNotificationDestinations(ctx)
-	} else {
-		list, err = db.ListUsableNotificationDestinations(ctx, p.User.ID)
-	}
+	list, err := ListDestinationsForUser(ctx, db, p)
 	if err != nil {
 		return nil, err
 	}
@@ -331,18 +338,21 @@ func ListDestinationSummariesForPrincipal(ctx context.Context, db store.StoreOps
 	return summaries, nil
 }
 
-// CreateDestination creates a destination owned by the user.
+// CreateDestination creates a destination owned by the caller.
 // record, when set, runs last in the transaction with the result.
-func CreateDestination(ctx context.Context, db store.Store, user *models.User, req *models.DestinationRequest,
+func CreateDestination(ctx context.Context, db store.Store, p access.Principal, req *models.DestinationRequest,
 	record func(tx store.StoreOps, created *models.NotificationDestination) error,
 ) (*models.NotificationDestination, error) {
+	if p.User == nil {
+		return nil, ErrDestinationForbidden
+	}
 	var created *models.NotificationDestination
 	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
-		d, err := buildDestination(ctx, tx, user, req, nil)
+		d, err := buildDestination(ctx, tx, p, req, nil)
 		if err != nil {
 			return err
 		}
-		if err := checkScopeChange(ctx, tx, user, d, nil); err != nil {
+		if err := checkScopeChange(ctx, tx, p, d, nil); err != nil {
 			return err
 		}
 		if err := tx.CreateNotificationDestination(ctx, d); err != nil {
@@ -359,21 +369,24 @@ func CreateDestination(ctx context.Context, db store.Store, user *models.User, r
 	return created, err
 }
 
-// UpdateDestination changes a destination the user may edit.
+// UpdateDestination changes a destination the principal may edit.
 // record, when set, runs last in the transaction with the result.
-func UpdateDestination(ctx context.Context, db store.Store, user *models.User, id models.DestinationID, req *models.DestinationRequest,
+func UpdateDestination(ctx context.Context, db store.Store, p access.Principal, id models.DestinationID, req *models.DestinationRequest,
 	record func(tx store.StoreOps, before, after *models.NotificationDestination) error,
 ) (before, after *models.NotificationDestination, err error) {
+	if p.User == nil {
+		return nil, nil, ErrDestinationForbidden
+	}
 	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
-		existing, err := loadEditableDestination(ctx, tx, user, id)
+		existing, err := loadEditableDestination(ctx, tx, p, id)
 		if err != nil {
 			return err
 		}
-		d, err := buildDestination(ctx, tx, user, req, existing)
+		d, err := buildDestination(ctx, tx, p, req, existing)
 		if err != nil {
 			return err
 		}
-		if err := checkScopeChange(ctx, tx, user, d, existing); err != nil {
+		if err := checkScopeChange(ctx, tx, p, d, existing); err != nil {
 			return err
 		}
 		if err := tx.UpdateNotificationDestination(ctx, d); err != nil {
@@ -392,12 +405,12 @@ func UpdateDestination(ctx context.Context, db store.Store, user *models.User, i
 
 // checkScopeChange applies the create rule to a new destination and to an
 // update that moves it to another scope or team, and the per-team limit.
-func checkScopeChange(ctx context.Context, db store.StoreOps, user *models.User, d, existing *models.NotificationDestination) error {
+func checkScopeChange(ctx context.Context, db store.StoreOps, p access.Principal, d, existing *models.NotificationDestination) error {
 	moved := existing == nil || existing.Scope != d.Scope || !sameTeam(existing.TeamID, d.TeamID)
 	if !moved {
 		return nil
 	}
-	ok, err := canCreateInScope(ctx, db, user, d.Scope, d.TeamID)
+	ok, err := canCreateInScope(ctx, db, p, d.Scope, d.TeamID)
 	if err != nil {
 		return err
 	}
@@ -420,14 +433,17 @@ func sameTeam(a, b *models.TeamID) bool {
 	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 
-// DeleteDestination deletes a destination the user may edit and no rule uses.
+// DeleteDestination deletes a destination the principal may edit and no rule uses.
 // record, when set, runs last in the transaction with the result.
-func DeleteDestination(ctx context.Context, db store.Store, user *models.User, id models.DestinationID,
+func DeleteDestination(ctx context.Context, db store.Store, p access.Principal, id models.DestinationID,
 	record func(tx store.StoreOps, deleted *models.NotificationDestination) error,
 ) (*models.NotificationDestination, error) {
+	if p.User == nil {
+		return nil, ErrDestinationForbidden
+	}
 	var deleted *models.NotificationDestination
 	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
-		d, err := loadEditableDestination(ctx, tx, user, id)
+		d, err := loadEditableDestination(ctx, tx, p, id)
 		if err != nil {
 			return err
 		}
@@ -455,7 +471,7 @@ func DeleteDestination(ctx context.Context, db store.Store, user *models.User, i
 	return deleted, err
 }
 
-func loadEditableDestination(ctx context.Context, db store.StoreOps, user *models.User, id models.DestinationID) (*models.NotificationDestination, error) {
+func loadEditableDestination(ctx context.Context, db store.StoreOps, p access.Principal, id models.DestinationID) (*models.NotificationDestination, error) {
 	d, err := db.GetNotificationDestination(ctx, id)
 	if models.IsNotFound(err) {
 		return nil, ErrDestinationNotFound
@@ -463,7 +479,7 @@ func loadEditableDestination(ctx context.Context, db store.StoreOps, user *model
 	if err != nil {
 		return nil, err
 	}
-	ok, err := canEditDestination(ctx, db, user, d)
+	ok, err := canEditDestination(ctx, db, p, d)
 	if err != nil {
 		return nil, err
 	}
@@ -474,8 +490,11 @@ func loadEditableDestination(ctx context.Context, db store.StoreOps, user *model
 }
 
 // DestinationForTest returns the destination a test send goes to: a saved one
-// the user can use, or an unsaved definition the user could create.
-func DestinationForTest(ctx context.Context, db store.StoreOps, user *models.User, req *models.TestDestinationRequest) (*models.NotificationDestination, error) {
+// the principal can use, or an unsaved definition the principal could create.
+func DestinationForTest(ctx context.Context, db store.StoreOps, p access.Principal, req *models.TestDestinationRequest) (*models.NotificationDestination, error) {
+	if p.User == nil {
+		return nil, ErrDestinationForbidden
+	}
 	if req.ID != nil {
 		d, err := db.GetNotificationDestination(ctx, *req.ID)
 		if models.IsNotFound(err) {
@@ -484,11 +503,11 @@ func DestinationForTest(ctx context.Context, db store.StoreOps, user *models.Use
 		if err != nil {
 			return nil, err
 		}
-		ok, err := CanUseDestination(ctx, db, user, d)
+		ok, err := CanUseDestination(ctx, db, p.User, d)
 		if err != nil {
 			return nil, err
 		}
-		if !ok && user.Role != models.UserRoleAdmin {
+		if !ok && p.RequireGlobalAdmin() != nil {
 			return nil, fmt.Errorf("%w: you cannot use this destination", ErrDestinationForbidden)
 		}
 		// The form tests a version change before it is saved.
@@ -512,11 +531,11 @@ func DestinationForTest(ctx context.Context, db store.StoreOps, user *models.Use
 		}
 		return d, nil
 	}
-	d, err := buildDestination(ctx, db, user, &req.DestinationRequest, nil)
+	d, err := buildDestination(ctx, db, p, &req.DestinationRequest, nil)
 	if err != nil {
 		return nil, err
 	}
-	ok, err := canCreateInScope(ctx, db, user, d.Scope, d.TeamID)
+	ok, err := canCreateInScope(ctx, db, p, d.Scope, d.TeamID)
 	if err != nil {
 		return nil, err
 	}

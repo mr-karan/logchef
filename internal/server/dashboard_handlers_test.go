@@ -46,6 +46,7 @@ func newDashboardTestServerAt(t *testing.T, path string) *Server {
 func withUser(app *fiber.App, method, path string, user *models.User, h fiber.Handler) {
 	app.Add([]string{method}, path, func(c fiber.Ctx) error {
 		c.Locals("user", user)
+		c.Locals("auth_method", "session")
 		return h(c)
 	})
 }

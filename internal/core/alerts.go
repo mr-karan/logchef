@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mr-karan/logchef/internal/alerts"
+	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/datasource"
 	"github.com/mr-karan/logchef/internal/jobs"
 	"github.com/mr-karan/logchef/internal/logchefql"
@@ -681,16 +682,17 @@ func instanceStateRank(state models.AlertInstanceState) int {
 	}
 }
 
-// UserCanEditAlert returns true if the user is the creator or a global admin.
+// UserCanEditAlert returns true if the principal is the creator or a global
+// admin (not through OAuth, Ask Chef, or a scheduled report).
 // Legacy alerts (CreatedBy == nil) are editable only by global admins.
-func UserCanEditAlert(alert *models.Alert, user *models.User) bool {
-	if alert == nil || user == nil {
+func UserCanEditAlert(alert *models.Alert, p access.Principal) bool {
+	if alert == nil || p.User == nil {
 		return false
 	}
-	if user.Role == models.UserRoleAdmin {
+	if p.RequireGlobalAdmin() == nil {
 		return true
 	}
-	return alert.CreatedBy != nil && *alert.CreatedBy == user.ID
+	return alert.CreatedBy != nil && *alert.CreatedBy == p.User.ID
 }
 
 // ListAlertHistory retrieves a limited set of alert history entries.

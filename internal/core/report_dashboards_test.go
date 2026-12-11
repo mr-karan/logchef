@@ -55,7 +55,7 @@ func newDashboardReportEnv(t *testing.T) *dashboardReportEnv {
 		t.Fatal(err)
 	}
 	blob := fmt.Sprintf(dashboardReportBlob, e.team.ID, e.source.ID, e.team2.ID, e.source2.ID)
-	d, err := CreateDashboard(ctx, e.db, discardLogger(), e.owner, &models.CreateDashboardRequest{Name: "Edge", Panels: json.RawMessage(blob)})
+	d, err := CreateDashboard(ctx, e.db, discardLogger(), access.SessionPrincipal(e.owner), &models.CreateDashboardRequest{Name: "Edge", Panels: json.RawMessage(blob)})
 	if err != nil {
 		t.Fatalf("CreateDashboard: %v", err)
 	}
@@ -251,7 +251,7 @@ func TestDashboardReportTestToANonMember(t *testing.T) {
 func TestDashboardReportUpgradesASchema1Blob(t *testing.T) {
 	e := newReportEnv(t)
 	blob := fmt.Sprintf(`{"version":1,"layout":[{"id":"t1","x":0,"y":0,"w":12,"h":4}],"panels":[{"id":"t1","title":"Statuses","type":"table","team_id":%d,"source_id":%d,"query":"SELECT status FROM logs","query_language":"clickhouse-sql"}]}`, e.team.ID, e.source.ID)
-	d, err := CreateDashboard(context.Background(), e.db, discardLogger(), e.owner, &models.CreateDashboardRequest{Name: "Old", Panels: json.RawMessage(blob)})
+	d, err := CreateDashboard(context.Background(), e.db, discardLogger(), access.SessionPrincipal(e.owner), &models.CreateDashboardRequest{Name: "Old", Panels: json.RawMessage(blob)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,6 +287,8 @@ func TestDashboardReportValidation(t *testing.T) {
 	ctx := context.Background()
 	p := access.SessionPrincipal(e.owner)
 	outsider := newTestUser(t, e.db, "outsider@example.com", "Outsider")
+	admin := newTestUser(t, e.db, "admin-outside@example.com", "Admin")
+	admin.Role = models.UserRoleAdmin
 	today := "today"
 	for _, tc := range []struct {
 		name   string
@@ -315,6 +317,14 @@ func TestDashboardReportValidation(t *testing.T) {
 
 	t.Run("an owner who cannot view the dashboard", func(t *testing.T) {
 		if _, err := CreateReport(ctx, e.db, access.SessionPrincipal(outsider), e.input("main"), nil); !errors.Is(err, ErrReportForbidden) {
+			t.Fatalf("CreateReport = %v, want ErrReportForbidden", err)
+		}
+	})
+	// A report runs as its owner without admin bypass (RFC 0008), so a global
+	// admin outside the dashboard's teams cannot save one either: it could
+	// never send.
+	t.Run("a global admin outside the dashboard's teams", func(t *testing.T) {
+		if _, err := CreateReport(ctx, e.db, access.SessionPrincipal(admin), e.input("main"), nil); !errors.Is(err, ErrReportForbidden) {
 			t.Fatalf("CreateReport = %v, want ErrReportForbidden", err)
 		}
 	})

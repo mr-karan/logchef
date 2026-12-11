@@ -17,6 +17,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/mr-karan/logchef/internal/core"
+	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/internal/store/sqlite/sqlitetest"
 	"github.com/mr-karan/logchef/pkg/models"
@@ -780,7 +781,7 @@ func TestDashboardStatCompareContract(t *testing.T) {
 	}
 	headers := dashboardHeaders{schema: new("2"), features: new("stat_compare,result_frames")}
 
-	plain, err := core.CreateDashboard(context.Background(), s.store, s.log, creator, &models.CreateDashboardRequest{Name: "Plain", Panels: json.RawMessage(panelBlobV2JSON(team.ID, src.ID))})
+	plain, err := core.CreateDashboard(context.Background(), s.store, s.log, access.SessionPrincipal(creator), &models.CreateDashboardRequest{Name: "Plain", Panels: json.RawMessage(panelBlobV2JSON(team.ID, src.ID))})
 	if err != nil {
 		t.Fatal(err)
 	}
