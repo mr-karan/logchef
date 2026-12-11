@@ -52,6 +52,8 @@ var auditExemptRoutes = []auditExemption{
 	{http.MethodPost, teamSourcePrefix + "/logchefql/validate", "query execution"},
 	{http.MethodPost, teamSourcePrefix + "/logchefql/query", "the query record writer stores query.run"},
 	{http.MethodPost, "/api/v1" + askChefTurnsPath, "read-only assistant"},
+	{http.MethodPost, "/api/v1/alerts/preview", "previews a rule, stores nothing"},
+	{http.MethodPut, "/api/v1/alerts/:alertID/preview", "previews a rule, stores nothing"},
 	{http.MethodPost, "/api/v1/alerts/test", "runs a query, stores nothing"},
 	{http.MethodPost, "/api/v1/alerts/backtest", "read-only query"},
 	{http.MethodPost, oauth.AuthorizePath, "creates a pending request, the decision is the event"},

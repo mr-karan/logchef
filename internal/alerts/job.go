@@ -19,6 +19,10 @@ const EvaluateKind jobs.Kind = "alert.evaluate"
 // value and runs at this floor.
 const MinFrequencySeconds = 10
 
+// MaxFrequencySeconds is the longest schedule interval accepted by the job
+// scheduler.
+const MaxFrequencySeconds = int(jobs.MaxInterval / time.Second)
+
 // EvaluationJob is the job definition of a rule. Callers upsert it in the
 // transaction that writes the rule, so the rule and its job change together.
 func EvaluationJob(alert *models.Alert) jobs.Spec {

@@ -114,6 +114,40 @@ func TestHandleGetMetaAdvertisesDemoReadOnly(t *testing.T) {
 	}
 }
 
+func TestHandleGetMetaAdvertisesCapabilities(t *testing.T) {
+	t.Parallel()
+
+	s := &Server{
+		version: "test",
+		config: &config.Config{
+			Server: config.ServerConfig{HTTPServerTimeout: 30 * time.Second},
+		},
+	}
+	app := fiber.New()
+	app.Get("/api/v1/meta", s.handleGetMeta)
+
+	resp, err := doTest(app, httptest.NewRequest(http.MethodGet, "/api/v1/meta", http.NoBody))
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	var envelope struct {
+		Data struct {
+			Capabilities map[string]bool `json:"capabilities"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !envelope.Data.Capabilities["alert_dry_run"] {
+		t.Fatalf("capabilities = %v, want alert_dry_run=true", envelope.Data.Capabilities)
+	}
+}
+
 func TestHandleGetMetaDemoLoginCredentials(t *testing.T) {
 	t.Parallel()
 

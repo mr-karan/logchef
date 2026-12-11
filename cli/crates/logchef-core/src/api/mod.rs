@@ -181,6 +181,28 @@ impl Client {
         self.handle_response(response).await
     }
 
+    async fn put<T: DeserializeOwned, B: serde::Serialize>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
+        let url = format!("{}{}", self.base_url, path);
+        debug!(url = %url, "PUT request");
+
+        let response = self.send(|| self.http.put(&url).json(body)).await?;
+
+        self.handle_response(response).await
+    }
+
+    async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        let url = format!("{}{}", self.base_url, path);
+        debug!(url = %url, "DELETE request");
+
+        let response = self.send(|| self.http.delete(&url)).await?;
+
+        self.handle_response(response).await
+    }
+
     async fn handle_response<T: DeserializeOwned>(&self, response: reqwest::Response) -> Result<T> {
         let status_code = response.status().as_u16();
         if !response.status().is_success() {

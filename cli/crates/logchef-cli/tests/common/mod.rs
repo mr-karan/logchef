@@ -602,7 +602,10 @@ fn route(
         }
 
         ("GET", "/api/v1/meta") => {
-            let mut data = serde_json::json!({"version": "test"});
+            let mut data = serde_json::json!({
+                "version": "test",
+                "capabilities": {"alert_dry_run": true}
+            });
             let s = state.lock().unwrap();
             if s.oauth_enabled {
                 data["oauth_issuer"] = base.into();

@@ -23,20 +23,35 @@ struct TeamCache {
 pub struct Cache {
     path: PathBuf,
     data: CacheData,
+    persist: bool,
 }
 
 impl Cache {
     pub fn new(server_url: &str) -> Self {
         let path = Self::cache_path(server_url);
         let data = Self::load_from_disk(&path).unwrap_or_default();
-        Self { path, data }
+        Self {
+            path,
+            data,
+            persist: true,
+        }
+    }
+
+    /// Reads any existing cache without creating directories or writing files.
+    pub fn read_only(server_url: &str) -> Self {
+        let path = Self::cache_path(server_url);
+        let data = Self::load_from_disk(&path).unwrap_or_default();
+        Self {
+            path,
+            data,
+            persist: false,
+        }
     }
 
     fn cache_path(server_url: &str) -> PathBuf {
         let cache_dir = ProjectDirs::from("", "", "logchef")
             .map(|dirs| dirs.cache_dir().to_path_buf())
             .unwrap_or_else(|| std::env::temp_dir().join("logchef"));
-        fs::create_dir_all(&cache_dir).ok();
 
         let safe_name: String = server_url.replace("://", "_").replace(['/', ':', '.'], "_");
         cache_dir.join(format!("resolve_{}.json", safe_name))
@@ -48,6 +63,12 @@ impl Cache {
     }
 
     fn save_to_disk(&self) {
+        if !self.persist {
+            return;
+        }
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent).ok();
+        }
         if let Ok(content) = serde_json::to_string_pretty(&self.data) {
             fs::write(&self.path, content).ok();
         }

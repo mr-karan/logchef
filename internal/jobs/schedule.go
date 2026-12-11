@@ -21,6 +21,15 @@ type Schedule interface {
 
 const scheduleInterval = "interval"
 
+// ValidateSchedule reports whether s can be stored by Upsert.
+func ValidateSchedule(s Schedule) error {
+	if s == nil {
+		return errors.New("jobs: schedule is required")
+	}
+	_, _, _, err := s.stored()
+	return err
+}
+
 // Every returns a schedule that fires every d. d must be a positive whole
 // number of seconds up to 100 years; Upsert rejects any other value.
 func Every(d time.Duration) Schedule { return every{d} }
@@ -30,7 +39,7 @@ type every struct{ d time.Duration }
 func (e every) Next(t time.Time) time.Time { return t.Add(e.d) }
 
 func (e every) stored() (kind, expr, timezone string, err error) {
-	if e.d < time.Second || e.d > maxInterval || e.d%time.Second != 0 {
+	if e.d < time.Second || e.d > MaxInterval || e.d%time.Second != 0 {
 		return "", "", "", fmt.Errorf("jobs: interval %s is not a positive whole number of seconds", e.d)
 	}
 	return scheduleInterval, strconv.FormatInt(int64(e.d/time.Second), 10), "UTC", nil
@@ -40,7 +49,7 @@ func parseSchedule(kind, expr, timezone string) (Schedule, error) {
 	switch kind {
 	case scheduleInterval:
 		seconds, err := strconv.ParseInt(expr, 10, 64)
-		if err != nil || seconds < 1 || seconds > int64(maxInterval/time.Second) {
+		if err != nil || seconds < 1 || seconds > int64(MaxInterval/time.Second) {
 			return nil, fmt.Errorf("jobs: invalid interval %q", expr)
 		}
 		return every{time.Duration(seconds) * time.Second}, nil
@@ -197,8 +206,8 @@ func wallReading(t time.Time) time.Time {
 	return t.UTC().Add(time.Duration(offset) * time.Second)
 }
 
-// maxInterval keeps interval arithmetic far from time.Duration overflow.
-const maxInterval = 100 * 365 * 24 * time.Hour
+// MaxInterval keeps interval arithmetic far from time.Duration overflow.
+const MaxInterval = 100 * 365 * 24 * time.Hour
 
 const (
 	// searchWindow bounds how far back the search for the latest due

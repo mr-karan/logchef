@@ -109,21 +109,55 @@ func (s *Server) handleListAlerts(c fiber.Ctx) error {
 	return SendSuccess(c, fiber.StatusOK, alerts)
 }
 
-// handleCreateAlert creates a new alert against the source in the request body.
-// The caller must have source access; the resulting alert is owned by the caller.
-func (s *Server) handleCreateAlert(c fiber.Ctx) error {
+type alertDryRunResponse struct {
+	DryRun         bool          `json:"dry_run"`
+	Alert          *models.Alert `json:"alert"`
+	GroupByChanged bool          `json:"group_by_changed"`
+}
+
+func (s *Server) sendCreateAlertError(c fiber.Ctx, sourceID models.SourceID, err error) error {
+	if errors.Is(err, core.ErrInvalidAlertConfiguration) {
+		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
+	}
+	if errors.Is(err, core.ErrDestinationForbidden) {
+		return SendErrorWithType(c, fiber.StatusForbidden, err.Error(), models.AuthorizationErrorType)
+	}
+	s.log.Error("failed to create alert", "source_id", sourceID, "error", err)
+	return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to create alert", models.GeneralErrorType)
+}
+
+func (s *Server) sendUpdateAlertError(c fiber.Ctx, alertID models.AlertID, err error) error {
+	switch {
+	case errors.Is(err, core.ErrInvalidAlertConfiguration):
+		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
+	case errors.Is(err, core.ErrDestinationForbidden):
+		return SendErrorWithType(c, fiber.StatusForbidden, err.Error(), models.AuthorizationErrorType)
+	case errors.Is(err, core.ErrAlertNotFound):
+		return SendErrorWithType(c, fiber.StatusNotFound, "Alert not found", models.NotFoundErrorType)
+	default:
+		s.log.Error("failed to update alert", "alert_id", alertID, "error", err)
+		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to update alert", models.GeneralErrorType)
+	}
+}
+
+// bindCreateAlertRequest parses and authorizes a create or create-preview alert
+// request. On failure it writes the error response and returns ok == false.
+func (s *Server) bindCreateAlertRequest(c fiber.Ctx) (*models.CreateAlertRequest, *models.User, bool) {
 	user := currentUser(c)
 
 	if key := legacyAlertTargetKey(c.Body()); key != "" {
-		return sendLegacyAlertTargetError(c, key)
+		_ = sendLegacyAlertTargetError(c, key)
+		return nil, nil, false
 	}
 	var req models.CreateAlertRequest
 	if err := c.Bind().Body(&req); err != nil {
-		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
+		_ = SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
+		return nil, nil, false
 	}
 
 	if req.SourceID == 0 {
-		return SendErrorWithType(c, fiber.StatusBadRequest, "source_id is required", models.ValidationErrorType)
+		_ = SendErrorWithType(c, fiber.StatusBadRequest, "source_id is required", models.ValidationErrorType)
+		return nil, nil, false
 	}
 	if req.LookbackSeconds <= 0 {
 		req.LookbackSeconds = int(s.config.Alerts.DefaultLookback.Seconds())
@@ -131,28 +165,53 @@ func (s *Server) handleCreateAlert(c fiber.Ctx) error {
 
 	hasAccess, err := s.store.UserHasSourceAccess(c.Context(), user.ID, req.SourceID)
 	if err != nil {
-		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to verify access", models.GeneralErrorType)
+		_ = SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to verify access", models.GeneralErrorType)
+		return nil, nil, false
 	}
 	if !hasAccess {
-		return SendErrorWithType(c, fiber.StatusForbidden, "No team you belong to has access to this source", models.AuthorizationErrorType)
+		_ = SendErrorWithType(c, fiber.StatusForbidden, "No team you belong to has access to this source", models.AuthorizationErrorType)
+		return nil, nil, false
+	}
+
+	return &req, user, true
+}
+
+// handleCreateAlert creates a new alert against the source in the request body.
+// The caller must have source access; the resulting alert is owned by the caller.
+func (s *Server) handleCreateAlert(c fiber.Ctx) error {
+	req, user, ok := s.bindCreateAlertRequest(c)
+	if !ok {
+		return nil
 	}
 
 	w := s.beginAuditedWrite(c, fiber.StatusCreated)
-	alert, err := core.CreateAlert(c.Context(), s.store, s.datasources, s.log, req.SourceID, user, &req, func(tx store.StoreOps, alert *models.Alert) error {
+	alert, err := core.CreateAlert(c.Context(), s.store, s.datasources, s.log, req.SourceID, user, req, func(tx store.StoreOps, alert *models.Alert) error {
 		auditSet(c, audit.AlertTarget(alert), nil, audit.AlertFields(alert))
 		return w.record(tx)
 	})
 	if err := w.done(err); err != nil {
-		if errors.Is(err, core.ErrInvalidAlertConfiguration) {
-			return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
-		}
-		if errors.Is(err, core.ErrDestinationForbidden) {
-			return SendErrorWithType(c, fiber.StatusForbidden, err.Error(), models.AuthorizationErrorType)
-		}
-		s.log.Error("failed to create alert", "source_id", req.SourceID, "error", err)
-		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to create alert", models.GeneralErrorType)
+		return s.sendCreateAlertError(c, req.SourceID, err)
 	}
 	return SendSuccess(c, fiber.StatusCreated, alert)
+}
+
+// handlePreviewCreateAlert runs the create validation, normalization and
+// destination checks without storing the rule or recording an audit event.
+func (s *Server) handlePreviewCreateAlert(c fiber.Ctx) error {
+	req, user, ok := s.bindCreateAlertRequest(c)
+	if !ok {
+		return nil
+	}
+
+	alert, err := core.PreviewCreateAlert(c.Context(), s.store, s.datasources, s.log, req.SourceID, user, req)
+	if err != nil {
+		return s.sendCreateAlertError(c, req.SourceID, err)
+	}
+	return SendSuccess(c, fiber.StatusOK, alertDryRunResponse{
+		DryRun:         true,
+		Alert:          alert,
+		GroupByChanged: false,
+	})
 }
 
 // handleGetAlert returns a single alert.
@@ -182,43 +241,65 @@ func (s *Server) handleListAlertInstances(c fiber.Ctx) error {
 	return SendSuccess(c, fiber.StatusOK, instances)
 }
 
-// handleUpdateAlert updates an alert. Allowed only for the creator or a global admin.
-func (s *Server) handleUpdateAlert(c fiber.Ctx) error {
+// bindUpdateAlertRequest loads the alert, verifies edit permissions, and parses
+// the patch body for update and update-preview handlers.
+func (s *Server) bindUpdateAlertRequest(c fiber.Ctx) (*models.Alert, *models.User, *models.UpdateAlertRequest, bool) {
 	alert, user, ok := s.loadAlertWithVisibility(c)
 	if !ok {
-		return nil
+		return nil, nil, nil, false
 	}
 	if !core.UserCanEditAlert(alert, user) {
-		return SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can edit this alert", models.AuthorizationErrorType)
+		_ = SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can edit this alert", models.AuthorizationErrorType)
+		return nil, nil, nil, false
 	}
 
 	if key := legacyAlertTargetKey(c.Body()); key != "" {
-		return sendLegacyAlertTargetError(c, key)
+		_ = sendLegacyAlertTargetError(c, key)
+		return nil, nil, nil, false
 	}
 	var req models.UpdateAlertRequest
 	if err := c.Bind().Body(&req); err != nil {
-		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
+		_ = SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
+		return nil, nil, nil, false
+	}
+	return alert, user, &req, true
+}
+
+// handleUpdateAlert updates an alert. Allowed only for the creator or a global admin.
+func (s *Server) handleUpdateAlert(c fiber.Ctx) error {
+	alert, user, req, ok := s.bindUpdateAlertRequest(c)
+	if !ok {
+		return nil
 	}
 
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
-	_, updated, updateErr := core.UpdateAlert(c.Context(), s.store, s.datasources, s.log, user, alert.ID, &req, func(tx store.StoreOps, before, updated *models.Alert) error {
+	_, updated, updateErr := core.UpdateAlert(c.Context(), s.store, s.datasources, s.log, user, alert.ID, req, func(tx store.StoreOps, before, updated *models.Alert) error {
 		auditSet(c, audit.AlertTarget(updated), audit.AlertFields(before), audit.AlertFields(updated))
 		return w.record(tx)
 	})
 	if updateErr := w.done(updateErr); updateErr != nil {
-		switch {
-		case errors.Is(updateErr, core.ErrInvalidAlertConfiguration):
-			return SendErrorWithType(c, fiber.StatusBadRequest, updateErr.Error(), models.ValidationErrorType)
-		case errors.Is(updateErr, core.ErrDestinationForbidden):
-			return SendErrorWithType(c, fiber.StatusForbidden, updateErr.Error(), models.AuthorizationErrorType)
-		case errors.Is(updateErr, core.ErrAlertNotFound):
-			return SendErrorWithType(c, fiber.StatusNotFound, "Alert not found", models.NotFoundErrorType)
-		default:
-			s.log.Error("failed to update alert", "alert_id", alert.ID, "error", updateErr)
-			return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to update alert", models.GeneralErrorType)
-		}
+		return s.sendUpdateAlertError(c, alert.ID, updateErr)
 	}
 	return SendSuccess(c, fiber.StatusOK, updated)
+}
+
+// handlePreviewUpdateAlert runs update validation, normalization, regrouping
+// projection and destination checks without writing or recording an audit event.
+func (s *Server) handlePreviewUpdateAlert(c fiber.Ctx) error {
+	alert, user, req, ok := s.bindUpdateAlertRequest(c)
+	if !ok {
+		return nil
+	}
+
+	updated, groupByChanged, updateErr := core.PreviewUpdateAlert(c.Context(), s.store, s.datasources, s.log, user, alert.ID, req)
+	if updateErr != nil {
+		return s.sendUpdateAlertError(c, alert.ID, updateErr)
+	}
+	return SendSuccess(c, fiber.StatusOK, alertDryRunResponse{
+		DryRun:         true,
+		Alert:          updated,
+		GroupByChanged: groupByChanged,
+	})
 }
 
 // handleDeleteAlert removes an alert (creator + global admin only).

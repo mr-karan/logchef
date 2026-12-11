@@ -51,6 +51,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Server-side alert rule previews.** Added `POST /api/v1/alerts/preview` and
+  `PUT /api/v1/alerts/:alertID/preview`, running the full auth, ownership,
+  validation, normalization, and destination checks while saving no rule,
+  destination link, episode change, notification, or audit event, and returning
+  the would-be rule and `group_by_changed`. `GET /api/v1/meta` advertises
+  support under `capabilities.alert_dry_run`.
+- **CLI alert rule and silence write commands.** Added `logchef alerts get`,
+  `create`, `update`, `delete`, `pause`, `resume`, `resolve`, `history`, and
+  `instances`, plus `logchef silences create`, `update`, and `delete`. Writes
+  (including `--dry-run`) require an API token with `alerts:write` (`--token`
+  or `LOGCHEF_AUTH_TOKEN`); a `logchef auth` sign-in remains read-only. Unknown
+  keys are rejected, `create` and `update` support `--dry-run` via the server's
+  preview endpoints (advertised in `/api/v1/meta`), `create` checks for
+  duplicate names (`--if-not-exists` / `--allow-duplicate`) and creates rules
+  paused by default when `is_active` is omitted, and `delete` requires `--yes`
+  when non-interactive. Ships in the next CLI release.
+- **CLI JSON errors for every command.** With `--output json` or `jsonl`, any
+  failing command now writes one JSON error object (`message`, `status`,
+  `error_type`) to stderr in place of the `Error:` text and hint. Scripts that
+  matched `Error:` on stderr in JSON mode should read the object instead.
 - **Helm standalone preset (no Altinity operator, no Dex).** Added
   `clickhouse.mode: standalone` (single-node StatefulSet + PVC + Service +
   memory-capped ClickHouse 26.8 config and 10-column OTEL schema), optional

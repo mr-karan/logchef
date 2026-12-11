@@ -7,8 +7,9 @@ description: >-
   seeing the generated query without running it (`explain`), field and value
   discovery (`fields`, `schema`), counts-over-time (`histogram`), finding which
   source holds a service/host/message (`find`), saved queries and collections,
-  alert rules, silences and destinations, testing and backtesting an unsaved
-  alert rule (`alerts test`, `alerts backtest`),
+  alert rules, silences and destinations, testing, backtesting, creating,
+  updating, pausing, resuming, resolving and deleting alert rules and silences
+  (`alerts`, `silences`),
   live follow, output formats and piping to jq, config/contexts/auth, and
   troubleshooting query errors. Use whenever the user mentions logchef,
   LogchefQL, LogsQL, LogQL, log search, or wants to investigate logs from a
@@ -76,9 +77,9 @@ source resolve, and prints a fix hint for each problem.
 | `logchef collections` / `logchef saved-queries` | List/run saved queries (by name, id, or explorer URL; `--var k=v`). |
 | `logchef open [query]` | Open a query in the web explorer — carries the query (`--sql` for native), `--since` or `--from/--to`, `--limit`, and `--view <id\|name>` for a saved view; `--print` just prints the URL. |
 | `logchef views list` | Saved Explorer views of a source (personal, team, source): id, name, scope, default mark, and the parts each sets (columns, sort, display mode, filter, time range). `--output json` for the raw list. Read-only. |
-| `logchef alerts list [-S <src>]` | Alert rules you can see, of every source or one: id, name, severity, state and group counts, threshold, lookback and frequency. Read-only. |
-| `logchef alerts test -f <file\|->` / `alerts backtest -f <file\|-> --range 24h --frequency 60` | Check an **unsaved** rule (the JSON body of `POST /api/v1/alerts/test`; a missing `source_id` comes from `-S`). `test` runs it once over its lookback: value, threshold met, group samples, warnings. `backtest` replays it over `1h`/`6h`/`24h`/`7d`, or a past window with `--from`/`--to` or `--end`: episodes, notifications, firing time, coverage, top groups. A backtest runs at most 120 evaluations and schedules the last one at the reported end. Coverage is the share of the range read by successful queries. Both save nothing and notify no one; a `logchef auth` sign-in can run them. One backtest per user at a time. See "Alert rules" below. |
-| `logchef silences list -S <src>` | A source's silences: rule (or all rules), matchers, once/weekly schedule, active now. Read-only. |
+| `logchef alerts list [-S <src>]` / `get <id>` / `history <id>` / `instances <id>` | Inspect alert rules: list rules you can see (every source or one), show one rule by ID, read recent trigger/resolution history (`--limit`), or list group instances (firing first). Read-only; works with a `logchef auth` sign-in or an API token with `alerts:read`. |
+| `logchef alerts test\|backtest\|create\|update\|pause\|resume\|resolve\|delete` | Test or backtest an unsaved rule (`-f <file\|->`, missing `source_id` from `-S`; `backtest` takes `--range 1h\|6h\|24h\|7d` or `--from`/`--to`/`--end` and `--frequency`, up to 120 evaluations, saves nothing). Create, patch, pause, resume, resolve, or delete rules by ID (CLI newer than 0.5.0; needs an API token with `alerts:write`). `create` and `update` reject unknown keys and support `--dry-run`; `create` creates rules paused when `is_active` is omitted and checks for duplicate names (`--if-not-exists`, `--allow-duplicate`); `delete` requires `--yes` when non-interactive. See "Alert rules" below. |
+| `logchef silences list\|create\|update\|delete` | List a source's silences (`-S <src>`), or create, replace (`update <id>`), and delete (`delete <id> [--yes]`) silences from a JSON file or stdin (`-f <file\|->`). Unknown keys are refused. Writes need an API token with `alerts:write` (CLI newer than 0.5.0). |
 | `logchef destinations list` | Notification destinations you may put on a rule (id for `destination_ids`, name, type, scope, team, active). A sign-in never sees recipients, URLs or keys. Read-only. |
 | `logchef dashboards list` | Dashboards you can see (yours, and those with a panel on your teams): id, name, panel and tab counts, panel kinds, editable, last change. No panels. Read-only. |
 | `logchef audit list` | Audit events (who changed configuration, signed in or exported data), newest first. Filters: `--since`/`--until` (`24h` or RFC 3339; default the last 7 days), `--action source.update` or `--action source.` for a resource, `--actor <user id>`, `--target source:7`, `--outcome failure`, `--limit` (default 100; pages for you). `--output table\|json\|jsonl`. Global admins only, with an API token that has `audit:read`; a `logchef auth` sign-in cannot read it. Read-only. |
@@ -208,14 +209,25 @@ Worked end-to-end examples for both backends: `references/investigation.md`.
 
 ## Alert rules
 
-Write a rule as the JSON body of `POST /api/v1/alerts/test`, check it with
-`alerts test`, then `alerts backtest`, and save it in the web UI (or with an
-API token that has `alerts:write`). The CLI does not create rules.
+Write a rule as the JSON body of `POST /api/v1/alerts`, check it with
+`alerts test`, then `alerts backtest`, dry-run it with
+`alerts create -f rule.json -S <src> --dry-run`, and save it with
+`alerts create -f rule.json -S <src>`. Rule and silence writes need an API
+token with `alerts:write` (`--token` or `LOGCHEF_AUTH_TOKEN`) and a CLI newer
+than 0.5.0; a `logchef auth` sign-in runs read commands (`list`, `get`,
+`history`, `instances`, `test`, `backtest`) only. Creating a rule without
+`is_active` creates it paused — enable it with `logchef alerts resume <id>`.
+`alerts pause <id>` stops evaluation, but already-firing groups stay open with
+no resolved notice until `logchef alerts resolve <id>`. Unknown keys in a rule
+or silence file are refused.
 
 ```json
-{"query_language": "logchefql",
+{"name": "api: error burst",
+ "query_language": "logchefql",
  "query": "level=\"error\" and service=\"api\" | count() as value by host",
- "lookback_seconds": 300, "threshold_operator": "gt", "threshold_value": 50}
+ "lookback_seconds": 300, "frequency_seconds": 60,
+ "threshold_operator": "gt", "threshold_value": 50,
+ "severity": "warning"}
 ```
 
 - **Condition rule** (`query_language: logchefql`, the default form): a

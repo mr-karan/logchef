@@ -1,8 +1,8 @@
 //! Alert rules, their dry runs (test and backtest), alert silences and
-//! notification destinations, read only. Each call returns the response
-//! `data` as the server sent it, for `--output json`, which the text tables
-//! parse. The models hold only the fields the tables show; enumerated values
-//! stay strings, since the server adds kinds without a CLI release.
+//! notification destinations. Each call returns the response `data` as the
+//! server sent it, for `--output json`, which the text renderers parse. The
+//! models hold only the fields the CLI displays; enumerated values stay
+//! strings, since the server adds kinds without a CLI release.
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -39,19 +39,54 @@ impl<T: DeserializeOwned> Data<T> {
     }
 }
 
-/// One rule from `GET /api/v1/alerts`.
+/// One rule from `GET /api/v1/alerts` or `GET /api/v1/alerts/:id`.
 #[derive(Debug, Deserialize)]
 pub struct Alert {
     pub id: i64,
     pub source_id: i64,
     pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub query_language: String,
+    #[serde(default)]
+    pub editor_mode: String,
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub condition_json: String,
     pub severity: String,
     pub threshold_operator: String,
     pub threshold_value: f64,
     pub lookback_seconds: i64,
     pub frequency_seconds: i64,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub labels: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub annotations: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub destination_ids: Vec<i64>,
+    #[serde(default)]
+    pub generator_url: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub group_by: Vec<String>,
+    #[serde(default)]
+    pub no_data_policy: String,
+    #[serde(default)]
+    pub notify_on_resolve: bool,
     pub is_active: bool,
+    #[serde(default)]
     pub last_state: String,
+    #[serde(default)]
+    pub last_evaluated_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub last_triggered_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub created_by: Option<i64>,
+    #[serde(default)]
+    pub created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub updated_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub instance_counts: Option<AlertInstanceCounts>,
 }
@@ -61,6 +96,67 @@ pub struct AlertInstanceCounts {
     pub firing: i64,
     pub no_data: i64,
     pub ok: i64,
+}
+
+/// Response from `POST /api/v1/alerts/preview` or
+/// `PUT /api/v1/alerts/:id/preview`.
+#[derive(Debug, Deserialize)]
+pub struct AlertDryRun {
+    pub dry_run: bool,
+    pub alert: serde_json::Value,
+    #[serde(default)]
+    pub group_by_changed: bool,
+}
+
+/// One group's state from `GET /api/v1/alerts/:id/instances`.
+#[derive(Debug, Deserialize)]
+pub struct AlertInstance {
+    pub alert_id: i64,
+    #[serde(default)]
+    pub group_key: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub group: BTreeMap<String, String>,
+    pub state: String,
+    #[serde(default)]
+    pub value: Option<f64>,
+    pub state_since: DateTime<Utc>,
+    #[serde(default)]
+    pub last_seen_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub history_id: Option<i64>,
+}
+
+/// One history entry from `GET /api/v1/alerts/:id/history`.
+#[derive(Debug, Deserialize)]
+pub struct AlertHistoryEntry {
+    pub id: i64,
+    pub alert_id: i64,
+    #[serde(default)]
+    pub group_key: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub group: BTreeMap<String, String>,
+    pub status: String,
+    pub triggered_at: DateTime<Utc>,
+    #[serde(default)]
+    pub resolved_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub value: Option<f64>,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub deliveries: Vec<AlertDeliverySummary>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AlertDeliverySummary {
+    #[serde(default)]
+    pub destination_id: i64,
+    #[serde(default)]
+    pub destination_name: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub last_error: String,
 }
 
 /// `POST /api/v1/alerts/test`: one evaluation of an unsaved rule. For a
@@ -153,6 +249,8 @@ pub struct BacktestGroup {
 #[derive(Debug, Deserialize)]
 pub struct AlertSilence {
     pub id: i64,
+    #[serde(default)]
+    pub source_id: i64,
     /// None covers every rule of the source.
     #[serde(default)]
     pub alert_id: Option<i64>,
@@ -208,6 +306,20 @@ impl Client {
         Ok(Data::new(response.data))
     }
 
+    async fn put_data<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<Data<T>> {
+        let response: ApiResponse<serde_json::Value> = self.put(path, body).await?;
+        Ok(Data::new(response.data))
+    }
+
+    async fn delete_data<T: DeserializeOwned>(&self, path: &str) -> Result<Data<T>> {
+        let response: ApiResponse<serde_json::Value> = self.delete(path).await?;
+        Ok(Data::new(response.data))
+    }
+
     /// Lists the rules the caller can see, of one source or of all.
     pub async fn list_alerts(&self, source_id: Option<i64>) -> Result<Data<Vec<Alert>>> {
         let path = match source_id {
@@ -215,6 +327,66 @@ impl Client {
             None => "/api/v1/alerts".to_owned(),
         };
         self.get_data(&path).await
+    }
+
+    pub async fn get_alert(&self, id: i64) -> Result<Data<Alert>> {
+        self.get_data(&format!("/api/v1/alerts/{id}")).await
+    }
+
+    pub async fn create_alert(&self, request: &serde_json::Value) -> Result<Data<Alert>> {
+        self.post_data("/api/v1/alerts", request).await
+    }
+
+    pub async fn create_alert_dry_run(&self, request: &serde_json::Value) -> Result<AlertDryRun> {
+        let response: ApiResponse<AlertDryRun> =
+            self.post("/api/v1/alerts/preview", request).await?;
+        Ok(response.data)
+    }
+
+    pub async fn update_alert(&self, id: i64, request: &serde_json::Value) -> Result<Data<Alert>> {
+        self.put_data(&format!("/api/v1/alerts/{id}"), request)
+            .await
+    }
+
+    pub async fn update_alert_dry_run(
+        &self,
+        id: i64,
+        request: &serde_json::Value,
+    ) -> Result<AlertDryRun> {
+        let response: ApiResponse<AlertDryRun> = self
+            .put(&format!("/api/v1/alerts/{id}/preview"), request)
+            .await?;
+        Ok(response.data)
+    }
+
+    pub async fn delete_alert(&self, id: i64) -> Result<Data<serde_json::Value>> {
+        self.delete_data(&format!("/api/v1/alerts/{id}")).await
+    }
+
+    pub async fn resolve_alert(
+        &self,
+        id: i64,
+        request: &serde_json::Value,
+    ) -> Result<Data<serde_json::Value>> {
+        self.post_data(&format!("/api/v1/alerts/{id}/resolve"), request)
+            .await
+    }
+
+    pub async fn list_alert_history(
+        &self,
+        id: i64,
+        limit: Option<u32>,
+    ) -> Result<Data<Vec<AlertHistoryEntry>>> {
+        let path = match limit {
+            Some(limit) => format!("/api/v1/alerts/{id}/history?limit={limit}"),
+            None => format!("/api/v1/alerts/{id}/history"),
+        };
+        self.get_data(&path).await
+    }
+
+    pub async fn list_alert_instances(&self, id: i64) -> Result<Data<Vec<AlertInstance>>> {
+        self.get_data(&format!("/api/v1/alerts/{id}/instances"))
+            .await
     }
 
     /// Evaluates an unsaved rule once. Saves nothing and notifies no one.
@@ -234,6 +406,24 @@ impl Client {
 
     pub async fn list_silences(&self, source_id: i64) -> Result<Data<Vec<AlertSilence>>> {
         self.get_data(&format!("/api/v1/alert-silences?source_id={source_id}"))
+            .await
+    }
+
+    pub async fn create_silence(&self, request: &serde_json::Value) -> Result<Data<AlertSilence>> {
+        self.post_data("/api/v1/alert-silences", request).await
+    }
+
+    pub async fn update_silence(
+        &self,
+        id: i64,
+        request: &serde_json::Value,
+    ) -> Result<Data<AlertSilence>> {
+        self.put_data(&format!("/api/v1/alert-silences/{id}"), request)
+            .await
+    }
+
+    pub async fn delete_silence(&self, id: i64) -> Result<Data<serde_json::Value>> {
+        self.delete_data(&format!("/api/v1/alert-silences/{id}"))
             .await
     }
 

@@ -66,11 +66,12 @@ What each credential can do:
 | Credential | Reads, test, backtest | Creates | Reports |
 |---|---|---|---|
 | `logchef auth` sign-in or MCP | Yes | No | No |
-| API token with write scopes | Yes | Yes, through the REST API | With `reports:read` and `reports:write` |
+| API token with write scopes | Yes | Yes, via the CLI (alert rules, silences) or the REST API | With `reports:read` and `reports:write` |
 
 A 403 that names a scope on a `logchef auth` sign-in means the sign-in predates
-that scope: run `logchef auth` again. The CLI and MCP never create items. To
-create them in the Apply phase, the user exports a short-lived personal API
+that scope: run `logchef auth` again. MCP never creates items; the CLI creates
+alert rules and silences. To
+create items in the Apply phase, the user exports a short-lived personal API
 token as `LOGCHEF_AUTH_TOKEN` (the CLI uses it too), made under the user
 menu > **Profile** > **API tokens** (`/settings/profile`) > **Create Token**,
 with an expiry of a day and only these scopes:
@@ -521,11 +522,17 @@ chat or the shell history.
 5. **Dashboard**: `POST /dashboards` with the body and both headers shown
    above. Check that the response's `panels.features` adds nothing to your
    header, and open `/dashboards/<id>` to check it renders.
-6. **Alerts**: `POST /alerts` with `source_id`, `name`, `description` and the
-   fields above.
-7. **Silences**: `POST /alert-silences` with `source_id`, `alert_id`,
-   optional `matchers`, `comment`, `schedule_kind` (`once` or `weekly`) and
-   `weekly` or `starts_at` and `ends_at`.
+6. **Alerts**: check with `logchef alerts create -f "$TMP/alert.json" -S <source> --dry-run`,
+   then create with `logchef alerts create -f "$TMP/alert.json" -S <source> --output json`
+   (include `"is_active": true` only if the user chose active; omitting it
+   creates the rule paused, resumable with `logchef alerts resume <id>`). If
+   `logchef alerts create --help` fails (CLI 0.5.0), fall back to `curl`
+   `POST /alerts` with `source_id`, `name`, `description` and the fields above.
+7. **Silences**: `logchef silences create -f "$TMP/silence.json" -S <source> --output json`
+   with `alert_id`, optional `matchers`, `comment`, `schedule_kind` (`once` or
+   `weekly`) and `weekly` or `starts_at` and `ends_at`. If
+   `logchef alerts create --help` fails (CLI 0.5.0), fall back to `curl`
+   `POST /alert-silences` with `source_id` included.
 8. **Reports**: `POST /reports`, with the dashboard's ID when a report emails
    it, then `POST /reports/<id>/preview` and show what it returns. If the user
    wants changes, `POST /reports/<id>/pause` until they are made.

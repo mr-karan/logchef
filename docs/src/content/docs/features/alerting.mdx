@@ -641,6 +641,7 @@ use email destinations.
 |-------|-------------|---------|
 | `GET /alerts`, `GET /alerts/:alertID` | `alerts:read` | Rules, with `group_by`, `no_data_policy`, `notify_on_resolve`, `destination_ids` and `instance_counts` |
 | `POST /alerts`, `PUT /alerts/:alertID`, `DELETE /alerts/:alertID` | `alerts:write` | Change a rule |
+| `POST /alerts/preview`, `PUT /alerts/:alertID/preview` | `alerts:write` | Preview a create or update with the same auth, ownership, validation, normalization and destination checks; saves no rule, destination link, episode change, notification or audit event, and returns `{"dry_run": true, "alert": ..., "group_by_changed": bool}`. `GET /api/v1/meta` advertises support via `capabilities.alert_dry_run` |
 | `POST /alerts/test` | `alerts:read` | Run a rule's query once. Takes `source_id`, `group_by` and `no_data_policy`; returns `samples` (at most 20, the groups closest to firing first: lowest for `lt`/`lte`, highest for `gt`/`gte`), `value` (the first sample's), `groups_total`, `no_data` and `warnings`, which flag a ClickHouse query that reads the current time or whose value column is not named `value` |
 | `POST /alerts/backtest` | `alerts:read` | The test body plus `frequency_seconds`, `range_seconds`, `notify_on_resolve` and an optional `end_time` (RFC 3339, not in the future); returns `warnings` about coverage |
 | `GET /alerts/:alertID/instances` | `alerts:read` | The rule's groups, at most 200, firing first |

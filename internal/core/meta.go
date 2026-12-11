@@ -25,6 +25,13 @@ type DemoLoginCredentials struct {
 	Password string `json:"password"`
 }
 
+// CapabilitiesMeta advertises optional API features the server supports so
+// clients such as the CLI can give a clear message when talking to an older
+// server (for example, before dedicated alert preview routes existed).
+type CapabilitiesMeta struct {
+	AlertDryRun bool `json:"alert_dry_run"`
+}
+
 // MetaResponse represents the server metadata response
 type MetaResponse struct {
 	Version              string                `json:"version"`
@@ -41,6 +48,7 @@ type MetaResponse struct {
 	DemoReadOnly         bool                  `json:"demo_read_only"`
 	DemoLoginCredentials *DemoLoginCredentials `json:"demo_login_credentials,omitempty"`
 	DashboardCache       DashboardCacheMeta    `json:"dashboard_cache"`
+	Capabilities         CapabilitiesMeta      `json:"capabilities"`
 }
 
 // BuildMeta builds the public server metadata. oidcIssuer is empty when OIDC
@@ -62,6 +70,9 @@ func BuildMeta(cfg *config.Config, version, oidcIssuer string, oidcEnabled bool)
 			Enabled:           cfg.DashboardCache.Enabled,
 			DefaultTTLSeconds: int(cfg.DashboardCache.DefaultTTL / time.Second),
 			MaxTTLSeconds:     int(cfg.DashboardCache.MaxTTL / time.Second),
+		},
+		Capabilities: CapabilitiesMeta{
+			AlertDryRun: true,
 		},
 	}
 

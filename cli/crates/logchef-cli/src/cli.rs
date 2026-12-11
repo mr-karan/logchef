@@ -26,7 +26,7 @@ command by what you want to do:
   fields     Discover a source's fields, or the observed values of one field.
   find       Locate which source holds a given service, host, or message.
   tail       Follow matching logs live.
-  alerts     List alert rules, and test or backtest a rule before saving it.
+  alerts     List, inspect, test, backtest, and manage alert rules.
 
 Set a default team and source once (`logchef config set team …` /
 `… set source …`) so you can drop -t/-S. Every data command supports
@@ -125,10 +125,10 @@ enum Commands {
     #[command(about = "List scheduled reports and their runs, and send one now")]
     Reports(reports::ReportsArgs),
 
-    #[command(about = "List alert rules, and test or backtest a rule without saving it")]
+    #[command(about = "List, inspect, test, backtest, and manage alert rules")]
     Alerts(alerts::AlertsArgs),
 
-    #[command(about = "List the alert silences of a source")]
+    #[command(about = "List, create, update, and delete alert silences")]
     Silences(silences::SilencesArgs),
 
     #[command(about = "List the dashboards you can see")]
@@ -261,12 +261,13 @@ impl Cli {
 }
 
 /// Whether to run the update notifier after `command`. The completions
-/// command emits a script, and the agent preview and `skills install
-/// --dry-run` promise to write nothing (the notifier writes a cache file).
+/// command emits a script, and the agent preview and `--dry-run` commands
+/// promise to write nothing locally (the notifier writes a cache file).
 fn wants_update_check(command: Option<&Commands>) -> bool {
     match command {
         Some(Commands::Completions(_) | Commands::Agent(_)) => false,
         Some(Commands::Skills(args)) => !args.is_dry_run(),
+        Some(Commands::Alerts(args)) => !args.is_dry_run(),
         _ => true,
     }
 }
@@ -292,5 +293,37 @@ mod tests {
         ]));
         assert!(update_check_for(&["logchef", "skills", "install"]));
         assert!(update_check_for(&["logchef", "skills", "list"]));
+        assert!(!update_check_for(&[
+            "logchef",
+            "alerts",
+            "create",
+            "-f",
+            "rule.json",
+            "--dry-run"
+        ]));
+        assert!(!update_check_for(&[
+            "logchef",
+            "alerts",
+            "update",
+            "4",
+            "-f",
+            "patch.json",
+            "--dry-run"
+        ]));
+        assert!(update_check_for(&[
+            "logchef",
+            "alerts",
+            "create",
+            "-f",
+            "rule.json"
+        ]));
+        assert!(update_check_for(&[
+            "logchef",
+            "alerts",
+            "update",
+            "4",
+            "-f",
+            "patch.json"
+        ]));
     }
 }

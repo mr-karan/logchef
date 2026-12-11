@@ -28,10 +28,11 @@ pub mod teams;
 pub mod views;
 pub mod whoami;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use chrono::Duration;
 use logchef_core::api::Client;
 use logchef_core::cache::{Cache, Identifier, parse_identifier};
+use std::io::{IsTerminal, Read, Write};
 
 /// Parses a relative lookback string (e.g. `15m`, `1h`, `24h`, `7d`, `2w`)
 /// into a `chrono::Duration`. A bare number is treated as minutes. Shared by
@@ -163,4 +164,99 @@ pub(crate) async fn resolve_source_id(
     }
     let team_id = resolve_team(client, cache, team).await?;
     resolve_source(client, cache, team_id, Some(source)).await
+}
+
+pub(crate) fn read_json_object(file: &str, expected: &str) -> Result<serde_json::Value> {
+    let text = if file == "-" {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .context("Failed to read the request from stdin")?;
+        text
+    } else {
+        std::fs::read_to_string(file)
+            .with_context(|| format!("Failed to read the request file '{file}'"))?
+    };
+    let request: serde_json::Value = serde_json::from_str(&text)
+        .with_context(|| format!("The request in '{file}' is not valid JSON"))?;
+    if !request.is_object() {
+        bail!("The request in '{file}' must be a JSON object, the body of {expected}");
+    }
+    Ok(request)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DeleteConfirm {
+    Proceed,
+    Prompt,
+    RefuseNonInteractive,
+}
+
+pub(crate) fn delete_confirm_decision(
+    yes: bool,
+    stdin_is_terminal: bool,
+    ci: bool,
+) -> DeleteConfirm {
+    if yes {
+        DeleteConfirm::Proceed
+    } else if stdin_is_terminal && !ci {
+        DeleteConfirm::Prompt
+    } else {
+        DeleteConfirm::RefuseNonInteractive
+    }
+}
+
+pub(crate) fn confirm_from_answer(answer: &str) -> bool {
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+pub(crate) fn sanitize_for_prompt(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if ch.is_control() {
+            out.extend(ch.escape_default());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub(crate) fn confirm_delete(yes: bool, subject: &str, prompt: &str) -> Result<()> {
+    match delete_confirm_decision(yes, std::io::stdin().is_terminal(), crate::env_flags::ci()) {
+        DeleteConfirm::Proceed => Ok(()),
+        DeleteConfirm::RefuseNonInteractive => {
+            bail!("Refusing to delete {subject} without --yes: stdin is not a terminal.");
+        }
+        DeleteConfirm::Prompt => {
+            eprint!("{prompt}");
+            let _ = std::io::stderr().flush();
+            let mut answer = String::new();
+            std::io::stdin()
+                .read_line(&mut answer)
+                .context("Failed to read confirmation")?;
+            if !confirm_from_answer(&answer) {
+                bail!("Delete cancelled.");
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_for_prompt_escapes_control_chars_and_keeps_printable_text() {
+        assert_eq!(sanitize_for_prompt("5xx burst — prod"), "5xx burst — prod");
+        let nasty = "safe\x1b[2K\rDelete rule 99?\n\x07\u{9b}31m";
+        let sanitized = sanitize_for_prompt(nasty);
+        assert!(!sanitized.chars().any(char::is_control), "{sanitized:?}");
+        assert!(sanitized.contains("\\u{1b}"), "{sanitized}");
+        assert!(sanitized.contains("\\r"), "{sanitized}");
+        assert!(sanitized.contains("\\n"), "{sanitized}");
+        assert!(sanitized.contains("\\u{7}"), "{sanitized}");
+        assert!(sanitized.contains("\\u{9b}"), "{sanitized}");
+    }
 }

@@ -137,8 +137,8 @@ func validateAlertModel(ctx context.Context, db store.StoreOps, ds *datasource.S
 	if _, ok := validOperators[alert.ThresholdOperator]; !ok {
 		return fmt.Errorf("invalid threshold_operator %q", alert.ThresholdOperator)
 	}
-	if alert.FrequencySeconds <= 0 {
-		return fmt.Errorf("frequency_seconds must be greater than zero")
+	if err := validateAlertSchedule(alert); err != nil {
+		return err
 	}
 	if alert.LookbackSeconds <= 0 {
 		return fmt.Errorf("lookback_seconds must be greater than zero")
@@ -195,13 +195,7 @@ func normalizeGroupingAndPolicy(alert *models.Alert) error {
 	return nil
 }
 
-// CreateAlert creates a new alert rule for the specified source, owned by the
-// user, with the destinations the user may use, together with the job that
-// evaluates it.
-// record, when set, runs last in the transaction with the result.
-func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, sourceID models.SourceID, user *models.User, req *models.CreateAlertRequest,
-	record func(tx store.StoreOps, created *models.Alert) error,
-) (*models.Alert, error) {
+func buildNewAlert(ctx context.Context, db store.StoreOps, ds *datasource.Service, sourceID models.SourceID, user *models.User, req *models.CreateAlertRequest) (*models.Alert, error) {
 	if req == nil {
 		return nil, ErrInvalidAlertConfiguration
 	}
@@ -226,6 +220,7 @@ func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 		NoDataPolicy:      req.NoDataPolicy,
 		NotifyOnResolve:   req.NotifyOnResolve == nil || *req.NotifyOnResolve,
 		IsActive:          req.IsActive,
+		LastState:         models.AlertStateResolved,
 		CreatedBy:         &owner,
 	}
 	if err := validateFrequency(alert.FrequencySeconds); err != nil {
@@ -234,8 +229,22 @@ func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 	if err := validateAlertModel(ctx, db, ds, sourceID, alert, true); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidAlertConfiguration, err)
 	}
+	return alert, nil
+}
 
-	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
+// CreateAlert creates a new alert rule for the specified source, owned by the
+// user, with the destinations the user may use, together with the job that
+// evaluates it.
+// record, when set, runs last in the transaction with the result.
+func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, sourceID models.SourceID, user *models.User, req *models.CreateAlertRequest,
+	record func(tx store.StoreOps, created *models.Alert) error,
+) (*models.Alert, error) {
+	alert, err := buildNewAlert(ctx, db, ds, sourceID, user, req)
+	if err != nil {
+		return nil, err
+	}
+
+	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		ids, err := resolveAlertDestinations(ctx, tx, user, req.DestinationIDs, nil)
 		if err != nil {
 			return err
@@ -265,6 +274,25 @@ func CreateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 	return alert, nil
 }
 
+// PreviewCreateAlert validates and normalizes a new alert rule, including
+// destination resolution and permissions, without writing anything to the store.
+func PreviewCreateAlert(ctx context.Context, db store.StoreOps, ds *datasource.Service, log *slog.Logger, sourceID models.SourceID, user *models.User, req *models.CreateAlertRequest) (*models.Alert, error) {
+	alert, err := buildNewAlert(ctx, db, ds, sourceID, user, req)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := resolveAlertDestinations(ctx, db, user, req.DestinationIDs, nil)
+	if err != nil {
+		if errors.Is(err, ErrInvalidAlertConfiguration) || errors.Is(err, ErrDestinationForbidden) {
+			return nil, err
+		}
+		log.Error("failed to preview alert creation", "source_id", sourceID, "error", err)
+		return nil, fmt.Errorf("failed to create alert: %w", err)
+	}
+	alert.DestinationIDs = ids
+	return alert, nil
+}
+
 // GetAlert retrieves a single alert by ID.
 func GetAlert(ctx context.Context, db store.StoreOps, log *slog.Logger, alertID models.AlertID) (*models.Alert, error) {
 	alert, err := db.GetAlert(ctx, alertID)
@@ -278,6 +306,39 @@ func GetAlert(ctx context.Context, db store.StoreOps, log *slog.Logger, alertID 
 	return alert, nil
 }
 
+func prepareAlertUpdate(ctx context.Context, db store.StoreOps, ds *datasource.Service, log *slog.Logger, alertID models.AlertID, req *models.UpdateAlertRequest) (existing *models.Alert, previous models.Alert, groupByChanged bool, err error) {
+	if req == nil {
+		return nil, models.Alert{}, false, ErrInvalidAlertConfiguration
+	}
+
+	existing, err = db.GetAlert(ctx, alertID)
+	if err != nil {
+		if models.IsNotFound(err) {
+			return nil, models.Alert{}, false, ErrAlertNotFound
+		}
+		log.Error("failed to load alert for update", "alert_id", alertID, "error", err)
+		return nil, models.Alert{}, false, fmt.Errorf("failed to load alert: %w", err)
+	}
+
+	previous = *existing
+	if err := applyAlertUpdates(existing, req); err != nil {
+		return nil, models.Alert{}, false, err
+	}
+	// An unchanged query skips the SQL check so owners can still pause, rename
+	// or delete an alert whose stored query the parser rejects. Evaluation
+	// still refuses to run it.
+	// A LogchefQL condition's groups come from its compile, so a group_by
+	// change is checked against the query too.
+	queryChanged := existing.Query != previous.Query || existing.QueryLanguage != previous.QueryLanguage || existing.EditorMode != previous.EditorMode ||
+		!slices.Equal(existing.GroupBy, previous.GroupBy)
+	if err := validateAlertModel(ctx, db, ds, existing.SourceID, existing, queryChanged); err != nil {
+		return nil, models.Alert{}, false, fmt.Errorf("%w: %w", ErrInvalidAlertConfiguration, err)
+	}
+
+	groupByChanged = !slices.Equal(existing.GroupBy, previous.GroupBy)
+	return existing, previous, groupByChanged, nil
+}
+
 // UpdateAlert updates an existing alert rule and its job. A change of group_by closes every
 // open episode with "rule changed", because the old group keys no longer
 // name any group of the new result, and sends their resolved notifications
@@ -289,35 +350,11 @@ func GetAlert(ctx context.Context, db store.StoreOps, log *slog.Logger, alertID 
 func UpdateAlert(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, user *models.User, alertID models.AlertID, req *models.UpdateAlertRequest,
 	record func(tx store.StoreOps, before, after *models.Alert) error,
 ) (before, after *models.Alert, err error) {
-	if req == nil {
-		return nil, nil, ErrInvalidAlertConfiguration
-	}
-
-	existing, err := db.GetAlert(ctx, alertID)
+	existing, previous, groupByChanged, err := prepareAlertUpdate(ctx, db, ds, log, alertID, req)
 	if err != nil {
-		if models.IsNotFound(err) {
-			return nil, nil, ErrAlertNotFound
-		}
-		log.Error("failed to load alert for update", "alert_id", alertID, "error", err)
-		return nil, nil, fmt.Errorf("failed to load alert: %w", err)
-	}
-
-	previous := *existing
-	if err := applyAlertUpdates(existing, req); err != nil {
 		return nil, nil, err
 	}
-	// An unchanged query skips the SQL check so owners can still pause, rename
-	// or delete an alert whose stored query the parser rejects. Evaluation
-	// still refuses to run it.
-	// A LogchefQL condition's groups come from its compile, so a group_by
-	// change is checked against the query too.
-	queryChanged := existing.Query != previous.Query || existing.QueryLanguage != previous.QueryLanguage || existing.EditorMode != previous.EditorMode ||
-		!slices.Equal(existing.GroupBy, previous.GroupBy)
-	if err := validateAlertModel(ctx, db, ds, existing.SourceID, existing, queryChanged); err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidAlertConfiguration, err)
-	}
 
-	groupByChanged := !slices.Equal(existing.GroupBy, previous.GroupBy)
 	enqueued := 0
 	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		var err error
@@ -350,6 +387,40 @@ func UpdateAlert(ctx context.Context, db store.Store, ds *datasource.Service, lo
 		}
 	}
 	return before, after, nil
+}
+
+// PreviewUpdateAlert validates and merges an alert update, including
+// destination resolution and permissions, without modifying the alert,
+// destinations, jobs, episodes, or notification queue.
+func PreviewUpdateAlert(ctx context.Context, db store.StoreOps, ds *datasource.Service, log *slog.Logger, user *models.User, alertID models.AlertID, req *models.UpdateAlertRequest) (*models.Alert, bool, error) {
+	existing, previous, groupByChanged, err := prepareAlertUpdate(ctx, db, ds, log, alertID, req)
+	if err != nil {
+		return nil, false, err
+	}
+	if req.DestinationIDs != nil {
+		ids, err := resolveAlertDestinations(ctx, db, user, *req.DestinationIDs, previous.DestinationIDs)
+		if err != nil {
+			if errors.Is(err, ErrInvalidAlertConfiguration) || errors.Is(err, ErrDestinationForbidden) {
+				return nil, false, err
+			}
+			log.Error("failed to preview alert update", "alert_id", alertID, "error", err)
+			return nil, false, fmt.Errorf("failed to update alert: %w", err)
+		}
+		existing.DestinationIDs = ids
+	}
+	// A real regroup closes open episodes via CloseForRuleChange ->
+	// ResolveAlertHistory -> MarkAlertResolved, storing last_state = resolved.
+	if groupByChanged {
+		open, err := db.ListOpenAlertHistory(ctx, alertID)
+		if err != nil {
+			log.Error("failed to check open episodes for alert preview", "alert_id", alertID, "error", err)
+			return nil, false, fmt.Errorf("failed to update alert: %w", err)
+		}
+		if len(open) > 0 {
+			existing.LastState = models.AlertStateResolved
+		}
+	}
+	return existing, groupByChanged, nil
 }
 
 func applyAlertUpdates(alert *models.Alert, req *models.UpdateAlertRequest) error {
@@ -483,6 +554,22 @@ func writeAlertUpdate(ctx context.Context, tx store.StoreOps, log *slog.Logger, 
 		}
 	}
 	return before, enqueued, nil
+}
+
+// validateAlertSchedule checks that a rule's stored frequency can be scheduled
+// by jobs.Upsert. Legacy rules below MinFrequencySeconds are clamped to the
+// floor by alerts.EvaluationJob and stay valid until edited.
+func validateAlertSchedule(alert *models.Alert) error {
+	if alert.FrequencySeconds <= 0 {
+		return fmt.Errorf("frequency_seconds must be greater than zero")
+	}
+	if alert.FrequencySeconds > alerts.MaxFrequencySeconds {
+		return fmt.Errorf("frequency_seconds must be at most %d", alerts.MaxFrequencySeconds)
+	}
+	if err := jobs.ValidateSchedule(alerts.EvaluationJob(alert).Schedule); err != nil {
+		return fmt.Errorf("invalid frequency_seconds: %w", err)
+	}
+	return nil
 }
 
 // validateFrequency applies the floor of the rule's job schedule. A stored rule

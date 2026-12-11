@@ -22,6 +22,12 @@ pub struct MetaResponse {
     pub data: MetaData,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct MetaCapabilities {
+    #[serde(default)]
+    pub alert_dry_run: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct MetaData {
     pub version: String,
@@ -36,6 +42,9 @@ pub struct MetaData {
     /// host without it). Absent on older servers; links then use the API URL.
     #[serde(default)]
     pub ui_url: Option<String>,
+    /// Optional API capabilities advertised by the server. Absent on older servers.
+    #[serde(default)]
+    pub capabilities: MetaCapabilities,
 }
 
 #[derive(Debug, Deserialize)]

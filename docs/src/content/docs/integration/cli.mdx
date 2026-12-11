@@ -212,7 +212,7 @@ If a refresh fails, because someone revoked the grant or the 30-day refresh wind
 }
 ```
 
-Run the command in `fix` to sign in again. A script or agent can read `error.type` and `error.fix` instead of parsing text. The text error still goes to stderr.
+Run the command in `fix` to sign in again. A script or agent can read `error.type` and `error.fix` instead of parsing text. With `--output json` or `jsonl`, stderr carries the JSON error object instead of the text error, for this and every other failure.
 
 ### API Token Authentication
 
@@ -788,14 +788,17 @@ A browser sign-in keeps the scopes it was approved with. One made before saved v
 
 ### Alerts
 
-The `alerts` command lists alert rules and checks an unsaved rule against live data. It is read-only: `test` and `backtest` save nothing and notify no one. Create and edit rules in the web UI. A `logchef auth` sign-in can run all three; an API token needs `alerts:read`.
+The `alerts` command lists, inspects, tests, backtests, and manages alert rules. A `logchef auth` sign-in can run all read commands (`list`, `get`, `history`, `instances`, `test`, `backtest`); an API token needs `alerts:read`. Write commands (`create`, `update`, `delete`, `pause`, `resume`, `resolve`, including `--dry-run`) need an API token with `alerts:write` (plus `alerts:read` for `create`'s duplicate check, `--dry-run`, `delete`, and `update` when the patch file includes `source_id`, such as a file exported from `alerts get --output json`), passed with `--token` or `LOGCHEF_AUTH_TOKEN`.
 
 ```bash
 logchef alerts list                          # every rule you can see
 logchef alerts list -t production -S app-logs
+logchef alerts get 4                         # inspect one rule by ID
+logchef alerts history 4 --limit 20          # recent trigger and resolution history
+logchef alerts instances 4                   # group states, firing first
 ```
 
-`test` and `backtest` read the JSON body of [`POST /alerts/test`](/features/alerting/#api) from a file, or from stdin with `-f -`. A missing `source_id` comes from `-S` or the default source.
+`test` and `backtest` read the JSON body of [`POST /alerts/test`](/features/alerting/#api) from a file, or from stdin with `-f -`. A missing `source_id` comes from `-S` or the default source. Both save nothing and notify no one.
 
 ```json
 {
@@ -822,17 +825,51 @@ The last scheduled evaluation lands at the reported end. A backtest runs at most
 
 One backtest runs per user at a time. A ClickHouse SQL rule must read its window from `{{__time_filter}}` to be backtested. `--output json` prints the server's result as is.
 
+To create, update, pause, resume, resolve, or delete rules, address them by numeric ID (ships in the next CLI release; 0.5.0 lacks these commands):
+
+```bash
+# Preview validation, duplicates, destinations, and a live test query without saving
+logchef alerts create -f rule.json -S app-logs --dry-run
+
+# Create a rule (paused by default when is_active is omitted), then resume it
+logchef alerts create -f rule.json -S app-logs
+logchef alerts resume 4
+
+# Patch only the fields to change (or edit output from `alerts get 4 --output json`)
+logchef alerts update 4 -f patch.json --dry-run
+logchef alerts update 4 -f patch.json
+
+# Pause evaluation, resolve firing groups, or delete
+logchef alerts pause 4
+logchef alerts resolve 4 --group-key '["api"]' --message 'deploy rolled back'
+logchef alerts delete 4 --yes
+```
+
+- **Paused by default.** `alerts create` does not add `is_active`, so a file without it creates a paused rule and prints `logchef alerts resume <id>`.
+- **Unknown keys are refused.** Both `create` and `update` reject keys outside the server's writable schema instead of letting typos be ignored.
+- **Patch semantics.** `alerts update` sends only the keys in your file, and JSON `null` leaves a field unchanged (matching the server's pointer patch semantics). A file saved from `alerts get --output json` also works: read-only fields (`id`, `created_by`, `created_at`, `updated_at`, `last_state`, `last_evaluated_at`, `last_triggered_at`, `instance_counts`) are dropped, and a `source_id` that differs from the rule's is rejected. Only the rule's creator or a global admin can update, pause, resume, resolve, or delete it.
+- **Duplicate protection.** `alerts create` checks for a rule with the same trimmed name on the source and fails unless you pass `--if-not-exists` (exits 0 without writing) or `--allow-duplicate`.
+- **Dry runs.** `--dry-run` on `create` and `update` checks `GET /api/v1/meta` for `capabilities.alert_dry_run`, calls the preview-only endpoints `POST /api/v1/alerts/preview` or `PUT /api/v1/alerts/:id/preview` (requires a Logchef server from the same release; older servers return 404/405 and never write), and then runs `POST /api/v1/alerts/test` on the server-normalized rule. It checks write permission (`alerts:write`), ownership, validation, and destinations, and saves no rule, destination link, episode change, notification, audit event, or local cache. Because it requires `alerts:write`, a `logchef auth` sign-in fails with 403 and points to an API token (use `alerts test` or `alerts backtest` with a browser sign-in). Writes without `--dry-run` work against any server version with no `/meta` check.
+- **Pause vs. resolve.** `alerts pause` stops evaluation, but groups that are already firing stay open with no resolved notification; use `alerts resolve` to close them. For a grouped rule, copy `group_key` from `logchef alerts instances <id> --output json` (for example `["api"]` for a single group column).
+- **Delete confirmation.** `alerts delete` prompts in an interactive terminal. When stdin is not a terminal or `CI` is set, pass `--yes` or the command refuses to delete.
+- **JSON output.** Write commands support `--output json` and return a structured envelope (`{"action", "id", "saved", "alert"}`, with `"alert": null` where the server returns no object such as `delete` and `resolve`; `dry_run` includes the would-be `"alert"` from the server, `"test"`, and, for `update`, `"changes"`). Warnings still go to stderr, and failures print `{"error": {"message", "status", "error_type"}}` on stderr (`status: null` with a stable `error_type` such as `invalid_input` for local errors; CLI usage errors from argument parsing exit 2 with plain text on stderr). `get`, `history`, and `instances` return the unwrapped server response.
+
 ### Silences
 
-`silences list` lists the [silences](/features/alerting/#silences) of a source: the rule each one covers, its matchers, its once or weekly schedule and whether it mutes now. Create and edit silences in the web UI.
+`silences` lists, creates, replaces, and deletes the [silences](/features/alerting/#silences) of a source. `list` works with a `logchef auth` sign-in or `alerts:read`; `create`, `update`, and `delete` (ships in the next CLI release; 0.5.0 lacks these write commands) need an API token with `alerts:write`.
 
 ```bash
 logchef silences list -t production -S app-logs
+logchef silences create -f silence.json -S app-logs
+logchef silences update 3 -f silence.json -S app-logs
+logchef silences delete 3 --yes
 ```
+
+`create` and `update` read the JSON body of `POST /api/v1/alert-silences` from a file or stdin (`-f -`), fill a missing `source_id` from `-S` or the default source, and refuse unknown keys (including inside `weekly`; `matchers` accepts arbitrary label keys). `update` replaces the whole silence (and drops read-only fields if the file came from `silences list --output json`). `delete` prompts unless `--yes` is passed, and refuses to run non-interactively without `--yes`. `--output json` returns `{"action", "id", "saved", "silence"}` (with `"silence": null` on `delete`), and failures print a JSON error object on stderr. Only the silence's creator or a global admin can update or delete it.
 
 ### Destinations
 
-`destinations list` lists the notification destinations you may put on an alert rule, with their ID for `destination_ids`. A `logchef auth` sign-in sees each destination's ID, name, type, scope, team and whether it is active, never its recipients, URL or key. A sign-in made before the server offered `destinations:read` must run `logchef auth` again.
+`destinations list` lists the notification destinations you may put on an alert rule, with their ID for `destination_ids`. Create and edit destinations in the web UI. A `logchef auth` sign-in sees each destination's ID, name, type, scope, team and whether it is active, never its recipients, URL or key. A sign-in made before the server offered `destinations:read` must run `logchef auth` again.
 
 ```bash
 logchef destinations list

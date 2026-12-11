@@ -320,15 +320,38 @@ impl Drop for Spinner {
     }
 }
 
+/// An API error whose message was rewritten by a command while keeping the
+/// server's HTTP status and `error_type` for `--output json`. Suppresses
+/// generic terminal hints.
+#[derive(Debug)]
+pub struct PlainApiError {
+    pub status: Option<u16>,
+    pub message: String,
+    pub error_type: Option<String>,
+}
+
+impl std::fmt::Display for PlainApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for PlainApiError {}
+
 /// Renders a failed command to stderr the way anyhow's default `main` would
 /// (`Error:` + cause chain), then appends a single actionable `→` hint when
 /// stderr is an interactive terminal (and not `--quiet`). Hints are pure human
-/// chrome. With `--output json|jsonl`, an auth error is also written to stdout
-/// as one JSON error object, so stdout stays machine-readable. The process
-/// still exits non-zero.
+/// chrome. With `--output json|jsonl`, every failure is written as one JSON
+/// error object on stderr (carrying HTTP `status` and `error_type` when
+/// available); auth failures also write to stdout for backwards compatibility.
+/// The process still exits non-zero.
 pub fn report_error(err: &anyhow::Error, quiet: bool, json_output: bool) {
-    if json_output && let Some(object) = json_error(err) {
-        println!("{object}");
+    if json_output {
+        if let Some(object) = auth_json_error(err) {
+            println!("{object}");
+        }
+        eprintln!("{}", stderr_json_error(err));
+        return;
     }
     eprintln!("Error: {err:?}");
     if stderr_human(quiet)
@@ -338,8 +361,9 @@ pub fn report_error(err: &anyhow::Error, quiet: bool, json_output: bool) {
     }
 }
 
-/// The JSON error object for an auth failure, or `None` for other errors.
-fn json_error(err: &anyhow::Error) -> Option<serde_json::Value> {
+/// The JSON error object for an auth failure (written to stdout for callers
+/// that read stdout on auth failure), or `None` for other errors.
+fn auth_json_error(err: &anyhow::Error) -> Option<serde_json::Value> {
     err.chain().find_map(|cause| match cause.downcast_ref() {
         Some(logchef_core::Error::AuthRequired { reason, fix }) => Some(serde_json::json!({
             "error": {
@@ -349,6 +373,67 @@ fn json_error(err: &anyhow::Error) -> Option<serde_json::Value> {
             }
         })),
         _ => None,
+    })
+}
+
+/// The structured JSON error object written to stderr when `--output json|jsonl`
+/// is set. Preserves HTTP status and `error_type` for API errors and uses
+/// `status: null` with a stable `error_type` for local and validation errors.
+pub fn stderr_json_error(err: &anyhow::Error) -> serde_json::Value {
+    for cause in err.chain() {
+        if let Some(logchef_core::Error::AuthRequired { reason, fix }) = cause.downcast_ref() {
+            return serde_json::json!({
+                "error": {
+                    "type": "auth_required",
+                    "error_type": "auth_required",
+                    "status": null,
+                    "message": format!("{reason}. To fix: {fix}"),
+                    "fix": fix,
+                }
+            });
+        }
+        if let Some(plain) = cause.downcast_ref::<PlainApiError>() {
+            return api_json_error(&plain.message, plain.status, plain.error_type.as_deref());
+        }
+        if let Some(logchef_core::Error::Api {
+            status,
+            message,
+            error_type,
+        }) = cause.downcast_ref()
+        {
+            return api_json_error(message, *status, error_type.as_deref());
+        }
+        if let Some(logchef_core::Error::Config(_)) = cause.downcast_ref() {
+            return local_json_error(&format!("{err:#}"), "config_error");
+        }
+        if let Some(logchef_core::Error::Network(_)) = cause.downcast_ref() {
+            return local_json_error(&format!("{err:#}"), "network_error");
+        }
+    }
+    local_json_error(&format!("{err:#}"), "invalid_input")
+}
+
+fn api_json_error(
+    message: &str,
+    status: Option<u16>,
+    error_type: Option<&str>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "error": {
+            "message": message,
+            "status": status,
+            "error_type": error_type.unwrap_or("api_error"),
+        }
+    })
+}
+
+fn local_json_error(message: &str, error_type: &str) -> serde_json::Value {
+    serde_json::json!({
+        "error": {
+            "message": message,
+            "status": null,
+            "error_type": error_type,
+        }
     })
 }
 
@@ -374,10 +459,16 @@ pub fn wants_json_output(matches: &clap::ArgMatches) -> bool {
 /// the locally-generated errors (missing team/source, bad time flags).
 pub fn hint_for_error(err: &anyhow::Error) -> Option<String> {
     for cause in err.chain() {
-        if let Some(core) = cause.downcast_ref::<logchef_core::Error>()
-            && let Some(hint) = hint_for_core(core)
-        {
-            return Some(hint);
+        if cause.downcast_ref::<PlainApiError>().is_some() {
+            return None;
+        }
+        if let Some(core) = cause.downcast_ref::<logchef_core::Error>() {
+            if let Some(hint) = hint_for_core(core) {
+                return Some(hint);
+            }
+            if suppress_fallback_hint(core) {
+                return None;
+            }
         }
     }
 
@@ -435,6 +526,25 @@ pub fn hint_for_error(err: &anyhow::Error) -> Option<String> {
     None
 }
 
+fn suppress_fallback_hint(err: &logchef_core::Error) -> bool {
+    use logchef_core::Error;
+    match err {
+        Error::AuthRequired { .. } => true,
+        err if err.is_scope_denied() => true,
+        Error::Api {
+            status: Some(403),
+            message,
+            ..
+        } if is_destination_forbidden(message) => true,
+        _ => false,
+    }
+}
+
+fn is_destination_forbidden(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("notification destination") || lower.contains("use destination")
+}
+
 fn hint_for_core(err: &logchef_core::Error) -> Option<String> {
     use logchef_core::Error;
     match err {
@@ -445,6 +555,11 @@ fn hint_for_core(err: &logchef_core::Error) -> Option<String> {
         } => Some("token invalid or expired — run `logchef auth`".into()),
         // The client wrote the fix into a missing-scope message.
         err if err.is_scope_denied() => None,
+        Error::Api {
+            status: Some(403),
+            message,
+            ..
+        } if is_destination_forbidden(message) => None,
         Error::Api {
             status: Some(403), ..
         } => Some("no access to that team/source — check `logchef whoami`".into()),
@@ -486,6 +601,48 @@ mod tests {
             Some(logchef_core::error::INSUFFICIENT_SCOPE.into()),
         ));
         assert_eq!(hint_for_error(&err), None);
+    }
+
+    #[test]
+    fn a_denied_destination_403_gets_no_team_or_source_hint() {
+        let err = anyhow::Error::new(logchef_core::Error::api_with_type(
+            Some(403),
+            "not allowed for this notification destination: you cannot use destination 9",
+            Some("AuthorizationError".into()),
+        ));
+        assert_eq!(hint_for_error(&err), None);
+    }
+
+    #[test]
+    fn stderr_json_error_preserves_status_and_error_type() {
+        let err = anyhow::Error::new(PlainApiError {
+            status: Some(403),
+            message: "Only the creator of alert rule 4 or a global admin can edit it.".into(),
+            error_type: Some("AuthorizationError".into()),
+        });
+        assert_eq!(hint_for_error(&err), None);
+        assert_eq!(
+            stderr_json_error(&err),
+            serde_json::json!({
+                "error": {
+                    "message": "Only the creator of alert rule 4 or a global admin can edit it.",
+                    "status": 403,
+                    "error_type": "AuthorizationError"
+                }
+            })
+        );
+
+        let local = anyhow::anyhow!("The request in 'rule.json' is not valid JSON");
+        assert_eq!(
+            stderr_json_error(&local),
+            serde_json::json!({
+                "error": {
+                    "message": "The request in 'rule.json' is not valid JSON",
+                    "status": null,
+                    "error_type": "invalid_input"
+                }
+            })
+        );
     }
 
     #[test]
