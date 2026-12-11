@@ -66,7 +66,7 @@ curl -sf -c /tmp/lc.cookies -X POST http://127.0.0.1:8125/api/v1/auth/local/logi
   -H 'Content-Type: application/json' \
   -d "{\"email\":\"${LOGCHEF_ADMIN_EMAIL}\",\"password\":\"${LOGCHEF_ADMIN_PASSWORD}\"}" >/dev/null
 curl -sf -b /tmp/lc.cookies -X POST http://127.0.0.1:8125/api/v1/me/tokens \
-  -H 'Content-Type: application/json' \
+  -H 'Origin: http://127.0.0.1:8125' -H 'Content-Type: application/json' \
   -d '{"name":"cli","scopes":["teams:read","sources:read","logs:read"]}' | jq -r '.data.token'
 rm -f /tmp/lc.cookies
 ```

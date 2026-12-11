@@ -69,6 +69,7 @@ func (e *reportRouteEnv) do(user *models.User, token, method, path, body string)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	} else {
+		req.Header.Set("Origin", "http://"+req.Host)
 		req.AddCookie(sessionCookie(e.t, e.db, user))
 	}
 	resp, err := doTest(e.s.app, req)

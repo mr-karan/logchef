@@ -62,9 +62,7 @@ var validTokenScopes = map[models.TokenScope]struct{}{
 	models.TokenScopeProfileRead:       {},
 	models.TokenScopeProfileWrite:      {},
 	models.TokenScopeTokensRead:        {},
-	models.TokenScopeTokensWrite:       {},
 	models.TokenScopeUsersRead:         {},
-	models.TokenScopeUsersWrite:        {},
 	models.TokenScopeTeamsRead:         {},
 	models.TokenScopeTeamsWrite:        {},
 	models.TokenScopeSourcesRead:       {},
@@ -81,7 +79,6 @@ var validTokenScopes = map[models.TokenScope]struct{}{
 	models.TokenScopeQuerySharesRead:   {},
 	models.TokenScopeQuerySharesWrite:  {},
 	models.TokenScopeSettingsRead:      {},
-	models.TokenScopeSettingsWrite:     {},
 	models.TokenScopeReportsRead:       {},
 	models.TokenScopeReportsWrite:      {},
 	models.TokenScopeSavedViewsRead:    {},
@@ -89,6 +86,15 @@ var validTokenScopes = map[models.TokenScope]struct{}{
 	models.TokenScopeDestinationsRead:  {},
 	models.TokenScopeDestinationsWrite: {},
 	models.TokenScopeAuditRead:         {},
+}
+
+// retiredTokenScopes are scopes that no longer authorize any route (RFC 0012 S5).
+// New tokens cannot request them; existing stored tokens keep working for their
+// remaining scopes without migration.
+var retiredTokenScopes = map[models.TokenScope]struct{}{
+	models.TokenScopeTokensWrite:   {},
+	models.TokenScopeUsersWrite:    {},
+	models.TokenScopeSettingsWrite: {},
 }
 
 var readOnlyTokenScopes = []models.TokenScope{
@@ -135,6 +141,12 @@ func validateTokenScopes(scopes []models.TokenScope) ([]models.TokenScope, error
 	normalized := make([]models.TokenScope, 0, len(scopes))
 	seen := make(map[models.TokenScope]struct{}, len(scopes))
 	for _, scope := range scopes {
+		if _, retired := retiredTokenScopes[scope]; retired {
+			return nil, &ValidationError{
+				Field:   "scopes",
+				Message: fmt.Sprintf("token scope %q has been retired; manage tokens, users, and settings in the web UI", scope),
+			}
+		}
 		if _, ok := validTokenScopes[scope]; !ok {
 			return nil, &ValidationError{Field: "scopes", Message: "invalid token scope"}
 		}

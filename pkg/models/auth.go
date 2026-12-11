@@ -47,12 +47,16 @@ const (
 type TokenScope string
 
 const (
-	TokenScopeAll               TokenScope = "*"
-	TokenScopeProfileRead       TokenScope = "profile:read"
-	TokenScopeProfileWrite      TokenScope = "profile:write"
-	TokenScopeTokensRead        TokenScope = "tokens:read"
-	TokenScopeTokensWrite       TokenScope = "tokens:write"
-	TokenScopeUsersRead         TokenScope = "users:read"
+	TokenScopeAll          TokenScope = "*"
+	TokenScopeProfileRead  TokenScope = "profile:read"
+	TokenScopeProfileWrite TokenScope = "profile:write"
+	TokenScopeTokensRead   TokenScope = "tokens:read"
+	// TokenScopeTokensWrite is retired for new API tokens; token create/revoke
+	// requires a browser session (RFC 0012 S5). Kept so stored tokens deserialize.
+	TokenScopeTokensWrite TokenScope = "tokens:write"
+	TokenScopeUsersRead   TokenScope = "users:read"
+	// TokenScopeUsersWrite is retired for new API tokens; user and service-account
+	// writes require a browser session (RFC 0012 S5). Kept so stored tokens deserialize.
 	TokenScopeUsersWrite        TokenScope = "users:write"
 	TokenScopeTeamsRead         TokenScope = "teams:read"
 	TokenScopeTeamsWrite        TokenScope = "teams:write"
@@ -70,11 +74,13 @@ const (
 	TokenScopeQuerySharesRead   TokenScope = "query_shares:read"
 	TokenScopeQuerySharesWrite  TokenScope = "query_shares:write"
 	TokenScopeSettingsRead      TokenScope = "settings:read"
-	TokenScopeSettingsWrite     TokenScope = "settings:write"
-	TokenScopeReportsRead       TokenScope = "reports:read"
-	TokenScopeReportsWrite      TokenScope = "reports:write"
-	TokenScopeSavedViewsRead    TokenScope = "saved_views:read"
-	TokenScopeSavedViewsWrite   TokenScope = "saved_views:write"
+	// TokenScopeSettingsWrite is retired for new API tokens; system setting
+	// writes require a browser session (RFC 0012 S5). Kept so stored tokens deserialize.
+	TokenScopeSettingsWrite   TokenScope = "settings:write"
+	TokenScopeReportsRead     TokenScope = "reports:read"
+	TokenScopeReportsWrite    TokenScope = "reports:write"
+	TokenScopeSavedViewsRead  TokenScope = "saved_views:read"
+	TokenScopeSavedViewsWrite TokenScope = "saved_views:write"
 	// Notification destinations stay outside the alert scopes: reports use
 	// email destinations when alerting is off.
 	TokenScopeDestinationsRead  TokenScope = "destinations:read"

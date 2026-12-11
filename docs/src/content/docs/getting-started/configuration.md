@@ -431,18 +431,23 @@ change it. Rotate it in the config and restart.
 
 Other details:
 
-- A password lets its holder sign in as the user, so setting one, when you
-  create a user or later, needs an admin's browser session or an admin's API
-  token with the `*` scope. A `users:write` token can still create users
-  without a password.
-- The self-service change needs a browser session, so an API token cannot call
-  it. It has the same limits as sign-in, 5 attempts per account and 10 per IP
-  per minute, counted separately from sign-in attempts. A wrong current
-  password gets the same error every time.
-- The password endpoints, and user creation, accept only
-  `Content-Type: application/json`. With [Logchef OAuth](#logchef-oauth)
-  on, browser calls must also come from `server.browser_url` (or
-  `server.public_url`).
+- Creating, updating, or deleting users, setting passwords, creating or
+  revoking API tokens, managing service accounts and their team memberships,
+  and changing or testing system settings are human-only: they require a
+  browser session in the web UI (`/admin/users`, `/admin/service-tokens`,
+  `/settings/profile`, `/settings/password`, `/admin/settings`). API tokens
+  (including `*`) receive `401` with `error_type: "session_required"` and a
+  message naming the web UI page. Read endpoints (`GET /admin/users*`,
+  `GET /admin/service-accounts*`, `GET /me/tokens`, `GET /admin/settings*`)
+  remain readable with API tokens.
+- The self-service password change has the same limits as sign-in, 5 attempts
+  per account and 10 per IP per minute, counted separately from sign-in
+  attempts. A wrong current password gets the same error every time.
+- All session-only mutation endpoints require a matching browser `Origin`
+  header (derived from `server.browser_url`, falling back to
+  `server.public_url`, or matched against the request `Host` when neither is
+  set and OAuth is off) and `Content-Type: application/json` on requests with
+  a body.
 - Each write checks the user again under a row lock. A self-service change
   that races an admin reset or another change fails with `409` and leaves the
   winning password in place. A sign-in that checked a password just before a
@@ -461,9 +466,9 @@ Other details:
 
 | Endpoint | Body | Who |
 |----------|------|-----|
-| `POST /api/v1/admin/users` | optional `password` | Global admin; with a password, a browser session or a `*` token |
-| `POST /api/v1/admin/users/{id}/password` | `password` | Global admin with a browser session or a `*` token, not for their own account |
-| `PUT /api/v1/me/password` | `current_password`, `new_password` | The signed-in user, browser session only |
+| `POST /api/v1/admin/users` | optional `password` | Global admin, browser session only (`/admin/users`) |
+| `POST /api/v1/admin/users/{id}/password` | `password` | Global admin, browser session only, not for their own account (`/admin/users`) |
+| `PUT /api/v1/me/password` | `current_password`, `new_password` | The signed-in user, browser session only (`/settings/password`) |
 
 ### SSO auto-provisioning (JIT user creation)
 

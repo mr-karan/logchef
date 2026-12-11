@@ -1023,8 +1023,14 @@ func TestOAuthOfflineAccessAndWriteRoutes(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, testIssuer+"/api/v1/me/tokens", strings.NewReader(`{"name":"x"}`))
 	req.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
 	req.Header.Set("Content-Type", "application/json")
-	if resp := e.do(req); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("OAuth token minted a PAT: status %d", resp.StatusCode)
+	if resp := e.do(req); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("OAuth token on /me/tokens: status %d, want 401 session_required", resp.StatusCode)
+	}
+	dashReq := httptest.NewRequest(http.MethodPost, testIssuer+"/api/v1/dashboards", strings.NewReader(`{"name":"x"}`))
+	dashReq.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+	dashReq.Header.Set("Content-Type", "application/json")
+	if resp := e.do(dashReq); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("OAuth token on /dashboards write: status %d, want 403", resp.StatusCode)
 	}
 }
 
@@ -1134,6 +1140,21 @@ func TestOAuthAdminRoutesDeniedForAdminUser(t *testing.T) {
 	p := newPKCE()
 	tokens := e.tokens(cliAuthorizeParams(p), p)
 
+	sessionOnlyAdmin := map[string]bool{
+		"POST /api/v1/admin/users":                                      true,
+		"PUT /api/v1/admin/users/:userID":                               true,
+		"DELETE /api/v1/admin/users/:userID":                            true,
+		"POST /api/v1/admin/users/:userID/password":                     true,
+		"POST /api/v1/admin/service-accounts":                           true,
+		"DELETE /api/v1/admin/service-accounts/:userID":                 true,
+		"POST /api/v1/admin/service-accounts/:userID/tokens":            true,
+		"DELETE /api/v1/admin/service-accounts/:userID/tokens/:tokenID": true,
+		"POST /api/v1/admin/service-accounts/:userID/teams":             true,
+		"DELETE /api/v1/admin/service-accounts/:userID/teams/:teamID":   true,
+		"PUT /api/v1/admin/settings/:key":                               true,
+		"DELETE /api/v1/admin/settings/:key":                            true,
+		"POST /api/v1/admin/settings/test-email":                        true,
+	}
 	param := regexp.MustCompile(`:[A-Za-z]+`)
 	checked := 0
 	for _, route := range e.srv.app.GetRoutes(true) {
@@ -1144,8 +1165,13 @@ func TestOAuthAdminRoutesDeniedForAdminUser(t *testing.T) {
 		req := httptest.NewRequest(route.Method, testIssuer+path, strings.NewReader("{}"))
 		req.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
 		req.Header.Set("Content-Type", "application/json")
-		if resp := e.do(req); resp.StatusCode != http.StatusForbidden {
-			t.Errorf("%s %s with an admin's OAuth token: status %d, want 403", route.Method, path, resp.StatusCode)
+		resp := e.do(req)
+		want := http.StatusForbidden
+		if sessionOnlyAdmin[route.Method+" "+route.Path] {
+			want = http.StatusUnauthorized
+		}
+		if resp.StatusCode != want {
+			t.Errorf("%s %s with an admin's OAuth token: status %d, want %d", route.Method, path, resp.StatusCode, want)
 		}
 		checked++
 	}

@@ -40,9 +40,11 @@ internal placeholder; the name is what shows up in team member lists.
 
 ## Add it to teams
 
-A service account on its own can hit `/me`, `/me/tokens`, and any admin
-endpoint if its tokens carry the right scopes, but **source-scoped routes
-require team membership**.
+A service account on its own can hit read endpoints like `/me` and `GET /me/tokens`
+if its tokens carry the right scopes, but **source-scoped routes require team
+membership**. Creating or revoking tokens, managing service accounts or their
+team assignments, editing users/passwords, and changing system settings all
+require a browser session in the web UI.
 
 From the **Service Tokens** page, click **Manage teams** on the account card.
 Pick the teams whose sources the automation needs, set role to **Member**
@@ -67,7 +69,7 @@ account** and the picker filters to service principals only.
 | **Logs analyst** | Logs viewer + `saved_queries:write`, `collections:write`, `query_shares:read`, `query_shares:write` | Read logs and save/share queries |
 | **Alerts manager** | `alerts:read`, `alerts:write`, `destinations:read`, `destinations:write`, `logs:read`, `sources:read`, `saved_queries:read`, `profile:read` | Manage alert rules, silences, and notification destinations end-to-end |
 | **Source admin** | `sources:read`, `sources:write`, `settings:read`, `profile:read` | Provision/update sources |
-| **Full access** | `*` | Equivalent to a logged-in session; last resort |
+| **Full access** | `*` | All API token scopes (account, user, service account, token, and system setting mutations still require a browser session); last resort |
 
 Saved Explorer views have their own scopes: `saved_views:read` to list and
 read them and `saved_views:write` to change them. The Read-only preset includes
@@ -135,6 +137,8 @@ curl -sS -X POST \
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `401 Invalid or expired token` | Token revoked, expired, or wrong value | Check `Service Tokens` page; reissue if needed |
+| `401 session_required` | Route is human-only (tokens, users, passwords, service accounts, system settings) | Complete the action in the web UI page named in the error message |
+| `403 session_required` | API token tried to add, update, or remove a service account on `/teams/:id/members` | Manage service account team links in the web UI at `/admin/service-tokens` |
 | `403 API token does not have the required scope <scope>` | Token is missing the named scope that the route requires | Reissue with the right preset or add the named scope |
 | `403 Team membership required` | Service account is not in the team owning the source | **Manage teams** on the account card; add to the team |
 | `404` on `/admin/users/<svc-id>` | Service accounts are managed via the dedicated endpoint | Use `/admin/service-accounts/<id>` |
@@ -160,7 +164,7 @@ request. There's no cache and no grace period.
 | Owns API tokens | Yes (issued from the user menu > `Profile` > `API tokens`) | Yes (issued from `Service Tokens`) |
 | Appears in `/admin/users` | Yes | No, managed via `/admin/service-accounts` |
 | Appears in team member pickers | Yes (in **Human user** mode) | Yes (in **Service account** mode) |
-| Default token scope | Full access (session-equivalent) | Read-only preset |
+| Default token scope | Full access (all API token scopes; human-only account/admin changes still need the web UI) | Read-only preset |
 | Visual indicator in team list | None | `Service account` badge + bot icon |
 
 ## Best practices
@@ -172,9 +176,14 @@ request. There's no cache and no grace period.
   layer wins) but confusing for future readers.
 - **Prefer short-lived tokens.** 30 days is the default in the UI; renew on a
   schedule rather than minting "never expires" tokens.
-- **Keep `tokens:write` off automation tokens.** A token with `tokens:write`
-  can mint more tokens for itself. That's only useful for orchestration that
-  intentionally rotates tokens.
+- **Rotate tokens in the web UI.** Creating and revoking API tokens, managing
+  service accounts and their team memberships, editing users or passwords, and
+  changing system settings are enforced as browser-session-only on the server
+  (`401 session_required`, even for `*` tokens). The `tokens:write`,
+  `users:write`, and `settings:write` scopes are retired for new tokens.
+  Declarative [TOML provisioning](/getting-started/provisioning/) continues to
+  manage teams, sources, and the bootstrap admin, while service-account token
+  rotation is a human step in the web UI (`/admin/service-tokens`).
 
 ## Next steps
 

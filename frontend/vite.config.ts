@@ -56,12 +56,15 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
       proxy: {
         "/api": {
           target: apiUrl,
-          changeOrigin: true,
+          // Keep the browser's Host so session-only routes, which compare
+          // Origin with Host when no public_url is set, accept the dev server.
+          changeOrigin: false,
           secure: false,
         },
         // OAuth server endpoints and metadata. /oauth/consent stays on Vite
         // because it is an SPA route. For OAuth in dev, set server.browser_url
-        // to this dev server's URL so the consent Origin check matches.
+        // to this dev server's URL: with OAuth on, consent and every
+        // session-only change check Origin against it.
         ...Object.fromEntries(
           ["/oauth/authorize", "/oauth/token", "/oauth/revoke", "/.well-known/oauth-"].map((path) => [
             path,

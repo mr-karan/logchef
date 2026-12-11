@@ -253,7 +253,8 @@ jobs:
                   "name": "ci-smoke",
                   "scopes": ["teams:read", "sources:read", "logs:read"],
               }).encode(),
-              headers={"Content-Type": "application/json"},
+              # Token creation is session-only and checks the browser Origin.
+              headers={"Content-Type": "application/json", "Origin": "http://127.0.0.1:8125"},
               method="POST",
           )
           with opener.open(tok_req, timeout=10) as resp:

@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- **Human-only account, token, and settings mutations are now browser-session only.**
+  API tokens (including `*`) can no longer create or revoke personal or
+  service-account API tokens, create/update/delete users or set passwords,
+  create/delete service accounts or change their team memberships (including
+  via `POST`/`PUT`/`DELETE /api/v1/teams/:teamID/members` targeting a service
+  account), or update/delete/test system settings. Bearer callers receive
+  HTTP 401 with `error_type: "session_required"` naming the web UI page (and
+  HTTP 403 `session_required` when targeting a service account on team member
+  routes). All corresponding read endpoints remain accessible via API tokens.
+  The `tokens:write`, `users:write`, and `settings:write` scopes are retired
+  for new API tokens and removed from the UI scope picker; existing tokens
+  carrying them continue working for all their remaining scopes. All
+  session-only mutations now enforce browser `Origin` checks (against
+  `server.browser_url` / `server.public_url`, or the request `Host` when
+  neither is set and OAuth is off) and `Content-Type: application/json` for
+  requests with a body. If a reverse proxy rewrites `Host`, set
+  `server.public_url`. Scripts that mint a token with a session cookie must
+  send an `Origin` header. Declarative TOML provisioning stays as is for teams,
+  sources, and bootstrap admin; service-account token rotation becomes a human
+  step in the web UI (`/admin/service-tokens`).
+
 ### Upgrade notes
 
 - **Audit writes.** Configuration and access changes now commit with their

@@ -228,28 +228,11 @@ func (s *Server) handleDeleteSetting(c fiber.Ctx) error {
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "setting deleted successfully"})
 }
 
-func (s *Server) allowSettingWrite(c fiber.Ctx, key string, sensitive bool) bool {
+func (s *Server) allowSettingWrite(c fiber.Ctx, _ string, _ bool) bool {
 	if c.Locals("auth_method") == "session" {
 		return true
 	}
-	if !sensitive && !models.IsSessionOnlySetting(key) {
-		settings, err := s.store.ListSettings(c.Context())
-		if err != nil {
-			s.log.Error("failed to authorize setting write", "key", key, "error", err)
-			s.sendLoadFailure(c, fiber.StatusInternalServerError, "failed to retrieve setting", models.GeneralErrorType)
-			return false
-		}
-		for _, setting := range settings {
-			if setting.Key == key {
-				sensitive = setting.IsSensitive
-				break
-			}
-		}
-		if !sensitive {
-			return true
-		}
-	}
-	s.sendLoadFailure(c, fiber.StatusForbidden, "This setting requires a browser session", models.AuthorizationErrorType)
+	s.sendLoadFailure(c, fiber.StatusUnauthorized, "This action requires a browser session. Complete it in the Logchef web UI at "+uiPageSettings+".", models.SessionRequiredErrorType)
 	return false
 }
 

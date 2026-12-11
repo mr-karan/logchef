@@ -96,6 +96,15 @@ This produces a few important guarantees:
 - Team membership only exposes sources explicitly assigned to that team.
 - Team admins can manage members and link sources they already have access to without becoming global admins. Global admins can link any source.
 - Scoped service tokens can be limited by both action and source access.
+- Identity, credential, and instance-settings mutations — creating or revoking
+  API tokens (`/settings/profile`, `/admin/service-tokens`), managing users and
+  passwords (`/admin/users`, `/settings/password`), creating or deleting service
+  accounts and changing their team memberships (`/admin/service-tokens`), and
+  changing or testing system settings (`/admin/settings`) — require a browser
+  session in the web UI with a matching browser `Origin`. API tokens (including
+  `*`) are rejected by the server (`401 session_required`, or `403` when
+  targeting a service account on `/teams/:id/members`), while read endpoints
+  remain API-token accessible.
 - Teams, memberships, and source assignments can be reconciled from
   [version-controlled provisioning](/getting-started/provisioning/).
 

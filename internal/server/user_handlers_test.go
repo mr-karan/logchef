@@ -11,9 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	vmmetrics "github.com/VictoriaMetrics/metrics"
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/mr-karan/logchef/internal/core"
@@ -22,32 +20,26 @@ import (
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
-func TestCreateTokenDelegationHTTP(t *testing.T) {
-	parentExpiry := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
-	later := parentExpiry.Add(time.Hour)
-	scoped := []models.TokenScope{models.TokenScopeTokensWrite, models.TokenScopeLogsRead}
+func TestCreateTokenSessionOnlyHTTP(t *testing.T) {
 	for _, serviceAccount := range []bool{false, true} {
 		for _, tc := range []struct {
-			name         string
-			parentScopes []models.TokenScope
-			parentExpiry *time.Time
-			request      models.CreateAPITokenRequest
-			session      bool
-			serviceOnly  bool
-			want         int
+			name        string
+			request     models.CreateAPITokenRequest
+			session     bool
+			serviceOnly bool
+			want        int
+			wantType    models.ErrorType
 		}{
-			{"subset", scoped, nil, models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeLogsRead}}, false, false, fiber.StatusCreated},
-			{"superset", scoped, nil, models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeUsersWrite}}, false, false, fiber.StatusForbidden},
-			{"child wildcard", scoped, nil, models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeAll}}, false, false, fiber.StatusForbidden},
-			{"parent wildcard", []models.TokenScope{models.TokenScopeAll}, nil, models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeAll}}, false, false, fiber.StatusCreated},
-			{"expiry beyond parent", scoped, &parentExpiry, models.CreateAPITokenRequest{Scopes: scoped, ExpiresAt: &later}, false, false, fiber.StatusForbidden},
-			{"missing expiry", scoped, &parentExpiry, models.CreateAPITokenRequest{Scopes: scoped}, false, false, fiber.StatusForbidden},
-			{"equal expiry", scoped, &parentExpiry, models.CreateAPITokenRequest{Scopes: scoped, ExpiresAt: &parentExpiry}, false, false, fiber.StatusCreated},
-			{"session unrestricted", nil, nil, models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeAll}}, true, false, fiber.StatusCreated},
-			{"default scopes", scoped, nil, models.CreateAPITokenRequest{}, false, true, fiber.StatusForbidden},
-			{"default session scopes", nil, nil, models.CreateAPITokenRequest{}, true, true, fiber.StatusCreated},
-			{"unknown scope", scoped, nil, models.CreateAPITokenRequest{Scopes: []models.TokenScope{"unknown"}}, false, false, fiber.StatusBadRequest},
-			{"unknown after wildcard", []models.TokenScope{models.TokenScopeAll}, nil, models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeAll, "unknown"}}, false, false, fiber.StatusBadRequest},
+			{"bearer wildcard refused", models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeLogsRead}}, false, false, fiber.StatusUnauthorized, models.SessionRequiredErrorType},
+			{"bearer child wildcard refused", models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeAll}}, false, false, fiber.StatusUnauthorized, models.SessionRequiredErrorType},
+			{"session unrestricted", models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeAll}}, true, false, fiber.StatusCreated, ""},
+			{"session scoped", models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeLogsRead, models.TokenScopeTokensRead}}, true, false, fiber.StatusCreated, ""},
+			{"default session scopes", models.CreateAPITokenRequest{}, true, true, fiber.StatusCreated, ""},
+			{"unknown scope", models.CreateAPITokenRequest{Scopes: []models.TokenScope{"unknown"}}, true, false, fiber.StatusBadRequest, ""},
+			{"unknown after wildcard", models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeAll, "unknown"}}, true, false, fiber.StatusBadRequest, ""},
+			{"retired tokens:write", models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeTokensWrite}}, true, false, fiber.StatusBadRequest, ""},
+			{"retired users:write", models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeUsersWrite}}, true, false, fiber.StatusBadRequest, ""},
+			{"retired settings:write", models.CreateAPITokenRequest{Scopes: []models.TokenScope{models.TokenScopeSettingsWrite}}, true, false, fiber.StatusBadRequest, ""},
 		} {
 			if tc.serviceOnly && !serviceAccount {
 				continue
@@ -69,7 +61,7 @@ func TestCreateTokenDelegationHTTP(t *testing.T) {
 				if tc.session {
 					auth = withSession(sessionCookie(t, s.store, user))
 				} else {
-					parent, err := core.CreateAPIToken(context.Background(), s.store, s.log, &s.config.Auth, user.ID, "parent", tc.parentExpiry, tc.parentScopes)
+					parent, err := core.CreateAPIToken(context.Background(), s.store, s.log, &s.config.Auth, user.ID, "parent", nil, []models.TokenScope{models.TokenScopeAll})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -87,6 +79,9 @@ func TestCreateTokenDelegationHTTP(t *testing.T) {
 				resp := doAuthzRequest(t, s, http.MethodPost, path, string(body), auth)
 				if resp.status != tc.want {
 					t.Fatalf("status = %d (%q), want %d", resp.status, resp.message, tc.want)
+				}
+				if tc.wantType != "" && resp.errorType != string(tc.wantType) {
+					t.Fatalf("error_type = %q, want %q", resp.errorType, tc.wantType)
 				}
 				after, err := core.ListAPITokensForUser(context.Background(), s.store, target.ID)
 				if err != nil {
@@ -116,13 +111,6 @@ func TestCreateTokenDelegationHTTP(t *testing.T) {
 				}
 				if !slices.Equal(child.Scopes, wantScopes) {
 					t.Errorf("stored scopes = %v, want %v", child.Scopes, wantScopes)
-				}
-				if wantExpiry := tc.request.ExpiresAt; wantExpiry == nil {
-					if child.ExpiresAt != nil {
-						t.Errorf("stored expiry = %v, want nil", child.ExpiresAt)
-					}
-				} else if child.ExpiresAt == nil || !child.ExpiresAt.Equal(*wantExpiry) {
-					t.Errorf("stored expiry = %v, want %v", child.ExpiresAt, wantExpiry)
 				}
 			})
 		}
@@ -199,7 +187,6 @@ func TestCreateTokenRejectsOtherAuthMethods(t *testing.T) {
 func TestUserAdminGrantHTTP(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
-		scope     models.TokenScope
 		session   bool
 		update    bool
 		body      string
@@ -207,15 +194,15 @@ func TestUserAdminGrantHTTP(t *testing.T) {
 		role      models.UserRole
 		persisted bool
 	}{
-		{"scoped create admin", models.TokenScopeUsersWrite, false, false, `{"role":"admin"}`, fiber.StatusForbidden, "", false},
-		{"scoped promote member", models.TokenScopeUsersWrite, false, true, `{"role":"admin"}`, fiber.StatusForbidden, models.UserRoleMember, true},
-		{"scoped create member", models.TokenScopeUsersWrite, false, false, `{"role":"member"}`, fiber.StatusCreated, models.UserRoleMember, true},
-		{"scoped default member", models.TokenScopeUsersWrite, false, false, `{}`, fiber.StatusCreated, models.UserRoleMember, true},
-		{"wildcard create admin", models.TokenScopeAll, false, false, `{"role":"admin"}`, fiber.StatusCreated, models.UserRoleAdmin, true},
-		{"session create admin", "", true, false, `{"role":"admin"}`, fiber.StatusCreated, models.UserRoleAdmin, true},
-		{"wildcard promote member", models.TokenScopeAll, false, true, `{"role":"admin"}`, fiber.StatusOK, models.UserRoleAdmin, true},
-		{"session promote member", "", true, true, `{"role":"admin"}`, fiber.StatusOK, models.UserRoleAdmin, true},
-		{"scoped edit member", models.TokenScopeUsersWrite, false, true, `{"full_name":"Updated Member"}`, fiber.StatusOK, models.UserRoleMember, true},
+		{"wildcard token create admin refused", false, false, `{"role":"admin"}`, fiber.StatusUnauthorized, "", false},
+		{"wildcard token promote member refused", false, true, `{"role":"admin"}`, fiber.StatusUnauthorized, models.UserRoleMember, true},
+		{"wildcard token create member refused", false, false, `{"role":"member"}`, fiber.StatusUnauthorized, "", false},
+		{"wildcard token edit member refused", false, true, `{"full_name":"Updated Member"}`, fiber.StatusUnauthorized, models.UserRoleMember, true},
+		{"session create admin", true, false, `{"role":"admin"}`, fiber.StatusCreated, models.UserRoleAdmin, true},
+		{"session create member", true, false, `{"role":"member"}`, fiber.StatusCreated, models.UserRoleMember, true},
+		{"session default member", true, false, `{}`, fiber.StatusCreated, models.UserRoleMember, true},
+		{"session promote member", true, true, `{"role":"admin"}`, fiber.StatusOK, models.UserRoleAdmin, true},
+		{"session edit member", true, true, `{"full_name":"Updated Member"}`, fiber.StatusOK, models.UserRoleMember, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newAuthzTestServer(t)
@@ -224,7 +211,7 @@ func TestUserAdminGrantHTTP(t *testing.T) {
 			if tc.session {
 				auth = withSession(sessionCookie(t, s.store, admin))
 			} else {
-				auth = withBearer(apiToken(t, s, admin, tc.scope))
+				auth = withBearer(apiToken(t, s, admin, models.TokenScopeAll))
 			}
 			method, path := http.MethodPost, "/api/v1/admin/users"
 			var body map[string]string
@@ -247,8 +234,8 @@ func TestUserAdminGrantHTTP(t *testing.T) {
 			if resp.status != tc.want {
 				t.Fatalf("status = %d (%q), want %d", resp.status, resp.message, tc.want)
 			}
-			if tc.want == fiber.StatusForbidden && (!strings.Contains(resp.message, "admin") || !strings.Contains(resp.message, "*")) {
-				t.Errorf("denial must explain the admin grant scope requirement, got %q", resp.message)
+			if tc.want == fiber.StatusUnauthorized && resp.errorType != string(models.SessionRequiredErrorType) {
+				t.Errorf("error_type = %q, want %q", resp.errorType, models.SessionRequiredErrorType)
 			}
 			user, err := core.GetUserByEmail(context.Background(), s.store, "target@example.com")
 			if !tc.persisted {
@@ -273,8 +260,11 @@ func TestUserAdminGrantHTTP(t *testing.T) {
 func TestServiceAccountRoleHTTP(t *testing.T) {
 	s := newAuthzTestServer(t)
 	admin := mkTestUser(t, s.store, "admin@example.com", models.UserRoleAdmin)
-	auth := withBearer(apiToken(t, s, admin, models.TokenScopeUsersWrite))
-	resp := doAuthzRequest(t, s, http.MethodPost, "/api/v1/admin/service-accounts", `{"name":"Test bot","role":"admin"}`, auth)
+	bearerResp := doAuthzRequest(t, s, http.MethodPost, "/api/v1/admin/service-accounts", `{"name":"Test bot","role":"admin"}`, withBearer(apiToken(t, s, admin, models.TokenScopeAll)))
+	if bearerResp.status != fiber.StatusUnauthorized || bearerResp.errorType != string(models.SessionRequiredErrorType) {
+		t.Fatalf("bearer status = %d error_type = %q, want 401 session_required", bearerResp.status, bearerResp.errorType)
+	}
+	resp := doAuthzRequest(t, s, http.MethodPost, "/api/v1/admin/service-accounts", `{"name":"Test bot","role":"admin"}`, withSession(sessionCookie(t, s.store, admin)))
 	if resp.status != fiber.StatusCreated {
 		t.Fatalf("status = %d (%q), want 201", resp.status, resp.message)
 	}
@@ -290,7 +280,6 @@ func TestServiceAccountRoleHTTP(t *testing.T) {
 func TestUserAdminTransitionHTTP(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
-		scope        models.TokenScope
 		session      bool
 		beforeRole   models.UserRole
 		beforeStatus models.UserStatus
@@ -299,14 +288,11 @@ func TestUserAdminTransitionHTTP(t *testing.T) {
 		afterRole    models.UserRole
 		afterStatus  models.UserStatus
 	}{
-		{"scoped reactivate admin", models.TokenScopeUsersWrite, false, models.UserRoleAdmin, models.UserStatusInactive, `{"status":"active"}`, fiber.StatusForbidden, models.UserRoleAdmin, models.UserStatusInactive},
-		{"scoped reactivate and rename", models.TokenScopeUsersWrite, false, models.UserRoleAdmin, models.UserStatusInactive, `{"status":"active","full_name":"Changed Name"}`, fiber.StatusForbidden, models.UserRoleAdmin, models.UserStatusInactive},
-		{"scoped reactivate and promote", models.TokenScopeUsersWrite, false, models.UserRoleMember, models.UserStatusInactive, `{"status":"active","role":"admin"}`, fiber.StatusForbidden, models.UserRoleMember, models.UserStatusInactive},
-		{"wildcard reactivate admin", models.TokenScopeAll, false, models.UserRoleAdmin, models.UserStatusInactive, `{"status":"active"}`, fiber.StatusOK, models.UserRoleAdmin, models.UserStatusActive},
-		{"session reactivate admin", "", true, models.UserRoleAdmin, models.UserStatusInactive, `{"status":"active"}`, fiber.StatusOK, models.UserRoleAdmin, models.UserStatusActive},
-		{"scoped deactivate admin", models.TokenScopeUsersWrite, false, models.UserRoleAdmin, models.UserStatusActive, `{"status":"inactive"}`, fiber.StatusOK, models.UserRoleAdmin, models.UserStatusInactive},
-		{"scoped edit active admin", models.TokenScopeUsersWrite, false, models.UserRoleAdmin, models.UserStatusActive, `{"full_name":"Changed Name"}`, fiber.StatusOK, models.UserRoleAdmin, models.UserStatusActive},
-		{"scoped keep active admin role", models.TokenScopeUsersWrite, false, models.UserRoleAdmin, models.UserStatusActive, `{"role":"admin","full_name":"Changed Name"}`, fiber.StatusOK, models.UserRoleAdmin, models.UserStatusActive},
+		{"wildcard token reactivate admin refused", false, models.UserRoleAdmin, models.UserStatusInactive, `{"status":"active"}`, fiber.StatusUnauthorized, models.UserRoleAdmin, models.UserStatusInactive},
+		{"wildcard token deactivate admin refused", false, models.UserRoleAdmin, models.UserStatusActive, `{"status":"inactive"}`, fiber.StatusUnauthorized, models.UserRoleAdmin, models.UserStatusActive},
+		{"session reactivate admin", true, models.UserRoleAdmin, models.UserStatusInactive, `{"status":"active"}`, fiber.StatusOK, models.UserRoleAdmin, models.UserStatusActive},
+		{"session deactivate admin", true, models.UserRoleAdmin, models.UserStatusActive, `{"status":"inactive"}`, fiber.StatusOK, models.UserRoleAdmin, models.UserStatusInactive},
+		{"session edit active admin", true, models.UserRoleAdmin, models.UserStatusActive, `{"full_name":"Changed Name"}`, fiber.StatusOK, models.UserRoleAdmin, models.UserStatusActive},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newAuthzTestServer(t)
@@ -319,7 +305,7 @@ func TestUserAdminTransitionHTTP(t *testing.T) {
 			if tc.session {
 				auth = withSession(sessionCookie(t, s.store, admin))
 			} else {
-				auth = withBearer(apiToken(t, s, admin, tc.scope))
+				auth = withBearer(apiToken(t, s, admin, models.TokenScopeAll))
 			}
 			resp := doAuthzRequest(t, s, http.MethodPut, fmt.Sprintf("/api/v1/admin/users/%d", target.ID), tc.body, auth)
 			if resp.status != tc.want {
@@ -341,67 +327,26 @@ func TestUserAdminTransitionHTTP(t *testing.T) {
 			}
 		})
 	}
-
-	t.Run("scoped deactivate last admin", func(t *testing.T) {
-		s := newAuthzTestServer(t)
-		admin := mkTestUser(t, s.store, "admin@example.com", models.UserRoleAdmin)
-		resp := doAuthzRequest(t, s, http.MethodPut, fmt.Sprintf("/api/v1/admin/users/%d", admin.ID), `{"status":"inactive"}`, withBearer(apiToken(t, s, admin, models.TokenScopeUsersWrite)))
-		if resp.status != fiber.StatusBadRequest || resp.message != core.ErrCannotDeleteLastAdmin.Error() {
-			t.Fatalf("status = %d (%q), want last-admin rejection", resp.status, resp.message)
-		}
-	})
 }
 
-func TestAdminGrantDenialAuditHTTP(t *testing.T) {
+func TestUserWriteBearerRefusalDoesNotLeakTokenInLogs(t *testing.T) {
 	for _, update := range []bool{false, true} {
 		t.Run(fmt.Sprintf("update=%t", update), func(t *testing.T) {
 			var logs syncLogBuffer
 			s := newAuthzTestServer(t, slog.New(slog.NewJSONHandler(&logs, nil)))
 			admin := mkTestUser(t, s.store, "audit-admin@example.com", models.UserRoleAdmin)
-			token := apiToken(t, s, admin, models.TokenScopeUsersWrite)
-			method, path, endpoint := http.MethodPost, "/api/v1/admin/users", "/api/v1/admin/users"
+			token := apiToken(t, s, admin, models.TokenScopeAll)
+			method, path := http.MethodPost, "/api/v1/admin/users"
 			body := `{"email":"audit-target@example.com","full_name":"Audit Target","role":"admin"}`
-			target := "audit-target@example.com"
-			targetKey, targetValue := "target_email", fmt.Sprintf("%q", target)
 			if update {
-				member := mkTestUser(t, s.store, target, models.UserRoleMember)
-				method, path, endpoint = http.MethodPut, fmt.Sprintf("%s/%d", path, member.ID), "/api/v1/admin/users/:userID"
+				member := mkTestUser(t, s.store, "audit-target@example.com", models.UserRoleMember)
+				method, path = http.MethodPut, fmt.Sprintf("%s/%d", path, member.ID)
 				body = `{"role":"admin"}`
-				targetKey, targetValue = "target_user_id", fmt.Sprint(member.ID)
 			}
-			counter := vmmetrics.GetOrCreateCounter(fmt.Sprintf(`logchef_authorization_failures_total{endpoint=%q,reason="admin_grant_scope",user_role="admin"}`, endpoint))
-			before := counter.Get()
 			logs.Reset()
 			resp := doAuthzRequest(t, s, method, path, body, withBearer(token))
-			if resp.status != fiber.StatusForbidden {
-				t.Fatalf("status = %d, want 403", resp.status)
-			}
-			if got := counter.Get() - before; got != 1 {
-				t.Errorf("authorization failure count = %d, want 1", got)
-			}
-			warnings := 0
-			for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
-				if line == "" {
-					continue
-				}
-				var entry map[string]json.RawMessage
-				if err := json.Unmarshal([]byte(line), &entry); err != nil {
-					t.Fatal(err)
-				}
-				// The request logger writes its own "http" line for the 403.
-				if string(entry["level"]) != `"WARN"` || string(entry["msg"]) == `"http"` {
-					continue
-				}
-				warnings++
-				if string(entry["user_id"]) != fmt.Sprint(admin.ID) || string(entry["auth_method"]) != `"token"` {
-					t.Errorf("missing principal audit fields: %s", line)
-				}
-				if string(entry[targetKey]) != targetValue {
-					t.Errorf("%s = %s, want %s", targetKey, entry[targetKey], targetValue)
-				}
-			}
-			if warnings != 1 {
-				t.Errorf("warning count = %d, want 1; logs=%s", warnings, logs.String())
+			if resp.status != fiber.StatusUnauthorized || resp.errorType != string(models.SessionRequiredErrorType) {
+				t.Fatalf("status = %d error_type = %q, want 401 session_required", resp.status, resp.errorType)
 			}
 			if strings.Contains(logs.String(), token) {
 				t.Error("audit log contains token secret")
@@ -432,6 +377,7 @@ func TestAdminAccountHandlersRejectMissingUsers(t *testing.T) {
 		t.Run(tc.method+tc.path, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, "/api/v1/admin"+tc.path, strings.NewReader(`{}`))
 			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", "http://"+req.Host)
 			req.AddCookie(cookie)
 			resp, err := doTest(s.app, req)
 			if err != nil {
@@ -538,6 +484,7 @@ func TestServiceAccountLifecycleHTTP(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://"+req.Host)
 		req.AddCookie(cookie)
 		resp, err := doTest(s.app, req)
 		if err != nil {

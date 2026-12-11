@@ -595,12 +595,27 @@ func TestEveryMutatingAPIRouteHasOAuthActionAndFailsClosed(t *testing.T) {
 	}
 
 	// Browser-session-only mutating routes refuse any Authorization header with 401
-	// in requireSession before any OAuth token is parsed.
+	// session_required in requireSession before any OAuth token is parsed.
 	sessionOnlyRoutes := map[oauth.RouteKey]bool{
-		"PUT /api/v1/me/password":                         true,
-		"POST /api/v1/ask-chef/turns":                     true,
-		"POST /api/v1/oauth/requests/:requestID/decision": true,
-		"DELETE /api/v1/me/connected-apps/:grantID":       true,
+		"PUT /api/v1/me/password":                                       true,
+		"POST /api/v1/me/tokens":                                        true,
+		"DELETE /api/v1/me/tokens/:tokenID":                             true,
+		"POST /api/v1/admin/users":                                      true,
+		"PUT /api/v1/admin/users/:userID":                               true,
+		"DELETE /api/v1/admin/users/:userID":                            true,
+		"POST /api/v1/admin/users/:userID/password":                     true,
+		"POST /api/v1/admin/service-accounts":                           true,
+		"DELETE /api/v1/admin/service-accounts/:userID":                 true,
+		"POST /api/v1/admin/service-accounts/:userID/tokens":            true,
+		"DELETE /api/v1/admin/service-accounts/:userID/tokens/:tokenID": true,
+		"POST /api/v1/admin/service-accounts/:userID/teams":             true,
+		"DELETE /api/v1/admin/service-accounts/:userID/teams/:teamID":   true,
+		"PUT /api/v1/admin/settings/:key":                               true,
+		"DELETE /api/v1/admin/settings/:key":                            true,
+		"POST /api/v1/admin/settings/test-email":                        true,
+		"POST /api/v1/ask-chef/turns":                                   true,
+		"POST /api/v1/oauth/requests/:requestID/decision":               true,
+		"DELETE /api/v1/me/connected-apps/:grantID":                     true,
 	}
 	// Public/cookie session lifecycle routes do not authenticate OAuth bearers.
 	authLifecycleRoutes := map[oauth.RouteKey]bool{
@@ -635,6 +650,9 @@ func TestEveryMutatingAPIRouteHasOAuthActionAndFailsClosed(t *testing.T) {
 			if status != http.StatusUnauthorized {
 				t.Errorf("session-only %s (%s): status = %d, want 401 (body=%s)", key, target, status, raw)
 			}
+			if !strings.Contains(string(raw), string(models.SessionRequiredErrorType)) {
+				t.Errorf("session-only %s (%s): body = %s, want error_type %q", key, target, raw, models.SessionRequiredErrorType)
+			}
 			checked401++
 			continue
 		}
@@ -646,8 +664,8 @@ func TestEveryMutatingAPIRouteHasOAuthActionAndFailsClosed(t *testing.T) {
 		}
 		checked403++
 	}
-	if checked403 != 57 || checked401 != 4 {
-		t.Errorf("live route walk checked %d 403 routes and %d 401 routes, want 57 and 4", checked403, checked401)
+	if checked403 != 42 || checked401 != 19 {
+		t.Errorf("live route walk checked %d 403 routes and %d 401 routes, want 42 and 19", checked403, checked401)
 	}
 
 	// Read-only GrantDirect POST routes continue working for real OAuth tokens.

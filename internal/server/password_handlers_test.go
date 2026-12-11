@@ -246,9 +246,10 @@ func wantNoPasswordWrite(t *testing.T, e *auditRouteEnv, user *models.User) {
 	}
 }
 
-// A password lets its holder sign in as the user, so every password-bearing
-// write needs an admin browser session or an admin token with '*' scope.
-func TestPasswordWritesNeedFullAuthority(t *testing.T) {
+// Creating users and setting passwords are human-only (RFC 0012 S5): every API
+// token (even an admin token with '*' scope) is refused with 401
+// session_required, while an admin's browser session succeeds.
+func TestPasswordWritesNeedBrowserSession(t *testing.T) {
 	t.Parallel()
 	e, bootstrap := newPasswordEnv(t, withConfig(func(cfg *config.Config) { cfg.Auth.AdminEmails = []string{"boss@example.com"} }))
 	member := mkLocalUser(t, e, "member@example.com", models.UserRoleMember, "")
@@ -257,45 +258,46 @@ func TestPasswordWritesNeedFullAuthority(t *testing.T) {
 	if err := e.db.UpdateUser(context.Background(), inactiveAdmin); err != nil {
 		t.Fatal(err)
 	}
-	// An auth.admin_emails account that someone demoted: the next startup
-	// promotes it back, so a password planted now becomes an admin login.
 	demoted := mkLocalUser(t, e, "boss@example.com", models.UserRoleMember, "")
 
-	usersWrite := apiToken(t, e.s, e.admin, models.TokenScopeUsersWrite)
+	full := apiToken(t, e.s, e.admin, models.TokenScopeAll)
+	memberFull := apiToken(t, e.s, member, models.TokenScopeAll)
 	setPath := func(u *models.User) string { return fmt.Sprintf("/api/v1/admin/users/%d/password", u.ID) }
 
-	// (1) Reset a member's password, then sign in as the member.
-	wantStatus(t, e.bearerPost(setPath(member), usersWrite, `{"password":"stolen-pass-1"}`), http.StatusForbidden)
-	wantStatus(t, e.login(member.Email, "stolen-pass-1"), http.StatusUnauthorized)
-	// (2) Plant a password on an inactive admin, by set or by create.
-	wantStatus(t, e.bearerPost(setPath(inactiveAdmin), usersWrite, `{"password":"stolen-pass-1"}`), http.StatusForbidden)
-	wantStatus(t, e.bearerPost("/api/v1/admin/users", usersWrite,
-		`{"email":"sleeper@example.com","full_name":"Sleeper","role":"admin","status":"inactive","password":"stolen-pass-1"}`), http.StatusForbidden)
+	for _, tok := range []string{full, memberFull} {
+		for _, tc := range []struct {
+			path, body string
+		}{
+			{setPath(member), `{"password":"stolen-pass-1"}`},
+			{setPath(inactiveAdmin), `{"password":"stolen-pass-1"}`},
+			{setPath(demoted), `{"password":"stolen-pass-1"}`},
+			{"/api/v1/admin/users", `{"email":"sleeper@example.com","full_name":"Sleeper","role":"admin","status":"inactive","password":"stolen-pass-1"}`},
+			{"/api/v1/admin/users", `{"email":"plain@example.com","full_name":"Plain","password":"stolen-pass-1"}`},
+			{"/api/v1/admin/users", `{"email":"sso-only@example.com","full_name":"SSO"}`},
+		} {
+			resp := e.bearerPost(tc.path, tok, tc.body)
+			wantStatus(t, resp, http.StatusUnauthorized)
+			if !strings.Contains(string(resp.body), string(models.SessionRequiredErrorType)) {
+				t.Errorf("%s: body = %s, want session_required", tc.path, resp.body)
+			}
+		}
+	}
 	if _, err := e.db.GetUserByEmail(context.Background(), "sleeper@example.com"); !models.IsNotFound(err) {
 		t.Errorf("a refused create still created the user: %v", err)
 	}
-	// A member created with a password is refused too.
-	wantStatus(t, e.bearerPost("/api/v1/admin/users", usersWrite,
-		`{"email":"plain@example.com","full_name":"Plain","password":"stolen-pass-1"}`), http.StatusForbidden)
-	// (3) Plant a password on a demoted auth.admin_emails account.
-	wantStatus(t, e.bearerPost(setPath(demoted), usersWrite, `{"password":"stolen-pass-1"}`), http.StatusForbidden)
+	if _, err := e.db.GetUserByEmail(context.Background(), "sso-only@example.com"); !models.IsNotFound(err) {
+		t.Errorf("a refused SSO create still created the user: %v", err)
+	}
 	for _, u := range []*models.User{member, inactiveAdmin, demoted} {
 		wantNoPasswordWrite(t, e, u)
 	}
-	// users:write without a password still creates users, as before.
-	wantStatus(t, e.bearerPost("/api/v1/admin/users", usersWrite, `{"email":"sso-only@example.com","full_name":"SSO"}`), http.StatusCreated)
+	wantStatus(t, e.login(member.Email, "stolen-pass-1"), http.StatusUnauthorized)
 
-	// An admin token with '*' scope, and the admin's session, may.
-	full := apiToken(t, e.s, e.admin, models.TokenScopeAll)
-	wantStatus(t, e.bearerPost(setPath(member), full, `{"password":"granted-pass-1"}`), http.StatusOK)
-	wantStatus(t, e.bearerPost(setPath(inactiveAdmin), full, `{"password":"granted-pass-1"}`), http.StatusOK)
+	// The admin's browser session succeeds, except for the config-managed bootstrap admin.
+	wantStatus(t, e.setPassword(member.ID, "granted-pass-1", e.cookie), http.StatusOK)
+	wantStatus(t, e.setPassword(inactiveAdmin.ID, "granted-pass-1", e.cookie), http.StatusOK)
 	wantStatus(t, e.setPassword(demoted.ID, "granted-pass-2", e.cookie), http.StatusOK)
-	// A member's '*' token never reaches the admin routes.
-	memberFull := apiToken(t, e.s, member, models.TokenScopeAll)
-	wantStatus(t, e.bearerPost(setPath(demoted), memberFull, `{"password":"granted-pass-3"}`), http.StatusForbidden)
-
-	// The bootstrap admin is refused even with full authority.
-	wantRejected(t, e.bearerPost(setPath(bootstrap), full, `{"password":"bootstrap-new-1"}`), "auth.local.admin_password")
+	wantRejected(t, e.setPassword(bootstrap.ID, "bootstrap-new-1", e.cookie), "auth.local.admin_password")
 }
 
 // A password-bearing write takes JSON only, so a cross-site HTML form cannot
@@ -328,7 +330,7 @@ func TestPasswordWritesRefuseFormBodies(t *testing.T) {
 		{"change, form", http.MethodPut, "/api/v1/me/password", "application/x-www-form-urlencoded", "current_password=current-password-1&new_password=forged-pass-1", memberSession},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resp := e.doRaw(tc.method, tc.path, tc.contentType, tc.body, nil, tc.cookie)
+			resp := e.doRaw(tc.method, tc.path, tc.contentType, tc.body, map[string]string{"Origin": "http://example.com"}, tc.cookie)
 			if resp.status != http.StatusUnsupportedMediaType {
 				t.Errorf("status %d, want 415: %s", resp.status, resp.body)
 			}
@@ -486,9 +488,13 @@ func TestChangeOwnPasswordNeedsBrowserSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("API token: status %d, want 401", resp.StatusCode)
+	}
+	if !strings.Contains(string(body), string(models.SessionRequiredErrorType)) {
+		t.Errorf("API token: body = %s, want session_required", body)
 	}
 	wantStatus(t, e.changePassword("current-password-1", "next-password-22", nil), http.StatusUnauthorized)
 }

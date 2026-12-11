@@ -95,8 +95,7 @@ const (
 
 // handleCreateUser creates a new user in the system.
 // URL: POST /api/v1/admin/users
-// Requires: Admin privileges (requireAdmin middleware). With a password, an
-// admin browser session or an admin API token with '*' scope.
+// Requires: an admin browser session (requireSession + requireAdmin + requireBrowserOrigin).
 func (s *Server) handleCreateUser(c fiber.Ctx) error {
 	var req struct {
 		Email    string `json:"email"`
@@ -445,16 +444,11 @@ func (s *Server) createAPITokenWithEvent(c fiber.Ctx, ownerID models.UserID, req
 	return response, err
 }
 
-func authorizeAPITokenCreation(c fiber.Ctx, req models.CreateAPITokenRequest) error {
-	switch principalFromLocals(c).Method {
-	case access.AuthSession:
+func authorizeAPITokenCreation(c fiber.Ctx, _ models.CreateAPITokenRequest) error {
+	if principalFromLocals(c).Method == access.AuthSession {
 		return nil
-	case access.AuthAPIToken:
-		parent, _ := c.Locals("api_token").(*models.APIToken)
-		return core.AuthorizeAPITokenCreation(parent, req.Scopes, req.ExpiresAt)
-	default:
-		return errors.New("authentication method cannot create API tokens")
 	}
+	return errors.New("creating API tokens requires a browser session")
 }
 
 // handleDeleteAPIToken deletes an API token owned by the authenticated user.

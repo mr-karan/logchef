@@ -148,6 +148,10 @@ When [Logchef OAuth](/getting-started/configuration/#logchef-oauth) is on and on
 
 Set `server.public_url` to the exact address that clients use. Keep the `Host` header and the `https` scheme as the client sent them. The OAuth issuer must equal that address.
 
+Account, token and settings changes in the web UI check the browser's `Origin` against `server.public_url` (or `server.browser_url`). With neither set and OAuth off, they compare `Origin` with the `Host` header. If your proxy rewrites `Host`, set `server.public_url`, or those changes return 403. The server logs a warning naming the Origin it saw.
+
+Those changes also refuse any request carrying an `Authorization` header, so a proxy that adds HTTP Basic auth to every request (for example nginx `auth_basic`) makes them fail with 401. Strip the header before it reaches Logchef with `proxy_set_header Authorization "";`, or put the sign-in in front of Logchef some other way.
+
 ## Split UI and API hosts
 
 You can put the web UI behind an SSO proxy and give CLIs and agents a second host that does not use the proxy. For example, `logchef.example.com` is the UI host, and `logchef-api.example.com` is the API host. Both hosts point to the same Logchef process.

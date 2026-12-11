@@ -171,8 +171,9 @@ func apiToken(t *testing.T, s *Server, user *models.User, scopes ...models.Token
 }
 
 type authzResponse struct {
-	status  int
-	message string
+	status    int
+	message   string
+	errorType string
 }
 
 func doAuthzRequest(t *testing.T, s *Server, method, path, body string, auth func(*http.Request)) authzResponse {
@@ -186,15 +187,21 @@ func doAuthzRequest(t *testing.T, s *Server, method, path, body string, auth fun
 	}
 	defer resp.Body.Close()
 	var parsed struct {
-		Message string `json:"message"`
+		Message   string `json:"message"`
+		ErrorType string `json:"error_type"`
 	}
 	raw, _ := io.ReadAll(resp.Body)
 	_ = json.Unmarshal(raw, &parsed)
-	return authzResponse{status: resp.StatusCode, message: parsed.Message}
+	return authzResponse{status: resp.StatusCode, message: parsed.Message, errorType: parsed.ErrorType}
 }
 
 func withSession(cookie *http.Cookie) func(*http.Request) {
-	return func(r *http.Request) { r.AddCookie(cookie) }
+	return func(r *http.Request) {
+		r.AddCookie(cookie)
+		if r.Header.Get("Origin") == "" {
+			r.Header.Set("Origin", "http://"+r.Host)
+		}
+	}
 }
 
 func withBearer(token string) func(*http.Request) {

@@ -342,7 +342,7 @@ func (s *Server) setupRoutes() {
 	api.Get("/me/preferences", s.requireAuth, s.requireTokenScope(models.TokenScopeProfileRead), s.handleGetUserPreferences)
 	api.Put("/me/preferences", s.requireAuth, s.requireTokenScope(models.TokenScopeProfileWrite), s.handleUpdateUserPreferences)
 	// Browser session only: the change keeps the calling session and ends the rest.
-	api.Put("/me/password", s.requireSession, s.requireSessionOrigin, s.handleChangeOwnPassword).Name(string(audit.UserPasswordChange))
+	api.Put("/me/password", s.requireSessionForPage(uiPagePassword), s.requireBrowserOrigin, s.handleChangeOwnPassword).Name(string(audit.UserPasswordChange))
 	api.Get("/me/query-history", s.requireAuth, s.requireTokenScope(models.TokenScopeLogsRead), s.handleListQueryHistory)
 
 	// Share links for ad hoc queries. Share payload access is still scoped by
@@ -350,10 +350,11 @@ func (s *Server) setupRoutes() {
 	api.Get("/query-shares/:token", s.requireAuth, s.requireTokenScope(models.TokenScopeQuerySharesRead), s.handleGetQueryShare)
 	api.Delete("/query-shares/:token", s.requireAuth, s.requireTokenScope(models.TokenScopeQuerySharesWrite), s.handleDeleteQueryShare).Name(string(audit.QueryShareDelete))
 
-	// API Token Management for current user
+	// API Token Management for current user. Listing stays API-token readable;
+	// creating and revoking tokens are human-only (RFC 0012 S5).
 	api.Get("/me/tokens", s.requireAuth, s.requireTokenScope(models.TokenScopeTokensRead), s.handleListAPITokens)
-	api.Post("/me/tokens", s.requireAuth, s.requireTokenScope(models.TokenScopeTokensWrite), s.handleCreateAPIToken).Name(string(audit.APITokenCreate))
-	api.Delete("/me/tokens/:tokenID", s.requireAuth, s.requireTokenScope(models.TokenScopeTokensWrite), s.handleDeleteAPIToken).Name(string(audit.APITokenDelete))
+	api.Post("/me/tokens", s.requireSessionForPage(uiPageProfile), s.requireBrowserOrigin, s.handleCreateAPIToken).Name(string(audit.APITokenCreate))
+	api.Delete("/me/tokens/:tokenID", s.requireSessionForPage(uiPageProfile), s.requireBrowserOrigin, s.handleDeleteAPIToken).Name(string(audit.APITokenDelete))
 
 	// --- User Listing (for team admins to add members) ---
 	// This endpoint is accessible to team admins (users who are admin of at least one team)
@@ -361,78 +362,99 @@ func (s *Server) setupRoutes() {
 	api.Get("/users", s.requireAuth, s.requireTokenScope(models.TokenScopeUsersRead), s.requireAnyTeamAdmin, s.handleListUsers)
 
 	// --- Admin Routes ---
-	// These endpoints are only accessible to admin users for global management
-	admin := api.Group("/admin", s.requireAuth, s.requireAdmin)
+	// Global administration endpoints. Reads and Tier B operator writes use
+	// registerAdmin (API token or browser session + global admin). Tier C
+	// human-only mutations use registerAdminSession (browser session + global
+	// admin + Origin check) without requireAuth so bearer tokens receive 401
+	// session_required before any token lookup.
+	registerAdmin := func(method, path string, handlers ...fiber.Handler) fiber.Router {
+		chain := make([]any, 0, len(handlers)+2)
+		chain = append(chain, s.requireAuth, s.requireAdmin)
+		for _, handler := range handlers {
+			chain = append(chain, handler)
+		}
+		return api.Add([]string{method}, "/admin"+path, chain[0], chain[1:]...)
+	}
+	registerAdminSession := func(method, path, uiPage string, handlers ...fiber.Handler) fiber.Router {
+		chain := make([]any, 0, len(handlers)+3)
+		chain = append(chain, s.requireSessionForPage(uiPage), s.requireAdmin, s.requireBrowserOrigin)
+		for _, handler := range handlers {
+			chain = append(chain, handler)
+		}
+		return api.Add([]string{method}, "/admin"+path, chain[0], chain[1:]...)
+	}
+
 	// User Management
-	admin.Get("/users", s.requireTokenScope(models.TokenScopeUsersRead), s.handleListUsers)
-	admin.Post("/users", s.requireTokenScope(models.TokenScopeUsersWrite), s.requireSessionOrigin, s.handleCreateUser).Name(string(audit.UserCreate))
-	admin.Get("/users/:userID", s.requireTokenScope(models.TokenScopeUsersRead), s.handleGetUser)
-	admin.Put("/users/:userID", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleUpdateUser).Name(string(audit.UserUpdate))
-	admin.Delete("/users/:userID", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleDeleteUser).Name(string(audit.UserDelete))
-	admin.Post("/users/:userID/password", s.requireTokenScope(models.TokenScopeUsersWrite), s.requireSessionOrigin, s.handleSetUserPassword).Name(string(audit.UserPasswordSet))
-	admin.Get("/service-accounts", s.requireTokenScope(models.TokenScopeUsersRead), s.handleListServiceAccounts)
-	admin.Post("/service-accounts", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleCreateServiceAccount).Name(string(audit.ServiceAccountCreate))
-	admin.Delete("/service-accounts/:userID", s.requireTokenScope(models.TokenScopeUsersWrite), s.handleDeleteServiceAccount).Name(string(audit.ServiceAccountDelete))
-	admin.Get("/service-accounts/:userID/tokens", s.requireTokenScope(models.TokenScopeTokensRead), s.handleListServiceAccountTokens)
-	admin.Post("/service-accounts/:userID/tokens", s.requireTokenScope(models.TokenScopeTokensWrite), s.handleCreateServiceAccountToken).Name(string(audit.APITokenCreate))
-	admin.Delete("/service-accounts/:userID/tokens/:tokenID", s.requireTokenScope(models.TokenScopeTokensWrite), s.handleDeleteServiceAccountToken).Name(string(audit.APITokenDelete))
-	admin.Get("/service-accounts/:userID/teams", s.requireTokenScope(models.TokenScopeTeamsRead), s.handleListServiceAccountTeams)
-	admin.Post("/service-accounts/:userID/teams", s.requireTokenScope(models.TokenScopeTeamsWrite), s.handleAddServiceAccountToTeam).Name(string(audit.TeamMemberAdd))
-	admin.Delete("/service-accounts/:userID/teams/:teamID", s.requireTokenScope(models.TokenScopeTeamsWrite), s.handleRemoveServiceAccountFromTeam).Name(string(audit.TeamMemberRemove))
+	registerAdmin(fiber.MethodGet, "/users", s.requireTokenScope(models.TokenScopeUsersRead), s.handleListUsers)
+	registerAdminSession(fiber.MethodPost, "/users", uiPageUsers, s.handleCreateUser).Name(string(audit.UserCreate))
+	registerAdmin(fiber.MethodGet, "/users/:userID", s.requireTokenScope(models.TokenScopeUsersRead), s.handleGetUser)
+	registerAdminSession(fiber.MethodPut, "/users/:userID", uiPageUsers, s.handleUpdateUser).Name(string(audit.UserUpdate))
+	registerAdminSession(fiber.MethodDelete, "/users/:userID", uiPageUsers, s.handleDeleteUser).Name(string(audit.UserDelete))
+	registerAdminSession(fiber.MethodPost, "/users/:userID/password", uiPageUsers, s.handleSetUserPassword).Name(string(audit.UserPasswordSet))
+	registerAdmin(fiber.MethodGet, "/service-accounts", s.requireTokenScope(models.TokenScopeUsersRead), s.handleListServiceAccounts)
+	registerAdminSession(fiber.MethodPost, "/service-accounts", uiPageServiceTokens, s.handleCreateServiceAccount).Name(string(audit.ServiceAccountCreate))
+	registerAdminSession(fiber.MethodDelete, "/service-accounts/:userID", uiPageServiceTokens, s.handleDeleteServiceAccount).Name(string(audit.ServiceAccountDelete))
+	registerAdmin(fiber.MethodGet, "/service-accounts/:userID/tokens", s.requireTokenScope(models.TokenScopeTokensRead), s.handleListServiceAccountTokens)
+	registerAdminSession(fiber.MethodPost, "/service-accounts/:userID/tokens", uiPageServiceTokens, s.handleCreateServiceAccountToken).Name(string(audit.APITokenCreate))
+	registerAdminSession(fiber.MethodDelete, "/service-accounts/:userID/tokens/:tokenID", uiPageServiceTokens, s.handleDeleteServiceAccountToken).Name(string(audit.APITokenDelete))
+	registerAdmin(fiber.MethodGet, "/service-accounts/:userID/teams", s.requireTokenScope(models.TokenScopeTeamsRead), s.handleListServiceAccountTeams)
+	registerAdminSession(fiber.MethodPost, "/service-accounts/:userID/teams", uiPageServiceTokens, s.handleAddServiceAccountToTeam).Name(string(audit.TeamMemberAdd))
+	registerAdminSession(fiber.MethodDelete, "/service-accounts/:userID/teams/:teamID", uiPageServiceTokens, s.handleRemoveServiceAccountFromTeam).Name(string(audit.TeamMemberRemove))
 
 	// Saved Queries (admin browse): every saved query across all sources, each
 	// marked runnable for the caller. The user-facing /saved-queries stays
 	// source-access-gated and is untouched.
-	admin.Get("/saved-queries", s.requireTokenScope(models.TokenScopeSavedQueriesRead), s.handleAdminListSavedQueries)
+	registerAdmin(fiber.MethodGet, "/saved-queries", s.requireTokenScope(models.TokenScopeSavedQueriesRead), s.handleAdminListSavedQueries)
 
 	// Pins in shared collections, with the editors a conversion would delegate
 	// to. Right after the link-kind migration it lists the links that lost
 	// delegation.
-	admin.Get("/collection-links/report", s.requireTokenScope(models.TokenScopeCollectionsRead), s.handleCollectionLinkReport)
+	registerAdmin(fiber.MethodGet, "/collection-links/report", s.requireTokenScope(models.TokenScopeCollectionsRead), s.handleCollectionLinkReport)
 
 	// Global Team Management
-	admin.Get("/teams", s.requireTokenScope(models.TokenScopeTeamsRead), s.handleListTeams)
-	admin.Get("/team-memberships", s.requireTokenScope(models.TokenScopeTeamsRead), s.handleListAllTeamMemberships)
-	admin.Post("/teams", s.requireTokenScope(models.TokenScopeTeamsWrite), s.handleCreateTeam).Name(string(audit.TeamCreate))
-	admin.Delete("/teams/:teamID", s.requireTokenScope(models.TokenScopeTeamsWrite), s.requireTeamNotManaged, s.handleDeleteTeam).Name(string(audit.TeamDelete))
+	registerAdmin(fiber.MethodGet, "/teams", s.requireTokenScope(models.TokenScopeTeamsRead), s.handleListTeams)
+	registerAdmin(fiber.MethodGet, "/team-memberships", s.requireTokenScope(models.TokenScopeTeamsRead), s.handleListAllTeamMemberships)
+	registerAdmin(fiber.MethodPost, "/teams", s.requireTokenScope(models.TokenScopeTeamsWrite), s.handleCreateTeam).Name(string(audit.TeamCreate))
+	registerAdmin(fiber.MethodDelete, "/teams/:teamID", s.requireTokenScope(models.TokenScopeTeamsWrite), s.requireTeamNotManaged, s.handleDeleteTeam).Name(string(audit.TeamDelete))
 
 	// Global Source Management
-	admin.Get("/sources", s.requireTokenScope(models.TokenScopeSourcesRead), s.handleListSources) // Admin endpoint for listing all sources
-	admin.Post("/sources", s.requireTokenScope(models.TokenScopeSourcesWrite), s.handleCreateSource).Name(string(audit.SourceCreate))
-	admin.Post("/sources/validate", s.requireTokenScope(models.TokenScopeSourcesWrite), s.handleValidateSourceConnection)
-	admin.Put("/sources/:sourceID", s.requireTokenScope(models.TokenScopeSourcesWrite), s.requireSourceNotManaged, s.handleUpdateSource).Name(string(audit.SourceUpdate))
-	admin.Delete("/sources/:sourceID", s.requireTokenScope(models.TokenScopeSourcesWrite), s.requireSourceNotManaged, s.handleDeleteSource).Name(string(audit.SourceDelete))
-	admin.Get("/sources/:sourceID/stats", s.requireTokenScope(models.TokenScopeSourcesRead), s.handleGetSourceStats)
-	admin.Get("/sources/:sourceID/activity", s.requireTokenScope(models.TokenScopeSourcesRead), s.handleGetSourceActivity) // Admin-only recent activity
+	registerAdmin(fiber.MethodGet, "/sources", s.requireTokenScope(models.TokenScopeSourcesRead), s.handleListSources) // Admin endpoint for listing all sources
+	registerAdmin(fiber.MethodPost, "/sources", s.requireTokenScope(models.TokenScopeSourcesWrite), s.handleCreateSource).Name(string(audit.SourceCreate))
+	registerAdmin(fiber.MethodPost, "/sources/validate", s.requireTokenScope(models.TokenScopeSourcesWrite), s.handleValidateSourceConnection)
+	registerAdmin(fiber.MethodPut, "/sources/:sourceID", s.requireTokenScope(models.TokenScopeSourcesWrite), s.requireSourceNotManaged, s.handleUpdateSource).Name(string(audit.SourceUpdate))
+	registerAdmin(fiber.MethodDelete, "/sources/:sourceID", s.requireTokenScope(models.TokenScopeSourcesWrite), s.requireSourceNotManaged, s.handleDeleteSource).Name(string(audit.SourceDelete))
+	registerAdmin(fiber.MethodGet, "/sources/:sourceID/stats", s.requireTokenScope(models.TokenScopeSourcesRead), s.handleGetSourceStats)
+	registerAdmin(fiber.MethodGet, "/sources/:sourceID/activity", s.requireTokenScope(models.TokenScopeSourcesRead), s.handleGetSourceActivity) // Admin-only recent activity
 	// Schema advisor (RFC 0010). Refresh reads ClickHouse under sources:read,
 	// as the stats route does.
-	admin.Get("/sources/:sourceID/advisor", s.requireTokenScope(models.TokenScopeSourcesRead), s.handleGetSchemaAdvice)
-	admin.Post("/sources/:sourceID/advisor/refresh", s.requireTokenScope(models.TokenScopeSourcesRead), s.handleRefreshSchemaAdvice)
-	admin.Put("/sources/:sourceID/advisor/schedule", s.requireTokenScope(models.TokenScopeSourcesWrite), s.handleSetSchemaAdviceSchedule).Name(string(audit.SchemaAdvisorScheduleUpdate))
-	admin.Put("/sources/:sourceID/advisor/findings/:findingID/dismissal", s.requireTokenScope(models.TokenScopeSourcesWrite), s.handleDismissSchemaFinding).Name(string(audit.SchemaAdvisorDismissalCreate))
-	admin.Delete("/sources/:sourceID/advisor/findings/:findingID/dismissal", s.requireTokenScope(models.TokenScopeSourcesWrite), s.handleRestoreSchemaFinding).Name(string(audit.SchemaAdvisorDismissalDelete))
+	registerAdmin(fiber.MethodGet, "/sources/:sourceID/advisor", s.requireTokenScope(models.TokenScopeSourcesRead), s.handleGetSchemaAdvice)
+	registerAdmin(fiber.MethodPost, "/sources/:sourceID/advisor/refresh", s.requireTokenScope(models.TokenScopeSourcesRead), s.handleRefreshSchemaAdvice)
+	registerAdmin(fiber.MethodPut, "/sources/:sourceID/advisor/schedule", s.requireTokenScope(models.TokenScopeSourcesWrite), s.handleSetSchemaAdviceSchedule).Name(string(audit.SchemaAdvisorScheduleUpdate))
+	registerAdmin(fiber.MethodPut, "/sources/:sourceID/advisor/findings/:findingID/dismissal", s.requireTokenScope(models.TokenScopeSourcesWrite), s.handleDismissSchemaFinding).Name(string(audit.SchemaAdvisorDismissalCreate))
+	registerAdmin(fiber.MethodDelete, "/sources/:sourceID/advisor/findings/:findingID/dismissal", s.requireTokenScope(models.TokenScopeSourcesWrite), s.handleRestoreSchemaFinding).Name(string(audit.SchemaAdvisorDismissalDelete))
 
 	// Query Activity: usage analytics over the query_stats_daily and
 	// query_shape_stats_daily rollups.
-	admin.Get("/query-stats", s.requireTokenScope(models.TokenScopeLogsRead), s.handleAdminQueryStats)
+	registerAdmin(fiber.MethodGet, "/query-stats", s.requireTokenScope(models.TokenScopeLogsRead), s.handleAdminQueryStats)
 
 	// Audit log (RFC 0009). The export records audit_event.export.
-	admin.Get("/audit-events", s.requireTokenScope(models.TokenScopeAuditRead), s.handleListAuditEvents)
-	admin.Get("/audit-events/export", s.requireTokenScope(models.TokenScopeAuditRead), s.handleExportAuditEvents).Name(string(audit.AuditEventExport))
+	registerAdmin(fiber.MethodGet, "/audit-events", s.requireTokenScope(models.TokenScopeAuditRead), s.handleListAuditEvents)
+	registerAdmin(fiber.MethodGet, "/audit-events/export", s.requireTokenScope(models.TokenScopeAuditRead), s.handleExportAuditEvents).Name(string(audit.AuditEventExport))
 
 	// Provisioning Export
-	admin.Get("/provisioning/export", s.requireTokenScope(models.TokenScopeSettingsRead), s.handleExportProvisioning)
+	registerAdmin(fiber.MethodGet, "/provisioning/export", s.requireTokenScope(models.TokenScopeSettingsRead), s.handleExportProvisioning)
 
-	// System Settings Management
-	admin.Get("/settings", s.requireTokenScope(models.TokenScopeSettingsRead), s.handleListSettings)
-	admin.Get("/settings/category/:category", s.requireTokenScope(models.TokenScopeSettingsRead), s.handleListSettingsByCategory)
-	admin.Get("/settings/:key", s.requireTokenScope(models.TokenScopeSettingsRead), s.handleGetSetting)
-	admin.Put("/settings/:key", s.requireTokenScope(models.TokenScopeSettingsWrite), s.handleUpdateSetting).Name(string(audit.SettingUpdate))
-	admin.Delete("/settings/:key", s.requireTokenScope(models.TokenScopeSettingsWrite), s.handleDeleteSetting).Name(string(audit.SettingDelete))
-	admin.Post("/settings/test-email", s.requireSession, s.requireAlertsEnabled, s.handleTestEmail).Name(string(audit.SettingTest))
+	// System Settings Management. Reads stay API-token readable; mutations and
+	// test-email are human-only (RFC 0012 S5).
+	registerAdmin(fiber.MethodGet, "/settings", s.requireTokenScope(models.TokenScopeSettingsRead), s.handleListSettings)
+	registerAdmin(fiber.MethodGet, "/settings/category/:category", s.requireTokenScope(models.TokenScopeSettingsRead), s.handleListSettingsByCategory)
+	registerAdmin(fiber.MethodGet, "/settings/:key", s.requireTokenScope(models.TokenScopeSettingsRead), s.handleGetSetting)
+	registerAdminSession(fiber.MethodPut, "/settings/:key", uiPageSettings, s.handleUpdateSetting).Name(string(audit.SettingUpdate))
+	registerAdminSession(fiber.MethodDelete, "/settings/:key", uiPageSettings, s.handleDeleteSetting).Name(string(audit.SettingDelete))
+	registerAdminSession(fiber.MethodPost, "/settings/test-email", uiPageSettings, s.requireAlertsEnabled, s.handleTestEmail).Name(string(audit.SettingTest))
 
 	// Release check: the cached result only, for the Admin overview notice.
-	admin.Get("/update-status", s.requireSession, s.handleGetUpdateStatus)
+	registerAdmin(fiber.MethodGet, "/update-status", s.requireSession, s.handleGetUpdateStatus)
 
 	// --- Team Routes (Access controlled by team membership) ---
 	// Regular users can view teams they belong to, team admins can manage membership and linked sources
@@ -619,11 +641,11 @@ func (s *Server) setupRoutes() {
 		s.app.Get("/.well-known/oauth-protected-resource", s.handleMCPResourceMetadata)
 
 		// Consent and Connected apps: browser session only. Changes also
-		// require the browser_url Origin.
-		api.Get("/oauth/requests/:requestID", s.requireSession, s.handleGetOAuthRequest)
-		api.Post("/oauth/requests/:requestID/decision", s.requireSession, s.requireSameOrigin, s.handleOAuthDecision).Name(string(audit.OAuthConsentApprove))
-		api.Get("/me/connected-apps", s.requireSession, s.handleListConnectedApps)
-		api.Delete("/me/connected-apps/:grantID", s.requireSession, s.requireSameOrigin, s.handleRevokeConnectedApp).Name(string(audit.OAuthGrantRevoke))
+		// require the browser Origin.
+		api.Get("/oauth/requests/:requestID", s.requireSessionForPage(uiPageOAuthConsent), s.handleGetOAuthRequest)
+		api.Post("/oauth/requests/:requestID/decision", s.requireSessionForPage(uiPageOAuthConsent), s.requireBrowserOrigin, s.handleOAuthDecision).Name(string(audit.OAuthConsentApprove))
+		api.Get("/me/connected-apps", s.requireSessionForPage(uiPageConnectedApps), s.handleListConnectedApps)
+		api.Delete("/me/connected-apps/:grantID", s.requireSessionForPage(uiPageConnectedApps), s.requireBrowserOrigin, s.handleRevokeConnectedApp).Name(string(audit.OAuthGrantRevoke))
 
 		s.registerMCPRoutes()
 	}

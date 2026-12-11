@@ -403,3 +403,42 @@ func TestAddTeamSourceRequiresSourceAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthorizeTeamMemberMutationServiceAccountGuard(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	log := discardLogger()
+	ctx := context.Background()
+
+	admin := &models.User{Email: "sa-guard-admin@example.com", FullName: "Admin", Role: models.UserRoleAdmin, Status: models.UserStatusActive}
+	if err := db.CreateUser(ctx, admin); err != nil {
+		t.Fatalf("CreateUser(admin): %v", err)
+	}
+	human := newTestUser(t, db, "sa-guard-human@example.com", "Human")
+	svc, err := CreateServiceAccount(ctx, db, log, "CI Bot")
+	if err != nil {
+		t.Fatalf("CreateServiceAccount: %v", err)
+	}
+	tok := &models.APIToken{Scopes: []models.TokenScope{models.TokenScopeAll}}
+
+	for _, tc := range []struct {
+		name    string
+		p       access.Principal
+		target  models.UserID
+		wantErr error
+	}{
+		{"api token targeting service account", access.APITokenPrincipal(admin, tok), svc.ID, ErrServiceAccountSessionRequired},
+		{"oauth targeting service account", access.OAuthPrincipal(admin, 1, "cli", []models.TokenScope{models.TokenScopeTeamsWrite}), svc.ID, ErrServiceAccountSessionRequired},
+		{"api token targeting human", access.APITokenPrincipal(admin, tok), human.ID, nil},
+		{"api token targeting missing user", access.APITokenPrincipal(admin, tok), models.UserID(999999), nil},
+		{"session targeting service account", access.SessionPrincipal(admin), svc.ID, nil},
+		{"system targeting service account", access.SystemPrincipal(), svc.ID, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := AuthorizeTeamMemberMutation(ctx, db, tc.p, tc.target)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("AuthorizeTeamMemberMutation = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}

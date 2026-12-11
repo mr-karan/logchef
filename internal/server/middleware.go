@@ -7,9 +7,11 @@ import (
 	"github.com/mr-karan/logchef/internal/oauth"
 	"github.com/mr-karan/logchef/pkg/models"
 
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -131,30 +133,180 @@ func (s *Server) authenticateWithOAuth(c fiber.Ctx, bearer string) error {
 	return c.Next()
 }
 
-// requireSession allows only browser-session authentication. Any
-// Authorization header is refused, even an empty one, so neither an API token nor an OAuth
-// access token can read or change OAuth consent.
+// Web UI route paths named in 401 session_required hints (matching
+// frontend/src/router/index.ts).
+const (
+	uiPageProfile       = "/settings/profile"
+	uiPagePassword      = "/settings/password"
+	uiPageConnectedApps = "/settings/connected-apps"
+	uiPageOAuthConsent  = "/oauth/consent"
+	uiPageUsers         = "/admin/users"
+	uiPageServiceTokens = "/admin/service-tokens"
+	uiPageSettings      = "/admin/settings"
+)
+
+func sendSessionRequired(c fiber.Ctx, uiPage string) error {
+	msg := "This endpoint requires a browser session"
+	if uiPage != "" {
+		msg = fmt.Sprintf("This action requires a browser session. Complete it in the Logchef web UI at %s.", uiPage)
+	}
+	return SendErrorWithType(c, fiber.StatusUnauthorized, msg, models.SessionRequiredErrorType)
+}
+
+// requireSession allows only browser-session authentication. Any Authorization
+// header is refused, even an empty one, with 401 session_required, so neither
+// an API token nor an OAuth access token can reach human-only routes.
 func (s *Server) requireSession(c fiber.Ctx) error {
+	return s.requireSessionCheck(c, "")
+}
+
+// requireSessionForPage behaves like requireSession and includes the web UI
+// page path in the 401 session_required message for bearer callers.
+func (s *Server) requireSessionForPage(uiPage string) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		return s.requireSessionCheck(c, uiPage)
+	}
+}
+
+func (s *Server) requireSessionCheck(c fiber.Ctx, uiPage string) error {
 	if _, present := c.GetReqHeaders()[fiber.HeaderAuthorization]; present {
-		return SendErrorWithType(c, fiber.StatusUnauthorized, "This endpoint requires a browser session", models.AuthenticationErrorType)
+		return sendSessionRequired(c, uiPage)
 	}
 	return s.authenticateWithSession(c)
 }
 
-// requireSameOrigin is the CSRF control for session-only routes that change
-// state: the browser Origin must equal the origin of server.browser_url
-// (server.public_url when unset), and a POST body must be JSON.
-func (s *Server) requireSameOrigin(c fiber.Ctx) error {
-	if c.Get(fiber.HeaderOrigin) != s.oauth.BrowserOrigin() {
+// requireBrowserOrigin is the unified CSRF control for session-only routes
+// that mutate state (RFC 0012 S5).
+//
+// Origin check:
+//   - With OAuth enabled, Origin must equal s.oauth.BrowserOrigin()
+//     (server.browser_url, falling back to server.public_url).
+//   - With OAuth off and server.browser_url or server.public_url set, Origin
+//     must equal that canonicalized origin.
+//   - With OAuth off and neither URL set, Origin must be a valid http/https
+//     origin whose host matches the request Host (and http is refused over https).
+//
+// Content-Type check:
+//   - POST, PUT, PATCH requests and any request with a non-empty body must
+//     send Content-Type: application/json (415 otherwise).
+func (s *Server) requireBrowserOrigin(c fiber.Ctx) error {
+	if !s.browserOriginAllowed(c) {
+		if s.log != nil {
+			if expected, configured, _ := s.expectedBrowserOrigin(); configured {
+				s.log.Warn("session request refused: Origin does not match server.browser_url or server.public_url",
+					"path", c.Path(), "origin", c.Get(fiber.HeaderOrigin), "expected", expected)
+			} else {
+				s.log.Warn("session request refused: Origin does not match the request Host; set server.public_url if a proxy rewrites Host",
+					"path", c.Path(), "origin", c.Get(fiber.HeaderOrigin), "host", c.Host())
+			}
+		}
 		return SendErrorWithType(c, fiber.StatusForbidden, "Request origin is not allowed", models.AuthorizationErrorType)
 	}
-	if c.Method() == fiber.MethodPost {
-		mediaType, _, _ := strings.Cut(c.Get(fiber.HeaderContentType), ";")
-		if !strings.EqualFold(strings.TrimSpace(mediaType), fiber.MIMEApplicationJSON) {
-			return SendErrorWithType(c, fiber.StatusUnsupportedMediaType, "Content-Type must be application/json", models.ValidationErrorType)
+	if len(c.Body()) > 0 || c.Method() == fiber.MethodPost || c.Method() == fiber.MethodPut || c.Method() == fiber.MethodPatch {
+		if !requireJSON(c) {
+			return nil
 		}
 	}
 	return c.Next()
+}
+
+func (s *Server) browserOriginAllowed(c fiber.Ctx) bool {
+	origin := c.Get(fiber.HeaderOrigin)
+	if expected, configured, valid := s.expectedBrowserOrigin(); configured {
+		if !valid || origin == "" {
+			return false
+		}
+		return origin == expected
+	}
+
+	originScheme, originHost, ok := parseRequestOrigin(origin)
+	if !ok {
+		return false
+	}
+	if c.Scheme() == "https" && originScheme != "https" {
+		return false
+	}
+	reqHost, ok := canonicalHostForScheme(c.Host(), originScheme)
+	if !ok {
+		return false
+	}
+	return originHost == reqHost
+}
+
+func (s *Server) expectedBrowserOrigin() (origin string, configured, valid bool) {
+	if s.oauth != nil {
+		origin = s.oauth.BrowserOrigin()
+		return origin, true, origin != ""
+	}
+	if s.config == nil {
+		return "", false, false
+	}
+	raw := cmp.Or(s.config.Server.BrowserURL, s.config.Server.PublicURL)
+	if raw == "" {
+		return "", false, false
+	}
+	canonical, ok := canonicalOriginFromURL(raw)
+	return canonical, true, ok
+}
+
+func canonicalOriginFromURL(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Opaque != "" || u.User != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", false
+	}
+	host, ok := canonicalHostForScheme(u.Host, scheme)
+	if !ok {
+		return "", false
+	}
+	return scheme + "://" + host, true
+}
+
+func parseRequestOrigin(raw string) (scheme, host string, ok bool) {
+	if raw == "" || strings.ContainsAny(raw, "?# \t\r\n") {
+		return "", "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" || u.User != nil || u.Path != "" || u.RawPath != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", "", false
+	}
+	scheme = strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", "", false
+	}
+	host, ok = canonicalHostForScheme(u.Host, scheme)
+	if !ok {
+		return "", "", false
+	}
+	return scheme, host, true
+}
+
+func canonicalHostForScheme(rawHost, scheme string) (string, bool) {
+	if rawHost == "" || strings.ContainsAny(rawHost, "/?#@ \t\r\n") {
+		return "", false
+	}
+	u, err := url.Parse(scheme + "://" + rawHost)
+	if err != nil || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", false
+	}
+	hostname := strings.ToLower(u.Hostname())
+	if hostname == "" {
+		return "", false
+	}
+	if strings.Contains(hostname, ":") {
+		hostname = "[" + hostname + "]"
+	}
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		return hostname + ":" + port, true
+	}
+	return hostname, true
 }
 
 // authenticateWithSession handles session-based authentication (existing logic)

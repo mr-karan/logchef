@@ -61,21 +61,6 @@ func requireJSON(c fiber.Ctx) bool {
 	return false
 }
 
-// requireSessionOrigin is the Origin check for session callers of the
-// password routes. The server knows its browser origin only when it runs
-// Logchef OAuth (server.browser_url or server.public_url), so without OAuth
-// the JSON-only body is the CSRF control. Token callers carry no cookie and
-// pass.
-func (s *Server) requireSessionOrigin(c fiber.Ctx) error {
-	if s.oauth == nil || c.Locals("auth_method") != "session" {
-		return c.Next()
-	}
-	if c.Get(fiber.HeaderOrigin) != s.oauth.BrowserOrigin() {
-		return SendErrorWithType(c, fiber.StatusForbidden, "Request origin is not allowed", models.AuthorizationErrorType)
-	}
-	return c.Next()
-}
-
 // validateNewLocalPassword checks a password set through the API. On failure
 // it writes the response and returns false.
 func validateNewLocalPassword(c fiber.Ctx, password string) bool {
@@ -136,7 +121,7 @@ func sendDatabaseBusy(c fiber.Ctx) error {
 // handleSetUserPassword sets or resets a user's local-auth password and ends
 // all of that user's sessions.
 // URL: POST /api/v1/admin/users/:userID/password
-// Requires: an admin browser session, or an admin API token with '*' scope
+// Requires: an admin browser session (requireSession + requireAdmin + requireBrowserOrigin)
 func (s *Server) handleSetUserPassword(c fiber.Ctx) error {
 	if !s.config.Auth.Local.Enabled {
 		return SendErrorWithType(c, fiber.StatusNotFound, msgLocalAuthDisabled, models.NotFoundErrorType)

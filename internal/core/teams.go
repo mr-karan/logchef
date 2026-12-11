@@ -18,6 +18,31 @@ import (
 // Note: Error definitions (ErrUserNotFound, ErrTeamNotFound, etc.)
 // and IsNotFoundError are defined in users.go
 
+// ErrServiceAccountSessionRequired is returned when a non-session caller
+// attempts to change a service account's team membership (RFC 0012 S5).
+var ErrServiceAccountSessionRequired = errors.New("managing service account team membership requires a browser session")
+
+// AuthorizeTeamMemberMutation refuses mutating a service account's team
+// membership from a non-session caller (such as an API token). Browser sessions
+// and trusted system work (provisioning) remain allowed. Missing users pass
+// through so callers preserve their normal 400/404/no-op behavior.
+func AuthorizeTeamMemberMutation(ctx context.Context, db store.StoreOps, p access.Principal, userID models.UserID) error {
+	if p.Method == access.AuthSession || p.Method == access.AuthSystem {
+		return nil
+	}
+	user, err := GetUser(ctx, db, userID)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return nil
+		}
+		return err
+	}
+	if user.AccountType == models.UserAccountTypeService {
+		return ErrServiceAccountSessionRequired
+	}
+	return nil
+}
+
 // --- Team Validation Functions ---
 
 // validateTeamCreation validates parameters for creating a new team.

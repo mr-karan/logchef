@@ -19,6 +19,10 @@ const (
 	// AuthenticationErrorType indicates an authentication error
 	AuthenticationErrorType ErrorType = "AuthenticationError"
 
+	// SessionRequiredErrorType indicates a human-only route or action that
+	// refuses bearer tokens and requires a browser session in the web UI.
+	SessionRequiredErrorType ErrorType = "session_required"
+
 	// AuthorizationErrorType indicates an authorization error
 	AuthorizationErrorType ErrorType = "AuthorizationError"
 

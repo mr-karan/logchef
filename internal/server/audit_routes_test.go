@@ -224,6 +224,11 @@ func (e *auditRouteEnv) do(method, path, body string, cookies ...*http.Cookie) a
 	e.t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	if e.s != nil && e.s.oauth != nil {
+		req.Header.Set("Origin", e.s.oauth.BrowserOrigin())
+	} else {
+		req.Header.Set("Origin", "http://"+req.Host)
+	}
 	for _, c := range cookies {
 		if c != nil {
 			req.AddCookie(c)

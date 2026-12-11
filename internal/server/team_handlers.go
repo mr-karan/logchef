@@ -202,6 +202,10 @@ func (s *Server) handleAddTeamMember(c fiber.Ctx) error {
 		return SendError(c, fiber.StatusBadRequest, "Invalid request body")
 	}
 
+	if !s.authorizeTeamMemberMutation(c, req.UserID) {
+		return nil
+	}
+
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
 	_, _, err = core.AddTeamMember(c.Context(), s.store, s.log, teamID, req.UserID, req.Role, auditTeamMemberAdd(c, w))
 	if err := w.done(err); err != nil {
@@ -246,6 +250,10 @@ func (s *Server) handleUpdateTeamMember(c fiber.Ctx) error {
 		return SendError(c, fiber.StatusBadRequest, "Invalid request body")
 	}
 
+	if !s.authorizeTeamMemberMutation(c, userID) {
+		return nil
+	}
+
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
 	_, _, err = core.UpdateTeamMemberRole(c.Context(), s.store, s.log, teamID, userID, req.Role, func(tx store.StoreOps, before, after *models.TeamMember) error {
 		if before.Role == after.Role {
@@ -285,6 +293,10 @@ func (s *Server) handleRemoveTeamMember(c fiber.Ctx) error {
 	userID, err := core.ParseUserID(memberIDStr)
 	if err != nil {
 		return SendError(c, fiber.StatusBadRequest, "Invalid user ID: "+err.Error())
+	}
+
+	if !s.authorizeTeamMemberMutation(c, userID) {
+		return nil
 	}
 
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
@@ -444,6 +456,25 @@ func (s *Server) handleUnlinkSourceFromTeam(c fiber.Ctx) error {
 		return SendError(c, fiber.StatusInternalServerError, "Failed to remove team source link")
 	}
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Source unlinked from team successfully"})
+}
+
+// authorizeTeamMemberMutation enforces RFC 0012 S5 on /teams/:teamID/members
+// mutations: API-token callers cannot add, modify, or remove service accounts.
+// On refusal or error it writes the response and returns false.
+func (s *Server) authorizeTeamMemberMutation(c fiber.Ctx, targetUserID models.UserID) bool {
+	err := core.AuthorizeTeamMemberMutation(c.Context(), s.store, principalFromLocals(c), targetUserID)
+	if err == nil {
+		return true
+	}
+	if errors.Is(err, core.ErrServiceAccountSessionRequired) {
+		s.sendLoadFailure(c, fiber.StatusForbidden,
+			"Managing service account team membership requires a browser session. Complete it in the Logchef web UI at "+uiPageServiceTokens+".",
+			models.SessionRequiredErrorType)
+		return false
+	}
+	s.log.Error("failed to authorize team member mutation", "error", err, "target_user_id", targetUserID)
+	s.sendLoadFailure(c, fiber.StatusInternalServerError, "Failed to verify target user", models.GeneralErrorType)
+	return false
 }
 
 // auditTeamMemberAdd records a member add, which is a role change when the
