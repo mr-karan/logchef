@@ -9,29 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
-- **Human-only account, token, and settings mutations are now browser-session only.**
-  API tokens (including `*`) can no longer create or revoke personal or
-  service-account API tokens, create/update/delete users or set passwords,
-  create/delete service accounts or change their team memberships (including
-  via `POST`/`PUT`/`DELETE /api/v1/teams/:teamID/members` targeting a service
-  account), or update/delete/test system settings. Bearer callers receive
-  HTTP 401 with `error_type: "session_required"` naming the web UI page (and
-  HTTP 403 `session_required` when targeting a service account on team member
-  routes). All corresponding read endpoints remain accessible via API tokens.
-  The `tokens:write`, `users:write`, and `settings:write` scopes are retired
-  for new API tokens and removed from the UI scope picker; existing tokens
-  carrying them continue working for all their remaining scopes. All
-  session-only mutations now enforce browser `Origin` checks (against
-  `server.browser_url` / `server.public_url`, or the request `Host` when
-  neither is set and OAuth is off) and `Content-Type: application/json` for
-  requests with a body. If a reverse proxy rewrites `Host`, set
-  `server.public_url`. Scripts that mint a token with a session cookie must
-  send an `Origin` header. Declarative TOML provisioning stays as is for teams,
-  sources, and bootstrap admin; service-account token rotation becomes a human
-  step in the web UI (`/admin/service-tokens`).
+- **Account, token, and settings changes require a browser session.** The 14
+  affected API operations cover creating and revoking personal and service-account
+  tokens, creating and deleting service accounts, changing their team memberships,
+  creating, updating and deleting users, setting user passwords, and updating or
+  deleting system settings. Bearer credentials, including `*` API tokens, receive
+  HTTP 401 `session_required`. The shared team-member routes return HTTP 403
+  `session_required` for bearer writes that target a service account. The
+  `tokens:write`, `users:write`, and `settings:write` scopes are retired for new
+  tokens. Existing tokens retain their other permissions, including scoped reads.
 
 ### Upgrade notes
 
+- **Move affected scripts to the web UI.** Rotate service-account tokens in
+  **Admin → Service Tokens**. Session-only writes require a matching browser
+  `Origin` and `Content-Type: application/json` for `POST`, `PUT`, `PATCH`, or
+  requests with a body. Set `server.public_url` if a reverse proxy rewrites
+  `Host`, or `server.browser_url` if the browser uses a different origin.
+  Declarative TOML provisioning remains available for teams, sources, and the
+  bootstrap admin.
 - **Audit writes.** Configuration and access changes now commit with their
   audit events. An audit failure rolls back the change and returns HTTP 503
   without `Retry-After`. Startup also stops if provisioning or admin setup
@@ -68,82 +64,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   because its default effort is not `none` and it may reject temperature.
   Thanks to [@samarthputhraya](https://github.com/samarthputhraya)
   for reporting [#401](https://github.com/mr-karan/logchef/issues/401).
-- **User creation API.** Send `Content-Type: application/json` to
-  `POST /api/v1/admin/users`, including when creating a user without a
-  password. Other content types return HTTP 415.
 
 ### Added
 
-- **CLI output version 2 and deterministic exit codes (opt-in, RFC 0012 P6).**
-  Added an opt-in `--output-version 1|2` global flag (also configurable via
-  `LOGCHEF_OUTPUT_VERSION`; default `1`) tailored for agents and automation.
-  Default v1 output and exit codes stay backward-compatible — bare JSON arrays
-  from `audit list --output json`, alert/silence write JSON
-  (`{"action","id","saved","alert"|"silence"}`), stderr error JSON, first-match
-  team/source and name-first `collections` resolution, and exit code `1` on
-  runtime errors — with four minor v1 differences: `--quiet` now also drops
-  `Warning:`/`note:` lines in `alerts test|backtest|--dry-run`, `explain`,
-  `histogram`, `open`, `advisor --ddl`, `tail` reconnecting lines, and the
-  `"Running saved query:"` line; `alerts get abc` (and other alert subcommands)
-  performs a name lookup (exit `1`) instead of a clap exit `2`; and
-  `saved-queries -S` and `tail -S` now also match VictoriaLogs/Loki base URLs;
-  and a connection dropped mid-stream in `sql --stream` or a CSV export reports
-  `error_type` `network_error` instead of `invalid_input`.
-  Under opt-in `--output-version 2`, the CLI maps failures deterministically to
-  exit codes `0`–`8` (`1` I/O or unclassified error, `3` auth/`session_required`,
-  `4` forbidden/scope/managed resource/`outbound_approval_required`, `5` not
-  found or zero-match name lookup, `6` conflict or ambiguous name with
-  candidate IDs, `7` invalid input, `8` HTTP 408/429/5xx or network/stream
-  error), writes structured error JSON
-  (`{"error":{"status","error_type","message","hint","retryable",...}}`) to
-  stdout on machine-readable `--output` formats with a short human summary on
-  stderr, wraps cursor-paginated lists (`audit list`, now with `--cursor` and
-  `--all`) in `{"items":[...],"next_cursor":...}`, and wraps alert and silence
-  writes in `{"action","dry_run","data","changes","preview"}`. Also added
-  boolean `--id` / `--name` disambiguation flags on positional identifier
-  lookups (`alerts`, `saved-queries`, `collections`, `advisor`) and a stderr
-  deprecation notice on legacy `logchef collections` pointing to
-  `logchef saved-queries`. The new flags require a CLI release newer than
-  `0.5.0`.
-- **Temporary OAuth write grants for CLI and MCP sign-ins (RFC 0012 P3).**
-  Added opt-in, time-limited OAuth step-up write grants, starting with
-  `alerts:write` (inside-only alert rule create, update, and previews).
-  `oauth_grants` stores `write_scopes` and `write_expires_at` (TTL from
-  `auth.oauth.write_grant_ttl`, default `24h`, max `72h`), checked on every
-  request in `AuthenticateAccessToken` alongside the fail-closed
-  `oauth.writes_enabled` and `oauth.allow_dcr_writes` (default `false`) system
-  settings and the `auth.oauth.allow_writes` config floor. The consent screen
-  displays a client identity header with trust badge and redirect origin plus
-  a separate temporary write section with all checkboxes unchecked by default;
-  Connected Apps adds write-only revocation
-  (`DELETE /api/v1/me/connected-apps/:grantID/writes`, audited as
-  `oauth_grant_writes.revoke`). OAuth writes are guarded against attaching
-  outside notification destinations or editing rules attached to them (`403`
-  `outbound_approval_required`), audited with `oauth_api`/`oauth_mcp` and
-  rendered as `"via <client> sign-in"` in the Audit Log UI and
-  `logchef audit list`. The CLI adds `logchef auth --allow-writes alerts`,
-  reports write areas and expiry in `whoami`/`doctor`/`auth --status`, and
-  surfaces `write_grant_expired` errors in text and JSON.
+- **CLI output version 2 and deterministic exit codes.** Opt in with
+  `--output-version 2` or `LOGCHEF_OUTPUT_VERSION=2`. V2 gives fixed exit codes
+  `0`–`8`, structured JSON errors on stdout with a summary on stderr,
+  `{"items","next_cursor"}` for `audit list` (which adds `--cursor` and
+  `--all`), and one `{"action","dry_run","data","changes"}` shape for alert and
+  silence writes. `--id` and `--name` say whether an argument is an ID or a
+  name in `alerts`, `saved-queries`, `collections`, and `advisor`. Default v1
+  output and exit codes stay the same, with four small exceptions: `--quiet`
+  also hides warning and note lines (and `tail` reconnect lines); `alerts get
+  abc` and the other alert subcommands look up a name (exit `1`) instead of
+  failing argument parsing (exit `2`); `saved-queries -S` and `tail -S` also
+  match VictoriaLogs and Loki base URLs; and a connection dropped mid-stream in
+  `sql --stream` or a CSV export reports `error_type` `network_error` instead
+  of `invalid_input`. Needs a CLI release newer than `0.5.0`.
+- **Temporary OAuth write grants for CLI and MCP sign-ins.** Request alert
+  writes with `logchef auth --allow-writes alerts` and opt in on the consent
+  screen. Grants expire after `24h` by default, configurable up to `72h` with
+  `auth.oauth.write_grant_ttl`. Revoke write access in **Connected Apps** while
+  keeping read access. The CLI shows grants and expiry in `whoami`, `doctor`, and
+  `auth --status`. Admins can disable write grants with `auth.oauth.allow_writes`
+  or `oauth.writes_enabled`. Dynamically registered clients also need
+  `oauth.allow_dcr_writes`, which defaults to `false`.
 - **Server-side alert rule previews.** Added `POST /api/v1/alerts/preview` and
-  `PUT /api/v1/alerts/:alertID/preview`, running the full auth, ownership,
-  validation, normalization, and destination checks while saving no rule,
-  destination link, episode change, notification, or audit event, and returning
-  the would-be rule and `group_by_changed`. `GET /api/v1/meta` advertises
-  support under `capabilities.alert_dry_run`.
+  `PUT /api/v1/alerts/:alertID/preview`. Preview a rule after the same validation
+  and permission checks as a save, without saving the rule or sending
+  notifications. `GET /api/v1/meta` advertises `capabilities.alert_dry_run`.
 - **CLI alert rule and silence write commands.** Added `logchef alerts get`,
   `create`, `update`, `delete`, `pause`, `resume`, `resolve`, `history`, and
-  `instances`, plus `logchef silences create`, `update`, and `delete`. Writes
-  (including `--dry-run`) require an API token with `alerts:write` (`--token`
-  or `LOGCHEF_AUTH_TOKEN`); a `logchef auth` sign-in remains read-only. Unknown
-  keys are rejected, `create` and `update` support `--dry-run` via the server's
-  preview endpoints (advertised in `/api/v1/meta`), `create` checks for
-  duplicate names (`--if-not-exists` / `--allow-duplicate`) and creates rules
-  paused by default when `is_active` is omitted, and `delete` requires `--yes`
-  when non-interactive. Ships in the next CLI release.
+  `instances`, plus `logchef silences create`, `update`, and `delete`. API
+  tokens need `alerts:write` for writes and previews and `alerts:read` for
+  rule lookups and test evaluations. An OAuth `alerts:write` grant covers
+  creating and editing rules without outside notification destinations, including
+  `pause`, `resume`, and `--dry-run` for `alerts create` and `alerts update`. Deleting
+  or resolving alerts and writing silences require an API token with
+  `alerts:write` in the CLI. New rules are paused by default when `is_active` is
+  omitted. `create` checks for duplicate names (`--if-not-exists` /
+  `--allow-duplicate`), and non-interactive deletes require `--yes`. Ships in
+  the next CLI release.
 - **CLI JSON errors for every command.** With `--output json` or `jsonl`, any
-  failing command now writes one JSON error object (`message`, `status`,
-  `error_type`) to stderr in place of the `Error:` text and hint. Scripts that
-  matched `Error:` on stderr in JSON mode should read the object instead.
+  command failure in default output version 1 writes a JSON error object
+  (`message`, `status`, `error_type`) to stderr. Scripts that read errors from
+  stderr in JSON mode should parse that object.
 - **Helm standalone preset (no Altinity operator, no Dex).** Added
   `clickhouse.mode: standalone` (single-node StatefulSet + PVC + Service +
   memory-capped ClickHouse 26.8 config and 10-column OTEL schema), optional
@@ -174,8 +139,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Alertmanager](https://logchef.app/features/alerting/#alertmanager).
 - **Local passwords.** With local authentication enabled, admins can set a
   password when adding a user, and set or reset it later from the user list.
-  An admin password write needs a browser session or an admin token with `*`
-  scope; `users:write` is not enough. An admin reset ends all the user's
+  Both password endpoints require a same-origin browser session. API tokens
+  receive HTTP 401 `session_required`. An admin reset ends all the user's
   sessions. Users can change their own password in **Settings → Password**,
   which ends their other sessions. API tokens stay valid, and the bootstrap
   admin's password stays in config. The audit log records password changes
@@ -197,6 +162,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Search the Explorer's **Table Columns** list by name. **Select All**
   applies to the matching columns. Thanks to
   [@zubkovWork](https://github.com/zubkovWork) ([#391](https://github.com/mr-karan/logchef/pull/391)).
+- Search all of your retained query history (up to 200 entries) by query text,
+  source, or language. Expand long queries to read them in full and use the
+  separate **Run query again** button to run an entry.
 - Filter native LogsQL queries from Explorer cells (right-click menu),
   expanded rows (+ and −), and sidebar values (click to include, − to
   exclude). Cell and row filters apply after
@@ -218,11 +186,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **CLI team and source lookup under output version 2.** A team or source name
+  that matches several entries, ignoring case, fails with exit `6` and lists
+  their IDs, including when the lookup is served from the local cache. Output
+  version 1 still picks the first match.
+- The legacy `logchef collections` command prints a deprecation notice to
+  stderr. Use `logchef saved-queries` for saved queries.
 - Only owners and editors can add queries to shared collections and remove
   pins or managed links. Members can no longer add queries or remove pins;
-  they can read and run queries. Query creators and global admins can still
-  remove a managed link from any collection role. Removing the link keeps the
-  saved query.
+  they can read and run queries. Query creators and global admins acting
+  through a browser session or API token can remove a managed link from any
+  collection role. Removing the link keeps the saved query.
 - Postgres 18 is supported as a metadata database: CI runs the
   Postgres-backed tests on Postgres 17 and 18.
 - The Library's **Links that lost delegation** report is now **Pins in
@@ -262,8 +236,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inactive even when you set a password.
 - CSV exports write an empty cell for a null timestamp and use RFC 3339
   for non-null timestamps from nullable columns.
-- Query creators and global admins can delete a saved query from the
-  Library or Explorer. Deleting it in Explorer keeps the editor text.
+- Query creators and global admins using a browser session can delete a saved
+  query from the Library or Explorer. Deleting it in Explorer keeps the editor
+  text.
 - Fixed older SQLite and Postgres schema rollbacks. SQLite now refuses to
   roll back the multi-backend source migration while VictoriaLogs or Loki
   sources exist, and the legacy query type rollback preserves saved query
@@ -271,14 +246,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Delegated credentials (OAuth sign-ins, Ask Chef, and scheduled reports) no
-  longer inherit global-admin bypass on edit, ownership, or destination checks,
-  and mutating `/api/v1` routes under OAuth are gated through an explicit
-  per-action allowlist that fails closed with HTTP 403. Sessions and API tokens
-  behave as before, with one exception. A global admin can no longer save a
-  dashboard report on a dashboard outside their teams. Such a report already
-  failed every run with `no_access`, because a report runs as its owner
-  without admin bypass.
+- Delegated actions from OAuth sign-ins, Ask Chef, and scheduled reports now
+  follow the user's team and ownership permissions even for global admins.
+  OAuth writes require permission for the individual action as well as the right
+  scope. Global admins can save dashboard reports only for dashboards in their
+  teams, matching the permissions used when the reports run.
 - A failed Alertmanager delivery no longer keeps the Alertmanager's response
   body in the server log or the rule's delivery history, for any destination.
   The error names each failed host with its HTTP status or request error. To
