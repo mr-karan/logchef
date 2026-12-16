@@ -10,7 +10,8 @@ pub use reports::*;
 
 use crate::auth::{self, API_TOKENS_PAGE, SavedCredential};
 use crate::error::{
-    Error, INSUFFICIENT_SCOPE, OUTBOUND_APPROVAL_REQUIRED, Result, WRITE_GRANT_EXPIRED,
+    APPROVAL_REQUIRED, Error, INSUFFICIENT_SCOPE, OUTBOUND_APPROVAL_REQUIRED, Result,
+    WRITE_GRANT_EXPIRED,
 };
 use reqwest::Client as HttpClient;
 use reqwest::header::{
@@ -221,10 +222,12 @@ impl Client {
         if let Ok(api_error) = serde_json::from_str::<ApiErrorResponse>(&body)
             && api_error.status == "error"
         {
-            return Err(Error::api_with_type(
+            return Err(Error::api_detailed(
                 Some(status_code),
                 api_error.message,
                 api_error.error_type,
+                api_error.approval_id,
+                api_error.approval_url,
             ));
         }
 
@@ -248,17 +251,31 @@ impl Client {
         if status == 403
             && matches!(
                 api_error.error_type.as_deref(),
-                Some(WRITE_GRANT_EXPIRED) | Some(OUTBOUND_APPROVAL_REQUIRED)
+                Some(WRITE_GRANT_EXPIRED)
+                    | Some(OUTBOUND_APPROVAL_REQUIRED)
+                    | Some(APPROVAL_REQUIRED)
             )
         {
-            return Error::api_with_type(Some(status), api_error.message, api_error.error_type);
+            return Error::api_detailed(
+                Some(status),
+                api_error.message,
+                api_error.error_type,
+                api_error.approval_id,
+                api_error.approval_url,
+            );
         }
         if status == 403
             && let Some(scope) = denied_scope(challenge.as_deref(), &api_error.message)
         {
             return self.scope_error(scope, api_error).await;
         }
-        Error::api_with_type(Some(status), api_error.message, api_error.error_type)
+        Error::api_detailed(
+            Some(status),
+            api_error.message,
+            api_error.error_type,
+            api_error.approval_id,
+            api_error.approval_url,
+        )
     }
 
     /// A saved OAuth sign-in keeps the scopes it was granted across refreshes,
@@ -625,23 +642,57 @@ impl Client {
         filter: &AuditEventFilter,
         limit: usize,
     ) -> Result<Vec<AuditEvent>> {
+        Ok(self
+            .list_audit_events_paged(filter, limit, None, false)
+            .await?
+            .items)
+    }
+
+    /// Lists audit events with cursor pagination metadata. When `all` is true,
+    /// follows every page until `next_cursor` is empty and returns
+    /// `next_cursor: None`. Otherwise fetches up to `limit` events starting at
+    /// `cursor` and returns the server's `next_cursor` (`None` on the last page).
+    pub async fn list_audit_events_paged(
+        &self,
+        filter: &AuditEventFilter,
+        limit: usize,
+        cursor: Option<&str>,
+        all: bool,
+    ) -> Result<AuditEventsResult> {
         let mut events = Vec::new();
-        let mut cursor = String::new();
-        while events.len() < limit {
-            let page_size = (limit - events.len()).min(AUDIT_PAGE_MAX);
+        let mut current_cursor = cursor.unwrap_or_default().to_owned();
+        let mut next_cursor: Option<String> = None;
+        let mut seen_cursors = std::collections::HashSet::new();
+        if !current_cursor.is_empty() {
+            seen_cursors.insert(current_cursor.clone());
+        }
+        while all || events.len() < limit {
+            let page_size = if all {
+                AUDIT_PAGE_MAX
+            } else {
+                (limit - events.len()).min(AUDIT_PAGE_MAX)
+            };
             let path = format!(
                 "/api/v1/admin/audit-events?{}",
-                audit_query(filter, page_size, &cursor)
+                audit_query(filter, page_size, &current_cursor)
             );
             let response: ApiResponse<AuditEventsPage> = self.get(&path).await?;
             events.extend(response.data.events);
-            if response.data.next_cursor.is_empty() {
+            let next = response.data.next_cursor;
+            if next.is_empty() || next == current_cursor || !seen_cursors.insert(next.clone()) {
+                next_cursor = None;
                 break;
             }
-            cursor = response.data.next_cursor;
+            next_cursor = Some(next.clone());
+            current_cursor = next;
         }
-        events.truncate(limit);
-        Ok(events)
+        if !all {
+            events.truncate(limit);
+        }
+        Ok(AuditEventsResult {
+            items: events,
+            next_cursor,
+        })
     }
 
     /// Fetches the caller's recent query history, newest first. The server
@@ -995,6 +1046,7 @@ mod tests {
                 status,
                 message,
                 error_type,
+                ..
             }) => {
                 assert_eq!(status, Some(200));
                 assert_eq!(message, "backend query failed");
@@ -1044,6 +1096,7 @@ mod tests {
                 status,
                 message,
                 error_type,
+                ..
             }) => {
                 assert_eq!(status, Some(200));
                 assert_eq!(message, "stream interrupted");
@@ -1052,6 +1105,114 @@ mod tests {
             other => panic!("expected API error, got {other:?}"),
         }
 
+        server.join().expect("join test server");
+    }
+
+    #[tokio::test]
+    async fn list_audit_events_paged_returns_next_cursor_and_supports_cursor_and_all() {
+        let (server_url, server) = serve_each(vec![
+            audit_page(0..2, "c1"),
+            audit_page(2..4, "c2"),
+            audit_page(4..5, ""),
+        ]);
+        let client = Client::new(&server_url, 5).expect("create client");
+
+        let page1 = client
+            .list_audit_events_paged(&AuditEventFilter::default(), 2, None, false)
+            .await
+            .expect("page 1");
+        assert_eq!(page1.items.len(), 2);
+        assert_eq!(page1.next_cursor.as_deref(), Some("c1"));
+
+        let rest = client
+            .list_audit_events_paged(
+                &AuditEventFilter::default(),
+                100,
+                page1.next_cursor.as_deref(),
+                true,
+            )
+            .await
+            .expect("remaining pages");
+        assert_eq!(rest.items.len(), 3);
+        assert_eq!(rest.next_cursor, None);
+
+        let lines = server.join().expect("join test server");
+        assert_eq!(
+            lines,
+            [
+                "GET /api/v1/admin/audit-events?limit=2 HTTP/1.1",
+                "GET /api/v1/admin/audit-events?limit=500&cursor=c1 HTTP/1.1",
+                "GET /api/v1/admin/audit-events?limit=500&cursor=c2 HTTP/1.1",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn list_audit_events_paged_breaks_on_stuck_cursor() {
+        let (server_url, server) =
+            serve_each(vec![audit_page(0..2, "stuck"), audit_page(2..3, "stuck")]);
+        let client = Client::new(&server_url, 5).expect("create client");
+
+        let res = client
+            .list_audit_events_paged(&AuditEventFilter::default(), 100, None, true)
+            .await
+            .expect("stuck cursor terminates");
+        assert_eq!(res.items.len(), 3);
+        assert_eq!(res.next_cursor, None);
+
+        let lines = server.join().expect("join test server");
+        assert_eq!(
+            lines,
+            [
+                "GET /api/v1/admin/audit-events?limit=500 HTTP/1.1",
+                "GET /api/v1/admin/audit-events?limit=500&cursor=stuck HTTP/1.1",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn error_from_preserves_approval_id_and_url() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let address = listener.local_addr().expect("read test server address");
+        let body = r#"{"status":"error","error_type":"approval_required","message":"Approval needed","approval_id":"9f2c","approval_url":"https://logs.example.com/approvals/9f2c"}"#;
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept test request");
+            let mut request = [0_u8; 4096];
+            let _ = stream.read(&mut request).expect("read test request");
+            let response = format!(
+                "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write test response");
+        });
+
+        let client = Client::new(&format!("http://{address}"), 5).expect("create client");
+        let err = client
+            .get::<ApiResponse<serde_json::Value>>("/test")
+            .await
+            .unwrap_err();
+        match err {
+            Error::Api {
+                status,
+                message,
+                error_type,
+                approval_id,
+                approval_url,
+            } => {
+                assert_eq!(status, Some(403));
+                assert_eq!(message, "Approval needed");
+                assert_eq!(error_type.as_deref(), Some("approval_required"));
+                assert_eq!(approval_id.as_deref(), Some("9f2c"));
+                assert_eq!(
+                    approval_url.as_deref(),
+                    Some("https://logs.example.com/approvals/9f2c")
+                );
+            }
+            other => panic!("expected Api error, got {other:?}"),
+        }
         server.join().expect("join test server");
     }
 }

@@ -5,7 +5,7 @@ use logchef_core::Config;
 use logchef_core::api::{Column, FieldValueInfo, FieldValuesQuery};
 use logchef_core::cache::Cache;
 
-use crate::cli::GlobalArgs;
+use crate::cli::{GlobalArgs, OutputVersion};
 use crate::commands::{parse_lookback, resolve_source, resolve_team};
 use crate::session;
 use crate::ui;
@@ -65,8 +65,9 @@ pub async fn run(args: FieldsArgs, global: GlobalArgs) -> Result<()> {
         .clone()
         .or_else(|| ctx.defaults.source_with_env());
 
-    let team_id = resolve_team(client, &mut cache, team).await?;
-    let source_id = resolve_source(client, &mut cache, team_id, source).await?;
+    let team_id = resolve_team(client, &mut cache, team, global.output_version).await?;
+    let source_id =
+        resolve_source(client, &mut cache, team_id, source, global.output_version).await?;
 
     let columns = client
         .get_schema(team_id, source_id)
@@ -74,16 +75,25 @@ pub async fn run(args: FieldsArgs, global: GlobalArgs) -> Result<()> {
         .context("Failed to get schema")?;
 
     match &args.field {
-        None => list_fields(&columns, &args.output),
+        None => list_fields(&columns, &args.output, global.output_version),
         Some(field) => enumerate_values(client, team_id, source_id, field, &columns, &args, ctx)
             .await
             .with_context(|| format!("Failed to get values for field '{}'", field)),
     }
 }
 
-fn list_fields(columns: &[Column], output: &OutputFormat) -> Result<()> {
+fn list_fields(
+    columns: &[Column],
+    output: &OutputFormat,
+    output_version: OutputVersion,
+) -> Result<()> {
     if columns.is_empty() {
-        println!("No fields found for this source.");
+        ui::print_empty_list(
+            output_version,
+            matches!(output, OutputFormat::Json),
+            matches!(output, OutputFormat::Jsonl),
+            "No fields found for this source.",
+        );
         return Ok(());
     }
 

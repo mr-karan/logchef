@@ -35,6 +35,54 @@ Set a default team and source once (`logchef config set team …` /
 New here? Run `logchef doctor` to check your setup, or `logchef skills get core`
 for the full usage guide.";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum OutputVersion {
+    #[default]
+    #[value(name = "1")]
+    V1,
+    #[value(name = "2")]
+    V2,
+}
+
+impl OutputVersion {
+    pub fn is_v2(self) -> bool {
+        matches!(self, Self::V2)
+    }
+}
+
+/// Parses `--output-version` / `LOGCHEF_OUTPUT_VERSION`, treating an empty
+/// string (such as `LOGCHEF_OUTPUT_VERSION=`) as unset (`1`) rather than a
+/// usage error.
+#[derive(Clone)]
+struct OutputVersionParser;
+
+impl clap::builder::TypedValueParser for OutputVersionParser {
+    type Value = OutputVersion;
+
+    fn parse_ref(
+        &self,
+        cmd: &clap::Command,
+        arg: Option<&clap::Arg>,
+        value: &std::ffi::OsStr,
+    ) -> std::result::Result<Self::Value, clap::Error> {
+        match value.to_str() {
+            Some("" | "1") => Ok(OutputVersion::V1),
+            Some("2") => Ok(OutputVersion::V2),
+            _ => clap::builder::EnumValueParser::<OutputVersion>::new().parse_ref(cmd, arg, value),
+        }
+    }
+
+    fn possible_values(
+        &self,
+    ) -> Option<Box<dyn Iterator<Item = clap::builder::PossibleValue> + '_>> {
+        Some(Box::new(
+            <OutputVersion as clap::ValueEnum>::value_variants()
+                .iter()
+                .filter_map(clap::ValueEnum::to_possible_value),
+        ))
+    }
+}
+
 #[derive(Parser)]
 #[command(name = "logchef")]
 #[command(author, version, about = "Logchef CLI - search logs from your terminal", long_about = LONG_ABOUT)]
@@ -74,9 +122,19 @@ pub struct Cli {
         long,
         short,
         global = true,
-        help = "Suppress stderr stats, highlighting, and spinners (data still goes to stdout)"
+        help = "Suppress stderr stats, notices, highlighting, and spinners (data still goes to stdout)"
     )]
     pub quiet: bool,
+
+    #[arg(
+        long = "output-version",
+        env = "LOGCHEF_OUTPUT_VERSION",
+        global = true,
+        default_value = "1",
+        value_parser = OutputVersionParser,
+        help = "Output contract version: 1 (default legacy) or 2 (structured stdout errors, envelopes, exit codes 0-8)"
+    )]
+    pub output_version: OutputVersion,
 }
 
 #[derive(Subcommand)]
@@ -181,6 +239,7 @@ pub struct GlobalArgs {
     pub server: Option<String>,
     pub token: Option<String>,
     pub quiet: bool,
+    pub output_version: OutputVersion,
 }
 
 impl Cli {
@@ -205,6 +264,7 @@ impl Cli {
             server: self.server,
             token: self.token,
             quiet: self.quiet,
+            output_version: self.output_version,
         };
 
         let result = match self.command {
@@ -238,9 +298,10 @@ impl Cli {
             Some(Commands::Skills(args)) => skills::run(args).await,
             Some(Commands::Completions(args)) => completions::run(args).await,
             None => {
-                let show_banner = logchef_core::Config::load()
-                    .map(|c| c.show_banner)
-                    .unwrap_or(true);
+                let show_banner = !quiet
+                    && logchef_core::Config::load()
+                        .map(|c| c.show_banner)
+                        .unwrap_or(true);
                 crate::banner::print_banner(show_banner);
                 let mut cmd = Cli::command();
                 cmd.print_help()?;
@@ -715,5 +776,22 @@ mod tests {
             "saved-queries create"
         ));
         assert!(!skill_documents_command(CORE_SKILL_MD, "sql --nonexistent"));
+    }
+
+    #[test]
+    fn output_version_defaults_to_v1_and_accepts_v1_or_v2() {
+        let default_cli = Cli::try_parse_from(["logchef", "teams"]).unwrap();
+        assert_eq!(default_cli.output_version, OutputVersion::V1);
+
+        let v1_cli = Cli::try_parse_from(["logchef", "--output-version", "1", "teams"]).unwrap();
+        assert_eq!(v1_cli.output_version, OutputVersion::V1);
+
+        let v2_cli = Cli::try_parse_from(["logchef", "teams", "--output-version", "2"]).unwrap();
+        assert_eq!(v2_cli.output_version, OutputVersion::V2);
+
+        let empty_cli = Cli::try_parse_from(["logchef", "--output-version", "", "teams"]).unwrap();
+        assert_eq!(empty_cli.output_version, OutputVersion::V1);
+
+        assert!(Cli::try_parse_from(["logchef", "--output-version", "3", "teams"]).is_err());
     }
 }

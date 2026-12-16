@@ -1,12 +1,16 @@
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use clap::Args;
 use logchef_core::Config;
 use logchef_core::api::{Client, SchemaAdvice, SchemaFinding};
 use logchef_core::auth::API_TOKENS_PAGE;
-use logchef_core::cache::{Identifier, parse_identifier};
+use logchef_core::cache::{
+    Identifier, IdentifierMode, parse_identifier_with_mode, resolve_unique_name,
+};
 
 use crate::cli::GlobalArgs;
+use crate::commands::IdentifierFlags;
 use crate::session;
+use crate::ui;
 
 #[derive(Args)]
 #[command(after_help = format!("EXAMPLES:
@@ -27,6 +31,9 @@ pub struct AdvisorArgs {
     /// Source ID, name or table (database.table). Names are looked up among
     /// all sources.
     source: String,
+
+    #[command(flatten)]
+    identifier: IdentifierFlags,
 
     /// Analyze the source before printing the report. It reads ClickHouse
     /// system tables and a small sample, within budgets.
@@ -69,7 +76,7 @@ pub async fn run(args: AdvisorArgs, global: GlobalArgs) -> Result<()> {
     })?;
     let client = &s.client;
 
-    let source_id = resolve(client, &args.source)
+    let source_id = resolve(client, &args.source, args.identifier.mode())
         .await
         .map_err(explain_forbidden)?;
     let raw = if args.refresh {
@@ -89,7 +96,7 @@ pub async fn run(args: AdvisorArgs, global: GlobalArgs) -> Result<()> {
         serde_json::from_value(raw).context("Failed to read the schema advisor response")?;
     if args.ddl {
         print!("{}", render_ddl(&advice));
-        if advice.report.is_none() {
+        if advice.report.is_none() && !global.quiet {
             eprintln!("{}", no_report(source_id));
         }
     } else {
@@ -99,8 +106,8 @@ pub async fn run(args: AdvisorArgs, global: GlobalArgs) -> Result<()> {
 }
 
 /// Resolves a source ID, or a name or table among all sources.
-async fn resolve(client: &Client, source: &str) -> logchef_core::Result<i64> {
-    let name = match parse_identifier(source) {
+async fn resolve(client: &Client, source: &str, mode: IdentifierMode) -> logchef_core::Result<i64> {
+    let name = match parse_identifier_with_mode(source, mode)? {
         Identifier::Id(id) => return Ok(id),
         Identifier::Name(name) => name,
     };
@@ -118,20 +125,12 @@ async fn resolve(client: &Client, source: &str) -> logchef_core::Result<i64> {
             })
             .collect();
     }
-    match matches.as_slice() {
-        [one] => Ok(one.id),
-        [] => Err(logchef_core::Error::other(format!(
+    if matches.is_empty() {
+        return Err(logchef_core::Error::not_found(format!(
             "No source is named '{name}'. Pass a source ID; global admins see every source on the Sources page."
-        ))),
-        many => Err(logchef_core::Error::other(format!(
-            "'{name}' names {} sources (IDs {}). Pass one ID.",
-            many.len(),
-            many.iter()
-                .map(|s| s.id.to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))),
+        )));
     }
+    resolve_unique_name("Source", &name, &matches, |s| s.id, |s| s.name.clone())
 }
 
 /// The server refuses the advisor with a 403 to anyone but a global admin,
@@ -144,18 +143,26 @@ fn explain_forbidden(err: logchef_core::Error) -> anyhow::Error {
         logchef_core::Error::Api {
             status: Some(403),
             message,
+            error_type,
             ..
-        } => anyhow!(
-            "The server refused the schema advisor{}\n\
-             It needs a global admin's API token with the sources:read scope (or *). \
-             A `logchef auth` sign-in cannot reach admin routes. Create one under {API_TOKENS_PAGE}, \
-             then pass it with --token or LOGCHEF_AUTH_TOKEN.",
-            // A missing scope's message says what the advice below says.
-            if scope_denied {
-                ".".to_owned()
-            } else {
-                format!(": {message}")
-            }
+        } => anyhow::Error::new(
+            ui::PlainApiError::new(
+                Some(403),
+                format!(
+                    "The server refused the schema advisor{}\n\
+                     It needs a global admin's API token with the sources:read scope (or *). \
+                     A `logchef auth` sign-in cannot reach admin routes. Create one under {API_TOKENS_PAGE}, \
+                     then pass it with --token or LOGCHEF_AUTH_TOKEN.",
+                    // A missing scope's message says what the advice below says.
+                    if scope_denied {
+                        ".".to_owned()
+                    } else {
+                        format!(": {message}")
+                    }
+                ),
+                error_type,
+            )
+            .preserve_v1_as_local(),
         ),
         other => anyhow::Error::new(other).context("Failed to read the schema advisor report"),
     }

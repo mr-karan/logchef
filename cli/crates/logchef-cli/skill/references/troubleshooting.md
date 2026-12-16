@@ -7,7 +7,9 @@
 | `No context configured` / `No current context` | Not logged in. `logchef auth --server <url>`. |
 | `Team not specified` | Pass `-t <team>` or `logchef config set team <name|id>`. |
 | `Source not specified` | Pass `-S <source>` or `logchef config set source <name|id>`. |
-| `Team '…' not found` / `Source '…' not found` | Wrong name/id. List with `logchef teams` / `logchef sources -t <team>`. Source accepts name, id, or `database.table`. |
+| `Team '…' not found` / `Source '…' not found` | Wrong name/id (exits `5` under `--output-version 2`). List with `logchef teams` / `logchef sources -t <team>`. Source accepts name, id, or `database.table`. |
+| `<Resource> name '…' is ambiguous` | More than one object matched the name (exits `6` under `--output-version 2`, with `candidates` in JSON). Re-run with one of the listed numeric IDs. |
+| Object named all digits (e.g. `"404"`) resolved as an ID | Pass the boolean `--name` flag alongside the positional argument (for example `logchef alerts get 404 --name`) on identifier lookups (`alerts`, `saved-queries`, `collections`, `advisor`) to force name lookup instead of numeric ID parsing. |
 | `--from requires --to` (or vice-versa) | Absolute time needs **both** flags. |
 | `invalid time format` | Use `'YYYY-MM-DD HH:MM:SS'` — a space, no `T`, no `Z`. |
 | `Invalid timezone: 'IST'` | Use an IANA zone name: `logchef config set timezone Asia/Kolkata`. `doctor` warns when a hand-edited config holds an invalid zone. |

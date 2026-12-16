@@ -954,7 +954,11 @@ The `audit list` command filters [audit events](/operations/audit-log/#from-the-
 ```bash
 logchef audit list --action query.run --since 24h
 logchef audit list --target source:7 --output jsonl
+logchef audit list --limit 50 --cursor "<next_cursor>" --output-version 2 --output json
+logchef audit list --since 24h --all --output json
 ```
+
+Pass `--cursor` to resume from a previous page's `next_cursor`, or `--all` to walk every page. Under default `--output-version 1`, `--output json` prints a bare JSON array; under `--output-version 2`, it prints `{"items": [...], "next_cursor": "..." | null}`.
 
 ### Advisor
 
@@ -990,6 +994,8 @@ logchef saved-queries "https://logs.example.com/logs/explore?team=8&source=11&id
 | `--var` | `-V` | Set variable value (`name=value`); repeat for multiselect variables to select multiple values | |
 | `--show-sql` | | Print the template and resolved variables with types, values, and origins; translate LogchefQL on the server without running it | `false` |
 | `--output` | | Output format (`text`, `json`, `jsonl`, `json-flat`, `table`, `msg`) | `text` |
+| `--id` | | Force numeric ID parsing for the positional saved query identifier | `false` |
+| `--name` | | Force name lookup for the positional saved query identifier (useful for numeric names such as `"404"`) | `false` |
 | `--no-highlight` | | Disable syntax highlighting | `false` |
 | `--no-timestamp` | | Hide timestamp from text output | `false` |
 
@@ -1027,6 +1033,8 @@ For LogchefQL it also prints the translated query (SQL for ClickHouse, LogsQL fo
 
 ### Collections
 
+> **Deprecated:** `logchef collections` is a legacy alias for `logchef saved-queries` and prints a deprecation notice on stderr (silenced by `--quiet`). Prefer `logchef saved-queries` in scripts and new workflows.
+
 The `collections` command lets you list and run saved collections (saved queries) from the Logchef web UI.
 
 ```bash
@@ -1049,6 +1057,8 @@ logchef collections "Error Dashboard" --team "production" --source "nginx-logs"
 | `--limit` | `-l` | Override maximum number of results | (from collection) |
 | `--var` | | Set variable value (`name=value`); repeat for multiselect variables to select multiple values | |
 | `--output` | | Output format (`text`, `json`, `jsonl`, `json-flat`, `table`, `msg`) | `text` |
+| `--id` | | Force numeric ID parsing for the positional saved query identifier | `false` |
+| `--name` | | Force name lookup for the positional saved query identifier (useful for numeric names such as `"404"`) | `false` |
 | `--no-highlight` | | Disable syntax highlighting | `false` |
 | `--no-timestamp` | | Hide timestamp from text output | `false` |
 
@@ -1518,6 +1528,72 @@ logchef query "" | grep "error"
 # Output: [matching lines only, no stats]
 ```
 
+### Output Version 2 (Agent Contract)
+
+> Requires a CLI release newer than `0.5.0`. Output version `1` remains the default so existing scripts keep backward-compatible output and exit codes.
+
+Opt in per invocation with `--output-version 2` (recommended when you want older CLIs to fail loudly instead of silently ignoring an env var) or across a shell/agent session with `LOGCHEF_OUTPUT_VERSION=2` (an empty `LOGCHEF_OUTPUT_VERSION=` is treated as unset / `1`). Output version `2` provides a stable machine-readable contract for agents and automation:
+
+- **Stream discipline:** stdout carries only command data (or the v2 JSON error object when a machine-readable `--output` format fails). Spinners, stats, hints, deprecation notices, and update checks go to stderr and are silenced by `--quiet`.
+- **Structured error JSON on stdout** (when `--output json`, `jsonl`, `json-flat`, `csv`, or `msg` fails; preceded by a newline if partial streamed output did not end in one so the error sits on its own parseable line):
+
+```json
+{
+  "error": {
+    "status": 403,
+    "error_type": "outbound_approval_required",
+    "message": "Attaching an outside notification destination is not allowed for OAuth sign-ins.",
+    "hint": "this alert sends to an outside destination and requires a browser session in the web UI or an API token",
+    "retryable": false
+  }
+}
+```
+
+  A short human summary (`Error: ...`) is still written to stderr. Ambiguous name lookups include `"candidates": [{"id": 12, "name": "..."}, ...]`.
+
+- **Paged list envelope** (`--output json` on cursor-paginated commands such as `audit list`):
+
+```json
+{
+  "items": [ ... ],
+  "next_cursor": "opaque-cursor-or-null"
+}
+```
+
+  Under default v1, `audit list --output json` stays a bare JSON array.
+
+- **Uniform write envelope** (`--output json` on `alerts create|update|pause|resume|delete|resolve` and `silences create|update|delete`):
+
+```json
+{
+  "action": "updated",
+  "dry_run": false,
+  "data": { ... },
+  "changes": { "threshold_value": { "from": 10, "to": 25 } },
+  "preview": { ... }
+}
+```
+
+  `action` is `created`, `updated` (including `alerts resolve`), `unchanged` (`alerts create --if-not-exists`, no-op `pause`/`resume`, or an update/dry-run with an empty diff), or `deleted`. `data` is always the resource object (alert or silence) for both real writes and dry runs, with preview-only metadata such as `group_by_changed` included as fields on `data`. `changes` lists modified writable fields on updates and update dry runs and is omitted when nothing changed. `preview` holds the live test evaluation result returned by `alerts create|update --dry-run` (omitted when test evaluation was skipped or on non-dry-run writes). Under default v1, `alerts` and `silences` keep their `{"action","id","saved","alert"|"silence"}` shape.
+
+- **Identifier disambiguation (`--id` / `--name`):** positional ID-or-name lookups (`alerts get|update|delete|pause|resume|resolve|history|instances`, `saved-queries`, `collections`, `advisor`) parse all-digit values as IDs under v2 (legacy `collections` keeps name-first lookup under v1 unless `--id`/`--name` or `--output-version 2` is passed). Pass the boolean flag `--name` (for example `logchef alerts get 404 --name`) to force name lookup for numeric names, or `--id` (for example `logchef alerts get 42 --id`) to force numeric ID parsing. Zero matches exit `5` under v2; multiple matches exit `6` and list candidate IDs.
+
+#### Exit Codes (`--output-version 2`)
+
+| Exit code | Meaning | HTTP statuses / `error_type` / local causes |
+| :--- | :--- | :--- |
+| `0` | Success | Command succeeded |
+| `1` | Unexpected error | Local I/O error, unreadable response, unclassified failure |
+| `2` | Usage error | Argument parsing, unknown flags, conflicting flags (`clap`) |
+| `3` | Auth error | HTTP `401`, missing/expired/revoked credentials, `session_required` |
+| `4` | Forbidden / policy | HTTP `403`, missing scope (`insufficient_scope`), expired OAuth write grant (`write_grant_expired`), `approval_required`, `outbound_approval_required`, `ManagedResourceError` |
+| `5` | Not found | HTTP `404`, or a name lookup matched zero objects |
+| `6` | Conflict / ambiguous | HTTP `409`, `412`, `428`, `revision_mismatch`, `idempotency_conflict`, `idempotency_in_progress`, or a name lookup matched multiple objects |
+| `7` | Invalid input | HTTP `400`, `422`, `413`, `415`, invalid local JSON/schema/query input, invalid `--id` value |
+| `8` | Transient / retryable | HTTP `408`, `429`, `5xx`, `too_many_pending_approvals`, network timeout, connection, or stream error — retry reads; for writes, re-list or check before retrying |
+
+Under default `--output-version 1`, all runtime errors exit `1` (and `clap` usage errors exit `2`).
+
 ## Global Options
 
 The following options can be used with any command:
@@ -1527,9 +1603,10 @@ The following options can be used with any command:
 | `--context` / `-c` | `LOGCHEF_CONTEXT` | Use a specific context |
 | `--server` | `LOGCHEF_SERVER_URL` | Override server URL (ephemeral) |
 | `--token` | `LOGCHEF_AUTH_TOKEN` | Override API token |
+| `--output-version` | `LOGCHEF_OUTPUT_VERSION` | Output contract version (`1` default, `2` opt-in for agents; CLI newer than `0.5.0`) |
 | | `LOGCHEF_DEFAULT_TEAM` | Default team when `--team` is omitted |
 | | `LOGCHEF_DEFAULT_SOURCE` | Default source when `--source` is omitted |
-| `--quiet` / `-q` | | Suppress stats, highlighting, and spinners (data still goes to stdout) |
+| `--quiet` / `-q` | | Suppress stats, highlighting, notices, and spinners (data still goes to stdout) |
 | `--debug` / `-d` | | Enable detailed debug output |
 
 `--quiet` is the flag to reach for in scripts and agents: it strips the stderr stats line, ANSI highlighting, and progress spinners, leaving just the data on stdout. Pair it with `--output jsonl` for clean, parseable output:
@@ -1555,6 +1632,8 @@ logchef query 'level="error"' --team "production" --source "app-logs"
 # Optional defaults for stateless automation
 export LOGCHEF_DEFAULT_TEAM="production"
 export LOGCHEF_DEFAULT_SOURCE="app-logs"
+# Opt into output version 2 (uniform JSON envelopes + exit codes 0-8; CLI > 0.5.0)
+export LOGCHEF_OUTPUT_VERSION="2"
 logchef query 'level="error"'
 ```
 

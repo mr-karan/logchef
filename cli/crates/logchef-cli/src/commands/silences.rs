@@ -1,11 +1,13 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use logchef_core::Config;
 use logchef_core::api::AlertSilence;
 use logchef_core::cache::Cache;
 
-use crate::cli::GlobalArgs;
-use crate::commands::{confirm_delete, read_json_object, resolve_source_id};
+use crate::cli::{GlobalArgs, OutputVersion};
+use crate::commands::{
+    changes_to_json, confirm_delete, diff_json_fields, read_json_object, resolve_source_id,
+};
 use crate::session;
 use crate::ui;
 
@@ -153,13 +155,14 @@ async fn list(args: ListArgs, global: GlobalArgs) -> Result<()> {
         .source
         .or_else(|| s.ctx.defaults.source_with_env())
         .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Source not specified. Use --source or set defaults.source. List sources with 'logchef sources --team <team>'."
+            logchef_core::Error::invalid_input(
+                "Source not specified. Use --source or set defaults.source. List sources with 'logchef sources --team <team>'.",
             )
         })?;
     let team = args.scope.team.or_else(|| s.ctx.defaults.team_with_env());
     let mut cache = Cache::new(&s.ctx.server_url);
-    let source_id = resolve_source_id(&s.client, &mut cache, team, source).await?;
+    let source_id =
+        resolve_source_id(&s.client, &mut cache, team, source, global.output_version).await?;
     let silences = s
         .client
         .list_silences(source_id)
@@ -177,7 +180,7 @@ async fn create(args: CreateArgs, global: GlobalArgs) -> Result<()> {
     let s = session::authed(&config, &global)?;
     let raw = read_json_object(&args.file, "POST /api/v1/alert-silences")?;
     let mut request = prepare_silence_body(raw, &args.file, false)?;
-    fill_source_id(&mut request, &args.scope, &s, true).await?;
+    fill_source_id(&mut request, &args.scope, &s, true, global.output_version).await?;
 
     let created = s
         .client
@@ -187,15 +190,11 @@ async fn create(args: CreateArgs, global: GlobalArgs) -> Result<()> {
     let parsed = created.parse()?;
     match args.output {
         OutputFormat::Json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&silence_action_json(
-                    "created",
-                    parsed.id,
-                    true,
-                    Some(created.raw),
-                ))?
-            );
+            ui::print_write(
+                global.output_version,
+                silence_action_json("created", parsed.id, true, Some(created.raw.clone())),
+                ui::WriteEnvelope::new(ui::WriteAction::Created, false, created.raw),
+            )?;
         }
         OutputFormat::Text => {
             println!(
@@ -212,7 +211,28 @@ async fn update(args: UpdateArgs, global: GlobalArgs) -> Result<()> {
     let s = session::authed(&config, &global)?;
     let raw = read_json_object(&args.file, "PUT /api/v1/alert-silences/:id")?;
     let mut request = prepare_silence_body(raw, &args.file, true)?;
-    fill_source_id(&mut request, &args.scope, &s, false).await?;
+    fill_source_id(&mut request, &args.scope, &s, false, global.output_version).await?;
+
+    let before = if global.output_version.is_v2()
+        && matches!(args.output, OutputFormat::Json)
+        && let Some(source_id) = request.get("source_id").and_then(|v| v.as_i64())
+    {
+        s.client
+            .list_silences(source_id)
+            .await
+            .ok()
+            .and_then(|list| {
+                list.raw
+                    .as_array()
+                    .and_then(|arr| {
+                        arr.iter()
+                            .find(|item| item.get("id").and_then(|v| v.as_i64()) == Some(args.id))
+                    })
+                    .cloned()
+            })
+    } else {
+        None
+    };
 
     let updated = s
         .client
@@ -222,15 +242,22 @@ async fn update(args: UpdateArgs, global: GlobalArgs) -> Result<()> {
     let parsed = updated.parse()?;
     match args.output {
         OutputFormat::Json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&silence_action_json(
-                    "updated",
-                    parsed.id,
-                    true,
-                    Some(updated.raw),
-                ))?
-            );
+            let (v2_action, v2_changes) = match before.as_ref() {
+                Some(before_raw) => {
+                    let diff = diff_json_fields(before_raw, &updated.raw, SILENCE_WRITABLE_KEYS);
+                    if diff.is_empty() {
+                        (ui::WriteAction::Unchanged, None)
+                    } else {
+                        (ui::WriteAction::Updated, Some(changes_to_json(&diff)))
+                    }
+                }
+                None => (ui::WriteAction::Updated, None),
+            };
+            ui::print_write(
+                global.output_version,
+                silence_action_json("updated", parsed.id, true, Some(updated.raw.clone())),
+                ui::WriteEnvelope::new(v2_action, false, updated.raw).with_changes(v2_changes),
+            )?;
         }
         OutputFormat::Text => {
             println!(
@@ -259,12 +286,15 @@ async fn delete(args: DeleteArgs, global: GlobalArgs) -> Result<()> {
 
     match args.output {
         OutputFormat::Json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(
-                    &silence_action_json("deleted", args.id, true, None,)
-                )?
-            );
+            ui::print_write(
+                global.output_version,
+                silence_action_json("deleted", args.id, true, None),
+                ui::WriteEnvelope::new(
+                    ui::WriteAction::Deleted,
+                    false,
+                    serde_json::json!({"id": args.id}),
+                ),
+            )?;
         }
         OutputFormat::Text => {
             println!("Deleted silence {}.", args.id);
@@ -282,25 +312,21 @@ fn explain_silence_error(err: logchef_core::Error, action: &str) -> anyhow::Erro
             status: Some(403),
             message,
             error_type,
+            ..
         } if message
             .to_ascii_lowercase()
             .contains("only the creator of a silence") =>
         {
-            anyhow::Error::new(ui::PlainApiError {
-                status: Some(403),
-                message,
-                error_type,
-            })
+            anyhow::Error::new(ui::PlainApiError::new(Some(403), message, error_type))
         }
         logchef_core::Error::Api {
             status: Some(503),
             message,
             error_type,
-        } if message.contains("Alerting is disabled") => anyhow::Error::new(ui::PlainApiError {
-            status: Some(503),
-            message,
-            error_type,
-        }),
+            ..
+        } if message.contains("Alerting is disabled") => {
+            anyhow::Error::new(ui::PlainApiError::new(Some(503), message, error_type))
+        }
         other => anyhow::Error::new(other).context(format!("Failed to {action}")),
     }
 }
@@ -325,7 +351,10 @@ fn prepare_silence_body(
     drop_read_only: bool,
 ) -> Result<serde_json::Value> {
     let serde_json::Value::Object(obj) = request else {
-        bail!("The request in '{file}' must be a JSON object");
+        return Err(logchef_core::Error::invalid_input(format!(
+            "The request in '{file}' must be a JSON object"
+        ))
+        .into());
     };
     let mut cleaned = serde_json::Map::new();
     for (key, value) in obj {
@@ -333,21 +362,26 @@ fn prepare_silence_body(
             continue;
         }
         if !SILENCE_WRITABLE_KEYS.contains(&key.as_str()) {
-            bail!(
+            return Err(logchef_core::Error::invalid_input(format!(
                 "Unknown key \"{key}\" in '{file}'. If this field was added by a newer server, \
                  upgrade the Logchef CLI."
-            );
+            ))
+            .into());
         }
         if key == "weekly" && !value.is_null() {
             let Some(weekly_obj) = value.as_object() else {
-                bail!("Invalid \"weekly\" in '{file}': expected a JSON object");
+                return Err(logchef_core::Error::invalid_input(format!(
+                    "Invalid \"weekly\" in '{file}': expected a JSON object"
+                ))
+                .into());
             };
             for wkey in weekly_obj.keys() {
                 if !SILENCE_WEEKLY_KEYS.contains(&wkey.as_str()) {
-                    bail!(
+                    return Err(logchef_core::Error::invalid_input(format!(
                         "Unknown key \"weekly.{wkey}\" in '{file}'. If this field was added by a \
                          newer server, upgrade the Logchef CLI."
-                    );
+                    ))
+                    .into());
                 }
             }
         }
@@ -361,6 +395,7 @@ async fn fill_source_id(
     scope: &SourceArgs,
     s: &session::AuthedSession,
     required: bool,
+    output_version: OutputVersion,
 ) -> Result<()> {
     if request.get("source_id").is_none() {
         let source = scope
@@ -374,15 +409,17 @@ async fn fill_source_id(
                     .clone()
                     .or_else(|| s.ctx.defaults.team_with_env());
                 let mut cache = Cache::new(&s.ctx.server_url);
-                request["source_id"] = resolve_source_id(&s.client, &mut cache, team, source)
-                    .await?
-                    .into();
+                request["source_id"] =
+                    resolve_source_id(&s.client, &mut cache, team, source, output_version)
+                        .await?
+                        .into();
             }
             None if required => {
-                bail!(
+                return Err(logchef_core::Error::invalid_input(
                     "The request has no source_id. Add it to the request, or pass -S <source> \
-                     (or set a default with `logchef config set source <id|name>`)."
-                );
+                     (or set a default with `logchef config set source <id|name>`).",
+                )
+                .into());
             }
             None => {}
         }

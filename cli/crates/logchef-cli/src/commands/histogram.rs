@@ -106,8 +106,9 @@ pub async fn run(args: HistogramArgs, global: GlobalArgs) -> Result<()> {
         .clone()
         .or_else(|| ctx.defaults.source_with_env());
 
-    let team_id = resolve_team(client, &mut cache, team).await?;
-    let source_id = resolve_source(client, &mut cache, team_id, source).await?;
+    let team_id = resolve_team(client, &mut cache, team, global.output_version).await?;
+    let source_id =
+        resolve_source(client, &mut cache, team_id, source, global.output_version).await?;
 
     let since = args
         .since
@@ -337,7 +338,8 @@ fn print_chart(response: &logchef_core::api::HistogramResponse, has_group_by: bo
         ui::thousands(total),
         ui::thousands(max)
     );
-    if let Some(notice) = &response.notice
+    if !quiet
+        && let Some(notice) = &response.notice
         && !notice.is_empty()
     {
         eprintln!("note: {}", notice);

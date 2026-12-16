@@ -1,17 +1,22 @@
 mod render;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, SecondsFormat, Utc};
 use clap::{Args, Subcommand};
 use logchef_core::Config;
 use logchef_core::api::{Alert, AlertDryRun, BacktestResult};
-use logchef_core::cache::Cache;
+use logchef_core::cache::{
+    Cache, Identifier, IdentifierMode, parse_identifier_with_mode, resolve_unique_name,
+};
 use logchef_core::timerange::resolve_timezone;
 use std::collections::BTreeMap;
 
-use crate::cli::GlobalArgs;
+use crate::cli::{GlobalArgs, OutputVersion};
 use crate::commands::sql::wall_clock_to_utc;
-use crate::commands::{confirm_delete, read_json_object, resolve_source_id, sanitize_for_prompt};
+use crate::commands::{
+    IdentifierFlags, changes_to_json, confirm_delete, diff_json_fields, read_json_object,
+    resolve_source_id, sanitize_for_prompt,
+};
 use crate::session;
 use crate::ui;
 
@@ -182,8 +187,12 @@ struct ListArgs {
 
 #[derive(Args)]
 struct GetArgs {
-    /// Alert rule ID
-    id: i64,
+    /// Alert rule ID or exact name
+    #[arg(value_name = "ID_OR_NAME")]
+    alert: String,
+
+    #[command(flatten)]
+    identifier: IdentifierFlags,
 
     /// Output format
     #[arg(long, default_value = "text")]
@@ -192,8 +201,12 @@ struct GetArgs {
 
 #[derive(Args)]
 struct IdArgs {
-    /// Alert rule ID
-    id: i64,
+    /// Alert rule ID or exact name
+    #[arg(value_name = "ID_OR_NAME")]
+    alert: String,
+
+    #[command(flatten)]
+    identifier: IdentifierFlags,
 
     /// Output format
     #[arg(long, default_value = "text")]
@@ -228,8 +241,12 @@ struct CreateArgs {
 
 #[derive(Args)]
 struct UpdateArgs {
-    /// Alert rule ID
-    id: i64,
+    /// Alert rule ID or exact name
+    #[arg(value_name = "ID_OR_NAME")]
+    alert: String,
+
+    #[command(flatten)]
+    identifier: IdentifierFlags,
 
     /// JSON patch body, a file path or - for stdin
     #[arg(long, short = 'f')]
@@ -246,8 +263,12 @@ struct UpdateArgs {
 
 #[derive(Args)]
 struct DeleteArgs {
-    /// Alert rule ID
-    id: i64,
+    /// Alert rule ID or exact name
+    #[arg(value_name = "ID_OR_NAME")]
+    alert: String,
+
+    #[command(flatten)]
+    identifier: IdentifierFlags,
 
     /// Skip the confirmation prompt
     #[arg(long)]
@@ -260,8 +281,12 @@ struct DeleteArgs {
 
 #[derive(Args)]
 struct ResolveArgs {
-    /// Alert rule ID
-    id: i64,
+    /// Alert rule ID or exact name
+    #[arg(value_name = "ID_OR_NAME")]
+    alert: String,
+
+    #[command(flatten)]
+    identifier: IdentifierFlags,
 
     /// Resolve one group by its group_key, e.g. '["api"]' (copy from `alerts instances <id> --output json`; omit for every group)
     #[arg(long)]
@@ -278,8 +303,12 @@ struct ResolveArgs {
 
 #[derive(Args)]
 struct HistoryArgs {
-    /// Alert rule ID
-    id: i64,
+    /// Alert rule ID or exact name
+    #[arg(value_name = "ID_OR_NAME")]
+    alert: String,
+
+    #[command(flatten)]
+    identifier: IdentifierFlags,
 
     /// Maximum number of history entries (server caps at alerts.history_limit)
     #[arg(long)]
@@ -390,7 +419,10 @@ async fn list(args: ListArgs, global: GlobalArgs) -> Result<()> {
         Some(source) => {
             let team = args.scope.team.or_else(|| s.ctx.defaults.team_with_env());
             let mut cache = Cache::new(&s.ctx.server_url);
-            Some(resolve_source_id(&s.client, &mut cache, team, source).await?)
+            Some(
+                resolve_source_id(&s.client, &mut cache, team, source, global.output_version)
+                    .await?,
+            )
         }
         None => None,
     };
@@ -406,14 +438,54 @@ async fn list(args: ListArgs, global: GlobalArgs) -> Result<()> {
     Ok(())
 }
 
+async fn resolve_alert_id(
+    client: &logchef_core::api::Client,
+    input: &str,
+    mode: IdentifierMode,
+) -> Result<i64> {
+    match parse_identifier_with_mode(input, mode)? {
+        Identifier::Id(id) => {
+            if id <= 0 {
+                return Err(logchef_core::Error::invalid_input(format!(
+                    "Alert rule ID must be positive, got {id}"
+                ))
+                .into());
+            }
+            Ok(id)
+        }
+        Identifier::Name(name) => {
+            let alerts = client
+                .list_alerts(None)
+                .await
+                .map_err(|err| explain_alert_error(err, "list alert rules", None, None))?;
+            let parsed = alerts.parse()?;
+            let mut matches: Vec<&Alert> = parsed.iter().filter(|a| a.name == name).collect();
+            if matches.is_empty() {
+                matches = parsed
+                    .iter()
+                    .filter(|a| a.name.eq_ignore_ascii_case(&name))
+                    .collect();
+            }
+            Ok(resolve_unique_name(
+                "Alert rule",
+                &name,
+                &matches,
+                |a| a.id,
+                |a| a.name.clone(),
+            )?)
+        }
+    }
+}
+
 async fn get(args: GetArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
+    let alert_id = resolve_alert_id(&s.client, &args.alert, args.identifier.mode()).await?;
     let alert = s
         .client
-        .get_alert(args.id)
+        .get_alert(alert_id)
         .await
-        .map_err(|err| explain_alert_error(err, "get alert rule", Some(args.id), None))?;
+        .map_err(|err| explain_alert_error(err, "get alert rule", Some(alert_id), None))?;
     match args.output {
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&alert.raw)?),
         OutputFormat::Text => {
@@ -429,11 +501,23 @@ async fn create(args: CreateArgs, global: GlobalArgs) -> Result<()> {
     let s = session::authed(&config, &global)?;
     let raw = read_json_object(&args.file, "POST /api/v1/alerts")?;
     let mut request = prepare_create_body(raw, &args.file)?;
-    fill_source_id(&mut request, &args.scope, &s, !args.dry_run).await?;
+    fill_source_id(
+        &mut request,
+        &args.scope,
+        &s,
+        !args.dry_run,
+        global.output_version,
+    )
+    .await?;
     let source_id = request["source_id"]
         .as_i64()
         .filter(|id| *id > 0)
-        .ok_or_else(|| anyhow!("source_id in '{}' must be a positive integer", args.file))?;
+        .ok_or_else(|| {
+            logchef_core::Error::invalid_input(format!(
+                "source_id in '{}' must be a positive integer",
+                args.file
+            ))
+        })?;
 
     if args.dry_run {
         require_alert_dry_run_capability(&s.client).await?;
@@ -452,15 +536,11 @@ async fn create(args: CreateArgs, global: GlobalArgs) -> Result<()> {
             if args.if_not_exists {
                 match args.output {
                     OutputFormat::Json => {
-                        println!(
-                            "{}",
-                            serde_json::to_string_pretty(&action_json(
-                                "exists",
-                                Some(dup.id),
-                                false,
-                                Some(dup_raw),
-                            ))?
-                        );
+                        ui::print_write(
+                            global.output_version,
+                            action_json("exists", Some(dup.id), false, Some(dup_raw.clone())),
+                            ui::WriteEnvelope::new(ui::WriteAction::Unchanged, false, dup_raw),
+                        )?;
                     }
                     OutputFormat::Text => {
                         println!(
@@ -503,6 +583,8 @@ async fn create(args: CreateArgs, global: GlobalArgs) -> Result<()> {
                 touched_test_fields: true,
                 changes: None,
                 timezone: s.ctx.defaults.timezone.as_deref(),
+                quiet: global.quiet,
+                output_version: global.output_version,
             },
             args.output,
         )
@@ -517,15 +599,11 @@ async fn create(args: CreateArgs, global: GlobalArgs) -> Result<()> {
     let parsed = created.parse()?;
     match args.output {
         OutputFormat::Json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&action_json(
-                    "created",
-                    Some(parsed.id),
-                    true,
-                    Some(created.raw),
-                ))?
-            );
+            ui::print_write(
+                global.output_version,
+                action_json("created", Some(parsed.id), true, Some(created.raw.clone())),
+                ui::WriteEnvelope::new(ui::WriteAction::Created, false, created.raw),
+            )?;
         }
         OutputFormat::Text => {
             if parsed.is_active {
@@ -547,24 +625,33 @@ async fn create(args: CreateArgs, global: GlobalArgs) -> Result<()> {
 async fn update(args: UpdateArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
+    let alert_id = resolve_alert_id(&s.client, &args.alert, args.identifier.mode()).await?;
     let raw = read_json_object(&args.file, "PUT /api/v1/alerts/:id")?;
     let (patch, file_source_id) = prepare_update_patch(raw, &args.file)?;
 
     if patch.is_empty() && file_source_id.is_none() {
-        bail!("The patch in '{}' has no updatable fields.", args.file);
+        return Err(logchef_core::Error::invalid_input(format!(
+            "The patch in '{}' has no updatable fields.",
+            args.file
+        ))
+        .into());
     }
 
     if args.dry_run {
         require_alert_dry_run_capability(&s.client).await?;
         let existing = s
             .client
-            .get_alert(args.id)
+            .get_alert(alert_id)
             .await
-            .map_err(|err| explain_alert_error(err, "get alert rule", Some(args.id), None))?;
+            .map_err(|err| explain_alert_error(err, "get alert rule", Some(alert_id), None))?;
         let existing_alert = existing.parse()?;
-        check_update_source_id(args.id, existing_alert.source_id, file_source_id)?;
+        check_update_source_id(alert_id, existing_alert.source_id, file_source_id)?;
         if patch.is_empty() {
-            bail!("The patch in '{}' has no updatable fields.", args.file);
+            return Err(logchef_core::Error::invalid_input(format!(
+                "The patch in '{}' has no updatable fields.",
+                args.file
+            ))
+            .into());
         }
 
         let touched_test_fields = patch
@@ -572,57 +659,65 @@ async fn update(args: UpdateArgs, global: GlobalArgs) -> Result<()> {
             .any(|(k, v)| !v.is_null() && TEST_QUERY_KEYS.contains(&k.as_str()));
         let preview = s
             .client
-            .update_alert_dry_run(args.id, &serde_json::Value::Object(patch))
+            .update_alert_dry_run(alert_id, &serde_json::Value::Object(patch))
             .await
-            .map_err(|err| explain_preview_error(err, Some(args.id), Some("edit")))?;
-        let changes = diff_alert_rules(&existing.raw, &preview.alert);
+            .map_err(|err| explain_preview_error(err, Some(alert_id), Some("edit")))?;
+        let changes = diff_json_fields(&existing.raw, &preview.alert, UPDATE_WRITABLE_KEYS);
         return run_dry_run(
             &s.client,
             preview,
             DryRunContext {
-                alert_id: Some(args.id),
+                alert_id: Some(alert_id),
                 touched_test_fields,
                 changes: Some(changes),
                 timezone: s.ctx.defaults.timezone.as_deref(),
+                quiet: global.quiet,
+                output_version: global.output_version,
             },
             args.output,
         )
         .await;
     }
 
-    if let Some(sid) = file_source_id {
+    let before = if let Some(sid) = file_source_id {
         let existing = s
             .client
-            .get_alert(args.id)
+            .get_alert(alert_id)
             .await
-            .map_err(|err| explain_alert_error(err, "get alert rule", Some(args.id), None))?;
+            .map_err(|err| explain_alert_error(err, "get alert rule", Some(alert_id), None))?;
         let existing_alert = existing.parse()?;
-        check_update_source_id(args.id, existing_alert.source_id, Some(sid))?;
-    }
+        check_update_source_id(alert_id, existing_alert.source_id, Some(sid))?;
+        Some(existing.raw)
+    } else if global.output_version.is_v2() && matches!(args.output, OutputFormat::Json) {
+        s.client.get_alert(alert_id).await.ok().map(|a| a.raw)
+    } else {
+        None
+    };
 
     if patch.is_empty() {
-        bail!("The patch in '{}' has no updatable fields.", args.file);
+        return Err(logchef_core::Error::invalid_input(format!(
+            "The patch in '{}' has no updatable fields.",
+            args.file
+        ))
+        .into());
     }
 
     let updated = s
         .client
-        .update_alert(args.id, &serde_json::Value::Object(patch))
+        .update_alert(alert_id, &serde_json::Value::Object(patch))
         .await
         .map_err(|err| {
-            explain_alert_error(err, "update alert rule", Some(args.id), Some("edit"))
+            explain_alert_error(err, "update alert rule", Some(alert_id), Some("edit"))
         })?;
     let parsed = updated.parse()?;
     match args.output {
         OutputFormat::Json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&action_json(
-                    "updated",
-                    Some(parsed.id),
-                    true,
-                    Some(updated.raw),
-                ))?
-            );
+            let (v2_action, v2_changes) = diff_update_envelope(before.as_ref(), &updated.raw);
+            ui::print_write(
+                global.output_version,
+                action_json("updated", Some(parsed.id), true, Some(updated.raw.clone())),
+                ui::WriteEnvelope::new(v2_action, false, updated.raw).with_changes(v2_changes),
+            )?;
         }
         OutputFormat::Text => {
             println!(
@@ -645,6 +740,8 @@ struct DryRunContext<'a> {
     touched_test_fields: bool,
     changes: Option<BTreeMap<String, (serde_json::Value, serde_json::Value)>>,
     timezone: Option<&'a str>,
+    quiet: bool,
+    output_version: OutputVersion,
 }
 
 async fn require_alert_dry_run_capability(client: &logchef_core::api::Client) -> Result<()> {
@@ -670,11 +767,11 @@ fn explain_preview_error(
         logchef_core::Error::Api {
             status: Some(status @ 405),
             ..
-        } => anyhow::Error::new(ui::PlainApiError {
-            status: Some(*status),
-            message: TOO_OLD_FOR_DRY_RUN.to_owned(),
-            error_type: Some("unsupported_server".to_owned()),
-        }),
+        } => anyhow::Error::new(ui::PlainApiError::new(
+            Some(*status),
+            TOO_OLD_FOR_DRY_RUN,
+            Some("unsupported_server".to_owned()),
+        )),
         // An older server has no preview route: its catch-all answers
         // `API route not found` (or a bare 404 from a proxy). Only the
         // preview handler's own `Alert not found` means the rule is missing.
@@ -683,11 +780,11 @@ fn explain_preview_error(
             message,
             ..
         } if !message.eq_ignore_ascii_case("Alert not found") => {
-            anyhow::Error::new(ui::PlainApiError {
-                status: Some(*status),
-                message: TOO_OLD_FOR_DRY_RUN.to_owned(),
-                error_type: Some("unsupported_server".to_owned()),
-            })
+            anyhow::Error::new(ui::PlainApiError::new(
+                Some(*status),
+                TOO_OLD_FOR_DRY_RUN,
+                Some("unsupported_server".to_owned()),
+            ))
         }
         _ => explain_alert_error(err, "preview alert rule", alert_id, creator_verb),
     }
@@ -703,7 +800,7 @@ async fn run_dry_run(
     ctx: DryRunContext<'_>,
     output: OutputFormat,
 ) -> Result<()> {
-    if preview.group_by_changed {
+    if preview.group_by_changed && !ctx.quiet {
         eprintln!(
             "Warning: changing group_by closes open firing episodes on save and sends resolved notifications."
         );
@@ -712,8 +809,10 @@ async fn run_dry_run(
     let test_outcome = match client.test_alert(&test_req).await {
         Ok(result) => {
             let parsed = result.parse()?;
-            for warning in &parsed.warnings {
-                eprintln!("Warning: {warning}");
+            if !ctx.quiet {
+                for warning in &parsed.warnings {
+                    eprintln!("Warning: {warning}");
+                }
             }
             Some((parsed, result.raw))
         }
@@ -722,7 +821,9 @@ async fn run_dry_run(
             message,
             ..
         }) if !ctx.touched_test_fields => {
-            eprintln!("Warning: skipped test evaluation: {message}");
+            if !ctx.quiet {
+                eprintln!("Warning: skipped test evaluation: {message}");
+            }
             None
         }
         Err(err) => {
@@ -736,25 +837,36 @@ async fn run_dry_run(
     };
     match output {
         OutputFormat::Json => {
-            let changes_json = ctx.changes.map(|map| {
-                let obj: serde_json::Map<String, serde_json::Value> = map
-                    .into_iter()
-                    .map(|(k, (from, to))| (k, serde_json::json!({"from": from, "to": to})))
-                    .collect();
-                serde_json::Value::Object(obj)
-            });
-            let test_raw = test_outcome
-                .map(|(_, raw)| raw)
-                .unwrap_or(serde_json::Value::Null);
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&dry_run_json(
-                    ctx.alert_id,
-                    preview.alert,
-                    changes_json,
-                    test_raw,
-                ))?
-            );
+            let v1_changes = ctx.changes.as_ref().map(changes_to_json);
+            let v2_changes = ctx
+                .changes
+                .as_ref()
+                .filter(|m| !m.is_empty())
+                .map(changes_to_json);
+            let v2_preview = test_outcome.map(|(_, raw)| raw);
+            let v1_test = v2_preview.clone().unwrap_or(serde_json::Value::Null);
+            let v2_action = match ctx.alert_id {
+                None => ui::WriteAction::Created,
+                Some(_) if v2_changes.is_none() => ui::WriteAction::Unchanged,
+                Some(_) => ui::WriteAction::Updated,
+            };
+            let mut v2_data = preview.alert.clone();
+            if let Some(obj) = v2_data.as_object_mut() {
+                if let Some(id) = ctx.alert_id {
+                    obj.entry("id".to_owned()).or_insert_with(|| id.into());
+                }
+                obj.insert(
+                    "group_by_changed".to_owned(),
+                    preview.group_by_changed.into(),
+                );
+            }
+            ui::print_write(
+                ctx.output_version,
+                dry_run_json(ctx.alert_id, preview.alert, v1_changes, v1_test),
+                ui::WriteEnvelope::new(v2_action, true, v2_data)
+                    .with_changes(v2_changes)
+                    .with_preview(v2_preview),
+            )?;
         }
         OutputFormat::Text => {
             if ctx.changes.is_none()
@@ -785,16 +897,17 @@ async fn run_dry_run(
 async fn delete(args: DeleteArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
+    let alert_id = resolve_alert_id(&s.client, &args.alert, args.identifier.mode()).await?;
     let existing = s
         .client
-        .get_alert(args.id)
+        .get_alert(alert_id)
         .await
-        .map_err(|err| explain_alert_error(err, "get alert rule", Some(args.id), None))?;
+        .map_err(|err| explain_alert_error(err, "get alert rule", Some(alert_id), None))?;
     let alert = existing.parse()?;
 
     confirm_delete(
         args.yes,
-        &format!("alert rule {}", args.id),
+        &format!("alert rule {}", alert_id),
         &format!(
             "Delete alert rule {} \"{}\" on source {}? [y/N] ",
             alert.id,
@@ -803,16 +916,17 @@ async fn delete(args: DeleteArgs, global: GlobalArgs) -> Result<()> {
         ),
     )?;
 
-    s.client.delete_alert(args.id).await.map_err(|err| {
-        explain_alert_error(err, "delete alert rule", Some(args.id), Some("delete"))
+    s.client.delete_alert(alert_id).await.map_err(|err| {
+        explain_alert_error(err, "delete alert rule", Some(alert_id), Some("delete"))
     })?;
 
     match args.output {
         OutputFormat::Json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&action_json("deleted", Some(alert.id), true, None))?
-            );
+            ui::print_write(
+                global.output_version,
+                action_json("deleted", Some(alert.id), true, None),
+                ui::WriteEnvelope::new(ui::WriteAction::Deleted, false, existing.raw),
+            )?;
         }
         OutputFormat::Text => {
             println!(
@@ -827,16 +941,22 @@ async fn delete(args: DeleteArgs, global: GlobalArgs) -> Result<()> {
 async fn set_active(args: IdArgs, global: GlobalArgs, active: bool) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
+    let alert_id = resolve_alert_id(&s.client, &args.alert, args.identifier.mode()).await?;
+    let before = if global.output_version.is_v2() && matches!(args.output, OutputFormat::Json) {
+        s.client.get_alert(alert_id).await.ok().map(|a| a.raw)
+    } else {
+        None
+    };
     let verb = if active { "resume" } else { "pause" };
     let updated = s
         .client
-        .update_alert(args.id, &serde_json::json!({"is_active": active}))
+        .update_alert(alert_id, &serde_json::json!({"is_active": active}))
         .await
         .map_err(|err| {
             explain_alert_error(
                 err,
                 &format!("{verb} alert rule"),
-                Some(args.id),
+                Some(alert_id),
                 Some("edit"),
             )
         })?;
@@ -845,15 +965,12 @@ async fn set_active(args: IdArgs, global: GlobalArgs, active: bool) -> Result<()
     let label = if active { "Resumed" } else { "Paused" };
     match args.output {
         OutputFormat::Json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&action_json(
-                    action,
-                    Some(parsed.id),
-                    true,
-                    Some(updated.raw),
-                ))?
-            );
+            let (v2_action, v2_changes) = diff_update_envelope(before.as_ref(), &updated.raw);
+            ui::print_write(
+                global.output_version,
+                action_json(action, Some(parsed.id), true, Some(updated.raw.clone())),
+                ui::WriteEnvelope::new(v2_action, false, updated.raw).with_changes(v2_changes),
+            )?;
         }
         OutputFormat::Text => {
             println!(
@@ -868,6 +985,7 @@ async fn set_active(args: IdArgs, global: GlobalArgs, active: bool) -> Result<()
 async fn resolve(args: ResolveArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
+    let alert_id = resolve_alert_id(&s.client, &args.alert, args.identifier.mode()).await?;
     let mut body = serde_json::Map::new();
     if let Some(message) = args.message {
         body.insert("message".to_owned(), message.into());
@@ -876,33 +994,52 @@ async fn resolve(args: ResolveArgs, global: GlobalArgs) -> Result<()> {
         body.insert("group_key".to_owned(), group_key.clone().into());
     }
     s.client
-        .resolve_alert(args.id, &serde_json::Value::Object(body))
+        .resolve_alert(alert_id, &serde_json::Value::Object(body))
         .await
         .map_err(|err| match err {
             logchef_core::Error::Api {
                 status: Some(404),
                 ref message,
                 error_type,
-            } if message == "Alert is not active" => anyhow::Error::new(ui::PlainApiError {
-                status: Some(404),
-                message: format!("Rule {} has nothing firing to resolve.", args.id),
+                ..
+            } if message == "Alert is not active" => anyhow::Error::new(ui::PlainApiError::new(
+                Some(404),
+                format!("Rule {} has nothing firing to resolve.", alert_id),
                 error_type,
-            }),
+            )),
             other => {
-                explain_alert_error(other, "resolve alert rule", Some(args.id), Some("resolve"))
+                explain_alert_error(other, "resolve alert rule", Some(alert_id), Some("resolve"))
             }
         })?;
 
     match args.output {
         OutputFormat::Json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&action_json("resolved", Some(args.id), true, None))?
-            );
+            let v2_data = if global.output_version.is_v2() {
+                let mut data = s
+                    .client
+                    .get_alert(alert_id)
+                    .await
+                    .ok()
+                    .map(|a| a.raw)
+                    .unwrap_or_else(|| serde_json::json!({"id": alert_id}));
+                if let Some(group_key) = &args.group_key
+                    && let Some(obj) = data.as_object_mut()
+                {
+                    obj.insert("group_key".to_owned(), group_key.clone().into());
+                }
+                data
+            } else {
+                serde_json::Value::Null
+            };
+            ui::print_write(
+                global.output_version,
+                action_json("resolved", Some(alert_id), true, None),
+                ui::WriteEnvelope::new(ui::WriteAction::Updated, false, v2_data),
+            )?;
         }
         OutputFormat::Text => match args.group_key {
-            Some(group_key) => println!("Resolved alert rule {} (group {group_key}).", args.id),
-            None => println!("Resolved alert rule {}.", args.id),
+            Some(group_key) => println!("Resolved alert rule {} (group {group_key}).", alert_id),
+            None => println!("Resolved alert rule {}.", alert_id),
         },
     }
     Ok(())
@@ -910,15 +1047,16 @@ async fn resolve(args: ResolveArgs, global: GlobalArgs) -> Result<()> {
 
 async fn history(args: HistoryArgs, global: GlobalArgs) -> Result<()> {
     if args.limit == Some(0) {
-        bail!("--limit must be greater than zero");
+        return Err(logchef_core::Error::invalid_input("--limit must be greater than zero").into());
     }
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
+    let alert_id = resolve_alert_id(&s.client, &args.alert, args.identifier.mode()).await?;
     let history = s
         .client
-        .list_alert_history(args.id, args.limit)
+        .list_alert_history(alert_id, args.limit)
         .await
-        .map_err(|err| explain_alert_error(err, "read alert history", Some(args.id), None))?;
+        .map_err(|err| explain_alert_error(err, "read alert history", Some(alert_id), None))?;
     match args.output {
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&history.raw)?),
         OutputFormat::Text => {
@@ -932,11 +1070,12 @@ async fn history(args: HistoryArgs, global: GlobalArgs) -> Result<()> {
 async fn instances(args: IdArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
+    let alert_id = resolve_alert_id(&s.client, &args.alert, args.identifier.mode()).await?;
     let instances = s
         .client
-        .list_alert_instances(args.id)
+        .list_alert_instances(alert_id)
         .await
-        .map_err(|err| explain_alert_error(err, "list alert instances", Some(args.id), None))?;
+        .map_err(|err| explain_alert_error(err, "list alert instances", Some(alert_id), None))?;
     match args.output {
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&instances.raw)?),
         OutputFormat::Text => {
@@ -950,7 +1089,7 @@ async fn instances(args: IdArgs, global: GlobalArgs) -> Result<()> {
 async fn test(args: TestArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
-    let request = read_request(&args, &s).await?;
+    let request = read_request(&args, &s, global.output_version).await?;
     let result = s
         .client
         .test_alert(&request)
@@ -960,8 +1099,10 @@ async fn test(args: TestArgs, global: GlobalArgs) -> Result<()> {
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&result.raw)?),
         OutputFormat::Text => {
             let result = result.parse()?;
-            for warning in &result.warnings {
-                eprintln!("Warning: {warning}");
+            if !global.quiet {
+                for warning in &result.warnings {
+                    eprintln!("Warning: {warning}");
+                }
             }
             print!("{}", render_test(&result));
         }
@@ -974,7 +1115,7 @@ async fn backtest(args: BacktestArgs, global: GlobalArgs) -> Result<()> {
     let s = session::authed_with_timeout(&config, &global, |ctx| {
         ctx.timeout_secs.max(BACKTEST_TIMEOUT_SECS)
     })?;
-    let mut request = read_request(&args.test, &s).await?;
+    let mut request = read_request(&args.test, &s, global.output_version).await?;
     let zone = resolve_timezone(s.ctx.defaults.timezone.as_deref());
     let instant = |value: &str| {
         wall_clock_to_utc(value, zone).with_context(|| format!("Invalid time '{value}'"))
@@ -1009,8 +1150,10 @@ async fn backtest(args: BacktestArgs, global: GlobalArgs) -> Result<()> {
         OutputFormat::Text => {
             let server_reports_warnings = result.raw["warnings"].is_array();
             let result = result.parse()?;
-            for warning in backtest_warnings(&result, server_reports_warnings) {
-                eprintln!("warning: {warning}");
+            if !global.quiet {
+                for warning in backtest_warnings(&result, server_reports_warnings) {
+                    eprintln!("warning: {warning}");
+                }
             }
             let rule = RuleShape {
                 lookback_seconds: request["lookback_seconds"].as_i64(),
@@ -1039,6 +1182,7 @@ fn explain_alert_error(
             status: Some(403),
             ref message,
             error_type,
+            ..
         } if message
             .to_ascii_lowercase()
             .contains("only the creator or a global admin") =>
@@ -1051,22 +1195,32 @@ fn explain_alert_error(
             } else {
                 message.clone()
             };
-            anyhow::Error::new(ui::PlainApiError {
-                status: Some(403),
-                message: text,
-                error_type,
-            })
+            anyhow::Error::new(ui::PlainApiError::new(Some(403), text, error_type))
         }
         logchef_core::Error::Api {
             status: Some(503),
             message,
             error_type,
-        } if message.contains("Alerting is disabled") => anyhow::Error::new(ui::PlainApiError {
-            status: Some(503),
-            message,
-            error_type,
-        }),
+            ..
+        } if message.contains("Alerting is disabled") => {
+            anyhow::Error::new(ui::PlainApiError::new(Some(503), message, error_type))
+        }
         other => anyhow::Error::new(other).context(format!("Failed to {action}")),
+    }
+}
+
+fn diff_update_envelope(
+    before: Option<&serde_json::Value>,
+    after: &serde_json::Value,
+) -> (ui::WriteAction, Option<serde_json::Value>) {
+    let Some(before_raw) = before else {
+        return (ui::WriteAction::Updated, None);
+    };
+    let diff = diff_json_fields(before_raw, after, UPDATE_WRITABLE_KEYS);
+    if diff.is_empty() {
+        (ui::WriteAction::Unchanged, None)
+    } else {
+        (ui::WriteAction::Updated, Some(changes_to_json(&diff)))
     }
 }
 
@@ -1104,14 +1258,18 @@ fn dry_run_json(
 
 fn prepare_create_body(request: serde_json::Value, file: &str) -> Result<serde_json::Value> {
     let Some(obj) = request.as_object() else {
-        bail!("The request in '{file}' must be a JSON object, the body of POST /api/v1/alerts");
+        return Err(logchef_core::Error::invalid_input(format!(
+            "The request in '{file}' must be a JSON object, the body of POST /api/v1/alerts"
+        ))
+        .into());
     };
     for key in obj.keys() {
         if key != "source_id" && !UPDATE_WRITABLE_KEYS.contains(&key.as_str()) {
-            bail!(
+            return Err(logchef_core::Error::invalid_input(format!(
                 "Unknown key \"{key}\" in '{file}'. If this field was added by a newer server, \
                  upgrade the Logchef CLI."
-            );
+            ))
+            .into());
         }
     }
     validate_alert_field_types(obj, file)?;
@@ -1123,7 +1281,10 @@ fn prepare_update_patch(
     file: &str,
 ) -> Result<(serde_json::Map<String, serde_json::Value>, Option<i64>)> {
     let serde_json::Value::Object(obj) = request else {
-        bail!("The request in '{file}' must be a JSON object, the body of PUT /api/v1/alerts/:id");
+        return Err(logchef_core::Error::invalid_input(format!(
+            "The request in '{file}' must be a JSON object, the body of PUT /api/v1/alerts/:id"
+        ))
+        .into());
     };
     let mut patch = serde_json::Map::new();
     let mut file_source_id = None;
@@ -1133,19 +1294,21 @@ fn prepare_update_patch(
         }
         if key == "source_id" {
             if !value.is_null() {
-                let id = value
-                    .as_i64()
-                    .filter(|id| *id > 0)
-                    .ok_or_else(|| anyhow!("source_id in '{file}' must be a positive integer"))?;
+                let id = value.as_i64().filter(|id| *id > 0).ok_or_else(|| {
+                    logchef_core::Error::invalid_input(format!(
+                        "source_id in '{file}' must be a positive integer"
+                    ))
+                })?;
                 file_source_id = Some(id);
             }
             continue;
         }
         if !UPDATE_WRITABLE_KEYS.contains(&key.as_str()) {
-            bail!(
+            return Err(logchef_core::Error::invalid_input(format!(
                 "Unknown key \"{key}\" in '{file}'. If this field was added by a newer server, \
                  upgrade the Logchef CLI."
-            );
+            ))
+            .into());
         }
         patch.insert(key, value);
     }
@@ -1174,6 +1337,7 @@ fn validate_alert_field_types(
     obj: &serde_json::Map<String, serde_json::Value>,
     file: &str,
 ) -> Result<()> {
+    let bad = |msg: String| Err(logchef_core::Error::invalid_input(msg).into());
     for (key, value) in obj {
         if value.is_null() {
             continue;
@@ -1183,51 +1347,65 @@ fn validate_alert_field_types(
             | "condition_json" | "threshold_operator" | "severity" | "generator_url"
             | "no_data_policy" => {
                 if !value.is_string() {
-                    bail!("Invalid \"{key}\" in '{file}': expected a string");
+                    return bad(format!("Invalid \"{key}\" in '{file}': expected a string"));
                 }
             }
             "source_id" | "lookback_seconds" | "frequency_seconds" => {
                 if json_as_int(value).is_none() {
-                    bail!("Invalid \"{key}\" in '{file}': expected an integer");
+                    return bad(format!(
+                        "Invalid \"{key}\" in '{file}': expected an integer"
+                    ));
                 }
             }
             "threshold_value" => {
                 if !value.as_f64().is_some_and(f64::is_finite) {
-                    bail!("Invalid \"{key}\" in '{file}': expected a number");
+                    return bad(format!("Invalid \"{key}\" in '{file}': expected a number"));
                 }
             }
             "is_active" | "notify_on_resolve" => {
                 if !value.is_boolean() {
-                    bail!("Invalid \"{key}\" in '{file}': expected a boolean");
+                    return bad(format!("Invalid \"{key}\" in '{file}': expected a boolean"));
                 }
             }
             "labels" | "annotations" => {
                 let Some(map) = value.as_object() else {
-                    bail!("Invalid \"{key}\" in '{file}': expected an object of string values");
+                    return bad(format!(
+                        "Invalid \"{key}\" in '{file}': expected an object of string values"
+                    ));
                 };
                 for (mk, mv) in map {
                     if !mv.is_string() && !mv.is_null() {
-                        bail!("Invalid \"{key}.{mk}\" in '{file}': expected a string");
+                        return bad(format!(
+                            "Invalid \"{key}.{mk}\" in '{file}': expected a string"
+                        ));
                     }
                 }
             }
             "destination_ids" => {
                 let Some(arr) = value.as_array() else {
-                    bail!("Invalid \"{key}\" in '{file}': expected an array of integer IDs");
+                    return bad(format!(
+                        "Invalid \"{key}\" in '{file}': expected an array of integer IDs"
+                    ));
                 };
                 for item in arr {
                     if json_as_int(item).is_none() {
-                        bail!("Invalid \"{key}\" in '{file}': every entry must be an integer ID");
+                        return bad(format!(
+                            "Invalid \"{key}\" in '{file}': every entry must be an integer ID"
+                        ));
                     }
                 }
             }
             "group_by" => {
                 let Some(arr) = value.as_array() else {
-                    bail!("Invalid \"{key}\" in '{file}': expected an array of strings");
+                    return bad(format!(
+                        "Invalid \"{key}\" in '{file}': expected an array of strings"
+                    ));
                 };
                 for item in arr {
                     if !item.is_string() {
-                        bail!("Invalid \"{key}\" in '{file}': every entry must be a string");
+                        return bad(format!(
+                            "Invalid \"{key}\" in '{file}': every entry must be a string"
+                        ));
                     }
                 }
             }
@@ -1245,39 +1423,13 @@ fn check_update_source_id(
     if let Some(sid) = file_source_id
         && sid != existing_source_id
     {
-        bail!(
+        return Err(logchef_core::Error::invalid_input(format!(
             "Alert rule {alert_id} belongs to source {existing_source_id}, not {sid}. \
              A rule cannot move between sources."
-        );
+        ))
+        .into());
     }
     Ok(())
-}
-
-/// Diffs the writable rule fields of two server-normalized alert snapshots
-/// (`GET /api/v1/alerts/:id` vs `PUT /api/v1/alerts/:id/preview`).
-fn diff_alert_rules(
-    before: &serde_json::Value,
-    after: &serde_json::Value,
-) -> BTreeMap<String, (serde_json::Value, serde_json::Value)> {
-    let mut changes = BTreeMap::new();
-    for &key in UPDATE_WRITABLE_KEYS {
-        let old_val = before.get(key).cloned().unwrap_or(serde_json::Value::Null);
-        let new_val = after.get(key).cloned().unwrap_or(serde_json::Value::Null);
-        if !json_values_equal(&old_val, &new_val) {
-            changes.insert(key.to_owned(), (old_val, new_val));
-        }
-    }
-    changes
-}
-
-fn json_values_equal(a: &serde_json::Value, b: &serde_json::Value) -> bool {
-    if a == b {
-        return true;
-    }
-    match (a.as_f64(), b.as_f64()) {
-        (Some(x), Some(y)) => x == y,
-        _ => false,
-    }
 }
 
 fn build_test_request(rule: &serde_json::Value) -> serde_json::Value {
@@ -1320,13 +1472,14 @@ fn find_duplicate_alert<'a>(
 fn window_seconds(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<i64> {
     let seconds = (to - from).num_seconds();
     if seconds <= 0 {
-        bail!("--to must be after --from");
+        return Err(logchef_core::Error::invalid_input("--to must be after --from").into());
     }
     if !(BACKTEST_MIN_RANGE_SECS..=BACKTEST_MAX_RANGE_SECS).contains(&seconds) {
-        bail!(
+        return Err(logchef_core::Error::invalid_input(format!(
             "--from to --to spans {}; a backtest replays 1h to 7d. Pick a window in that span.",
             duration(seconds)
-        );
+        ))
+        .into());
     }
     Ok(seconds)
 }
@@ -1350,6 +1503,7 @@ async fn fill_source_id(
     scope: &SourceArgs,
     s: &session::AuthedSession,
     persist_cache: bool,
+    output_version: OutputVersion,
 ) -> Result<()> {
     if request.get("source_id").is_none() {
         let Some(source) = scope
@@ -1357,10 +1511,11 @@ async fn fill_source_id(
             .clone()
             .or_else(|| s.ctx.defaults.source_with_env())
         else {
-            bail!(
+            return Err(logchef_core::Error::invalid_input(
                 "The request has no source_id. Add it to the request, or pass -S <source> \
-                 (or set a default with `logchef config set source <id|name>`)."
-            );
+                 (or set a default with `logchef config set source <id|name>`).",
+            )
+            .into());
         };
         let team = scope
             .team
@@ -1371,18 +1526,23 @@ async fn fill_source_id(
         } else {
             Cache::read_only(&s.ctx.server_url)
         };
-        request["source_id"] = resolve_source_id(&s.client, &mut cache, team, source)
-            .await?
-            .into();
+        request["source_id"] =
+            resolve_source_id(&s.client, &mut cache, team, source, output_version)
+                .await?
+                .into();
     }
     Ok(())
 }
 
 /// Reads the JSON request object from the file or stdin, and fills a missing
 /// `source_id` from -S or the default source.
-async fn read_request(args: &TestArgs, s: &session::AuthedSession) -> Result<serde_json::Value> {
+async fn read_request(
+    args: &TestArgs,
+    s: &session::AuthedSession,
+    output_version: OutputVersion,
+) -> Result<serde_json::Value> {
     let mut request = read_json_object(&args.file, "POST /api/v1/alerts/test")?;
-    fill_source_id(&mut request, &args.scope, s, true).await?;
+    fill_source_id(&mut request, &args.scope, s, true, output_version).await?;
     Ok(request)
 }
 
@@ -1562,7 +1722,7 @@ mod tests {
             "destination_ids": [1, 2],
             "updated_at": "2026-11-25T11:00:00Z"
         });
-        let diff = diff_alert_rules(&before, &after);
+        let diff = diff_json_fields(&before, &after, UPDATE_WRITABLE_KEYS);
         assert_eq!(diff.len(), 3, "{diff:?}");
         assert_eq!(
             diff["query"],

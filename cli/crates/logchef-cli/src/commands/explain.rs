@@ -88,8 +88,9 @@ pub async fn run(args: ExplainArgs, global: GlobalArgs) -> Result<()> {
     let team = args.team.or_else(|| ctx.defaults.team_with_env());
     let source = args.source.or_else(|| ctx.defaults.source_with_env());
 
-    let team_id = resolve_team(client, &mut cache, team).await?;
-    let source_id = resolve_source(client, &mut cache, team_id, source).await?;
+    let team_id = resolve_team(client, &mut cache, team, global.output_version).await?;
+    let source_id =
+        resolve_source(client, &mut cache, team_id, source, global.output_version).await?;
 
     // Without a window, translate alone: this reports the engine-agnostic
     // translation (filter conditions for ClickHouse, native LogsQL for
@@ -161,8 +162,10 @@ pub async fn run(args: ExplainArgs, global: GlobalArgs) -> Result<()> {
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&output)?),
         OutputFormat::Jsonl => println!("{}", serde_json::to_string(&output)?),
         OutputFormat::Text => {
-            for warning in &translate.warnings {
-                eprintln!("Warning: {warning}");
+            if !global.quiet {
+                for warning in &translate.warnings {
+                    eprintln!("Warning: {warning}");
+                }
             }
             if valid {
                 println!("Valid: yes");

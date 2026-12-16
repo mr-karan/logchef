@@ -443,6 +443,7 @@ mod tests {
             server: Some("https://other.example.com".to_string()),
             token: None,
             quiet: true,
+            output_version: crate::cli::OutputVersion::V1,
         };
         let err = resolve_instance(&global).err().expect("must fail");
         assert!(err.to_string().contains("no-such-context-for-test"));

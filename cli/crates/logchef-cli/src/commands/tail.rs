@@ -3,7 +3,7 @@ use chrono::{DateTime, Duration as ChronoDuration, NaiveDateTime, Utc};
 use clap::Args;
 use logchef_core::Config;
 use logchef_core::api::{Client, Column, LogEntry, QueryRequest};
-use logchef_core::cache::{Cache, Identifier, parse_identifier};
+use logchef_core::cache::Cache;
 use logchef_core::highlight::{
     FormatOptions, HighlightOptions, Highlighter, format_log_entry_with_options,
 };
@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use tokio::time::{Duration, sleep};
 
 use crate::cli::GlobalArgs;
+use crate::commands::{resolve_source, resolve_team};
 use crate::session;
 use crate::ui;
 
@@ -126,12 +127,19 @@ pub async fn run(args: TailArgs, global: GlobalArgs) -> Result<()> {
     let mut cache = Cache::new(&ctx.server_url);
     let default_team = ctx.defaults.team_with_env();
     let default_source = ctx.defaults.source_with_env();
-    let team_id = resolve_team_id(client, &mut cache, args.team.clone().or(default_team)).await?;
-    let source_id = resolve_source_id(
+    let team_id = resolve_team(
+        client,
+        &mut cache,
+        args.team.clone().or(default_team),
+        global.output_version,
+    )
+    .await?;
+    let source_id = resolve_source(
         client,
         &mut cache,
         team_id,
         args.source.clone().or(default_source),
+        global.output_version,
     )
     .await?;
 
@@ -167,6 +175,7 @@ pub async fn run(args: TailArgs, global: GlobalArgs) -> Result<()> {
             &args,
             highlighter.as_ref(),
             &fmt_options,
+            global.quiet,
         )
         .await
     }
@@ -186,6 +195,7 @@ async fn run_sse(
     args: &TailArgs,
     highlighter: Option<&Highlighter>,
     fmt_options: &FormatOptions,
+    quiet: bool,
 ) -> Result<()> {
     let mut printed = 0usize;
     let mut backoff = Duration::from_millis(500);
@@ -218,7 +228,9 @@ async fn run_sse(
                     return Err(anyhow::Error::new(err).context("Tail failed"));
                 }
                 Err(err) => {
-                    eprintln!("tail: connection failed ({err}); reconnecting");
+                    if !quiet {
+                        eprintln!("tail: connection failed ({err}); reconnecting");
+                    }
                     tokio::select! {
                         _ = &mut ctrl_c => return Ok(()),
                         _ = sleep(backoff) => {}
@@ -238,14 +250,18 @@ async fn run_sse(
             };
             let bytes = match chunk {
                 Err(_elapsed) => {
-                    eprintln!("tail: no data for {}s; reconnecting", idle.as_secs());
+                    if !quiet {
+                        eprintln!("tail: no data for {}s; reconnecting", idle.as_secs());
+                    }
                     backoff_needed = true;
                     break 'read;
                 }
                 Ok(Ok(Some(bytes))) => bytes,
                 Ok(Ok(None)) => break 'read, // server closed the stream cleanly
                 Ok(Err(err)) => {
-                    eprintln!("tail: stream error ({err}); reconnecting");
+                    if !quiet {
+                        eprintln!("tail: stream error ({err}); reconnecting");
+                    }
                     backoff_needed = true;
                     break 'read;
                 }
@@ -265,15 +281,19 @@ async fn run_sse(
                         }
                     }
                     SseEvent::Notice(message) => {
-                        eprintln!("tail: {message}");
+                        if !quiet {
+                            eprintln!("tail: {message}");
+                        }
                     }
                     SseEvent::End { reason, message } => {
                         // ttl_expired/completed are normal session rollovers —
                         // reconnect to keep following. An error end is surfaced
                         // and backed off before reconnecting.
                         if reason == "error" {
-                            let detail = message.unwrap_or_else(|| "stream error".to_string());
-                            eprintln!("tail: stream ended ({detail}); reconnecting");
+                            if !quiet {
+                                let detail = message.unwrap_or_else(|| "stream error".to_string());
+                                eprintln!("tail: stream ended ({detail}); reconnecting");
+                            }
                             backoff_needed = true;
                         }
                         break 'read;
@@ -646,84 +666,6 @@ fn parse_duration(s: &str) -> Result<ChronoDuration> {
         "h" => Ok(ChronoDuration::hours(num)),
         "d" => Ok(ChronoDuration::days(num)),
         _ => Ok(ChronoDuration::seconds(num)),
-    }
-}
-
-async fn resolve_team_id(client: &Client, cache: &mut Cache, team: Option<String>) -> Result<i64> {
-    let team = team.ok_or_else(|| {
-        anyhow::anyhow!(
-            "Team not specified. Use --team, LOGCHEF_DEFAULT_TEAM, or config defaults.team."
-        )
-    })?;
-
-    match parse_identifier(&team) {
-        Identifier::Id(id) => Ok(id),
-        Identifier::Name(name) => {
-            if let Some(id) = cache.get_team_id(&name) {
-                return Ok(id);
-            }
-            let teams = client.list_teams().await.context("Failed to list teams")?;
-            cache.set_teams(
-                &teams
-                    .iter()
-                    .map(|team| (team.name.clone(), team.id))
-                    .collect::<Vec<_>>(),
-            );
-            teams
-                .iter()
-                .find(|team| team.name.eq_ignore_ascii_case(&name))
-                .map(|team| team.id)
-                .ok_or_else(|| anyhow::anyhow!("Team '{}' not found", name))
-        }
-    }
-}
-
-async fn resolve_source_id(
-    client: &Client,
-    cache: &mut Cache,
-    team_id: i64,
-    source: Option<String>,
-) -> Result<i64> {
-    let source = source.ok_or_else(|| {
-        anyhow::anyhow!(
-            "Source not specified. Use --source, LOGCHEF_DEFAULT_SOURCE, or config defaults.source."
-        )
-    })?;
-
-    match parse_identifier(&source) {
-        Identifier::Id(id) => Ok(id),
-        Identifier::Name(name) => {
-            if let Some(id) = cache.get_source_id(team_id, &name) {
-                return Ok(id);
-            }
-            let sources = client
-                .list_sources(team_id)
-                .await
-                .context("Failed to list sources")?;
-            let mut cache_entries = sources
-                .iter()
-                .map(|source| (source.name.clone(), source.id))
-                .collect::<Vec<_>>();
-            for source in &sources {
-                if let Some(table_ref) = source.table_ref() {
-                    cache_entries.push((table_ref, source.id));
-                }
-            }
-            cache.set_sources(team_id, &cache_entries);
-            sources
-                .iter()
-                .find(|source| source.name.eq_ignore_ascii_case(&name))
-                .or_else(|| {
-                    sources.iter().find(|source| {
-                        source
-                            .table_ref()
-                            .map(|table| table.eq_ignore_ascii_case(&name))
-                            .unwrap_or(false)
-                    })
-                })
-                .map(|source| source.id)
-                .ok_or_else(|| anyhow::anyhow!("Source '{}' not found", name))
-        }
     }
 }
 

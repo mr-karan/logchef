@@ -6,7 +6,10 @@ use logchef_core::api::{
     AggregationInfo, Client, Collection, CollectionQueryContent, Column, QueryRequest, QueryStats,
     SqlQueryRequest,
 };
-use logchef_core::cache::{Cache, Identifier, parse_identifier};
+use logchef_core::cache::{
+    Cache, Identifier, IdentifierMode, parse_identifier, parse_identifier_with_mode,
+    resolve_unique_name,
+};
 use logchef_core::highlight::{
     FormatOptions, HighlightOptions, Highlighter, format_log_entry_with_options,
 };
@@ -14,8 +17,8 @@ use logchef_core::timerange::{ResolvedTimeRange, TimeInput, resolve_time_range};
 use serde::Serialize;
 use url::Url;
 
-use crate::cli::GlobalArgs;
-use crate::commands::query;
+use crate::cli::{GlobalArgs, OutputVersion};
+use crate::commands::{IdentifierFlags, query, resolve_source, resolve_team};
 use crate::session;
 use crate::ui;
 
@@ -31,6 +34,9 @@ use crate::ui;
 pub struct SavedQueriesArgs {
     /// Saved-query name, numeric ID, or explorer URL. Lists saved queries if omitted.
     query: Option<String>,
+
+    #[command(flatten)]
+    identifier: IdentifierFlags,
 
     /// Team ID or name. Defaults to the query's resolved team.
     #[arg(long, short = 't')]
@@ -117,17 +123,32 @@ pub async fn run(args: SavedQueriesArgs, global: GlobalArgs) -> Result<()> {
     let mut cache = Cache::new(&ctx.server_url);
 
     if args.query.is_none() {
-        let source_filter = resolve_optional_source_filter(client, &mut cache, ctx, &args).await?;
+        if args.identifier.id || args.identifier.name {
+            return Err(logchef_core::Error::invalid_input(
+                "--id and --name require a saved-query identifier",
+            )
+            .into());
+        }
+        let source_filter =
+            resolve_optional_source_filter(client, &mut cache, ctx, &args, global.output_version)
+                .await?;
         let queries = client
             .list_saved_queries(source_filter)
             .await
             .context("Failed to list saved queries")?;
-        return list_saved_queries(&queries, &args);
+        return list_saved_queries(&queries, &args, global.output_version);
     }
 
-    let selector = parse_query_selector(args.query.as_deref().unwrap())?;
-    let preferred_team_id =
-        resolve_preferred_team(client, &mut cache, ctx, &args, &selector).await?;
+    let selector = parse_query_selector(args.query.as_deref().unwrap(), args.identifier.mode())?;
+    let preferred_team_id = resolve_preferred_team(
+        client,
+        &mut cache,
+        ctx,
+        &args,
+        &selector,
+        global.output_version,
+    )
+    .await?;
     let mut resolved = resolve_query(client, &selector, preferred_team_id).await?;
 
     let team_id = resolve_execution_team(
@@ -137,6 +158,7 @@ pub async fn run(args: SavedQueriesArgs, global: GlobalArgs) -> Result<()> {
         args.team.as_deref(),
         preferred_team_id,
         resolved.resolved_team_id,
+        global.output_version,
     )
     .await?;
     let source_id = resolve_execution_source(
@@ -147,6 +169,7 @@ pub async fn run(args: SavedQueriesArgs, global: GlobalArgs) -> Result<()> {
         args.source.as_deref(),
         selector.url_source_id,
         resolved.query.source_id,
+        global.output_version,
     )
     .await?;
 
@@ -167,8 +190,12 @@ pub async fn run(args: SavedQueriesArgs, global: GlobalArgs) -> Result<()> {
     .await
 }
 
-fn list_saved_queries(queries: &[Collection], args: &SavedQueriesArgs) -> Result<()> {
-    if queries.is_empty() {
+fn list_saved_queries(
+    queries: &[Collection],
+    args: &SavedQueriesArgs,
+    output_version: OutputVersion,
+) -> Result<()> {
+    if queries.is_empty() && !output_version.is_v2() {
         println!("No saved queries found.");
         return Ok(());
     }
@@ -193,6 +220,10 @@ fn list_saved_queries(queries: &[Collection], args: &SavedQueriesArgs) -> Result
             );
         }
         OutputFormat::Text | OutputFormat::Table => {
+            if queries.is_empty() {
+                println!("No saved queries found.");
+                return Ok(());
+            }
             println!(
                 "{:<4} {:<30} {:<12} {:<24} DESCRIPTION",
                 "ID", "NAME", "TYPE", "SOURCE"
@@ -272,10 +303,12 @@ async fn run_saved_query(
         return Ok(());
     }
 
-    eprintln!(
-        "Running saved query: {} ({})",
-        query.name, query.query_language
-    );
+    if !quiet {
+        eprintln!(
+            "Running saved query: {} ({})",
+            query.name, query.query_language
+        );
+    }
 
     let response = if query.query_language != "logchefql" {
         let (start, end) = parse_time_range(&content, ctx.defaults.timezone.as_deref())?;
@@ -487,25 +520,11 @@ async fn resolve_query(
         .filter(|q| q.name.eq_ignore_ascii_case(name))
         .collect();
 
-    match matches.as_slice() {
-        [] => anyhow::bail!("Saved query '{}' not found", name),
-        [query] => client
-            .resolve_saved_query(query.id, preferred_team_id)
-            .await
-            .with_context(|| format!("Failed to resolve saved query {}", query.id)),
-        many => {
-            let ids = many
-                .iter()
-                .map(|q| q.id.to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            anyhow::bail!(
-                "Saved query name '{}' is ambiguous. Matching IDs: {}",
-                name,
-                ids
-            )
-        }
-    }
+    let id = resolve_unique_name("Saved query", name, &matches, |q| q.id, |q| q.name.clone())?;
+    client
+        .resolve_saved_query(id, preferred_team_id)
+        .await
+        .with_context(|| format!("Failed to resolve saved query {}", id))
 }
 
 async fn resolve_optional_source_filter(
@@ -513,6 +532,7 @@ async fn resolve_optional_source_filter(
     cache: &mut Cache,
     ctx: &logchef_core::config::Context,
     args: &SavedQueriesArgs,
+    output_version: OutputVersion,
 ) -> Result<Option<i64>> {
     let Some(source) = args.source.as_deref() else {
         return Ok(None);
@@ -520,21 +540,40 @@ async fn resolve_optional_source_filter(
     if let Identifier::Id(id) = parse_identifier(source) {
         return Ok(Some(id));
     }
-    let team_id = resolve_execution_team(client, cache, ctx, args.team.as_deref(), None, 0).await?;
+    let team_id = resolve_execution_team(
+        client,
+        cache,
+        ctx,
+        args.team.as_deref(),
+        None,
+        0,
+        output_version,
+    )
+    .await?;
     Ok(Some(
-        resolve_source_id(client, cache, team_id, source).await?,
+        resolve_source(
+            client,
+            cache,
+            team_id,
+            Some(source.to_owned()),
+            output_version,
+        )
+        .await?,
     ))
 }
 
 async fn resolve_preferred_team(
     client: &Client,
     cache: &mut Cache,
-    ctx: &logchef_core::config::Context,
+    _ctx: &logchef_core::config::Context,
     args: &SavedQueriesArgs,
     selector: &QuerySelector,
+    output_version: OutputVersion,
 ) -> Result<Option<i64>> {
     if let Some(team) = args.team.as_deref() {
-        return Ok(Some(resolve_team_id(client, cache, ctx, team).await?));
+        return Ok(Some(
+            resolve_team(client, cache, Some(team.to_owned()), output_version).await?,
+        ));
     }
     Ok(selector.url_team_id)
 }
@@ -546,9 +585,10 @@ async fn resolve_execution_team(
     team_arg: Option<&str>,
     preferred_team_id: Option<i64>,
     resolved_team_id: i64,
+    output_version: OutputVersion,
 ) -> Result<i64> {
     if let Some(team) = team_arg {
-        return resolve_team_id(client, cache, ctx, team).await;
+        return resolve_team(client, cache, Some(team.to_owned()), output_version).await;
     }
     if let Some(id) = preferred_team_id {
         return Ok(id);
@@ -558,11 +598,15 @@ async fn resolve_execution_team(
     }
     let default_team = ctx.defaults.team_with_env();
     if let Some(team) = default_team.as_deref() {
-        return resolve_team_id(client, cache, ctx, team).await;
+        return resolve_team(client, cache, Some(team.to_owned()), output_version).await;
     }
-    anyhow::bail!("Team not specified. Use --team or set defaults.team.")
+    Err(
+        logchef_core::Error::invalid_input("Team not specified. Use --team or set defaults.team.")
+            .into(),
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn resolve_execution_source(
     client: &Client,
     cache: &mut Cache,
@@ -571,9 +615,17 @@ async fn resolve_execution_source(
     source_arg: Option<&str>,
     url_source_id: Option<i64>,
     query_source_id: i64,
+    output_version: OutputVersion,
 ) -> Result<i64> {
     if let Some(source) = source_arg {
-        return resolve_source_id(client, cache, team_id, source).await;
+        return resolve_source(
+            client,
+            cache,
+            team_id,
+            Some(source.to_owned()),
+            output_version,
+        )
+        .await;
     }
     if let Some(id) = url_source_id {
         return Ok(id);
@@ -583,84 +635,24 @@ async fn resolve_execution_source(
     }
     let default_source = ctx.defaults.source_with_env();
     if let Some(source) = default_source.as_deref() {
-        return resolve_source_id(client, cache, team_id, source).await;
+        return resolve_source(
+            client,
+            cache,
+            team_id,
+            Some(source.to_owned()),
+            output_version,
+        )
+        .await;
     }
-    anyhow::bail!("Source not specified. Use --source or set defaults.source.")
+    Err(logchef_core::Error::invalid_input(
+        "Source not specified. Use --source or set defaults.source.",
+    )
+    .into())
 }
 
-async fn resolve_team_id(
-    client: &Client,
-    cache: &mut Cache,
-    _ctx: &logchef_core::config::Context,
-    team: &str,
-) -> Result<i64> {
-    match parse_identifier(team) {
-        Identifier::Id(id) => Ok(id),
-        Identifier::Name(name) => {
-            if let Some(id) = cache.get_team_id(&name) {
-                return Ok(id);
-            }
-            let teams = client.list_teams().await.context("Failed to list teams")?;
-            cache.set_teams(
-                &teams
-                    .iter()
-                    .map(|t| (t.name.clone(), t.id))
-                    .collect::<Vec<_>>(),
-            );
-            teams
-                .iter()
-                .find(|t| t.name.eq_ignore_ascii_case(&name))
-                .map(|t| t.id)
-                .ok_or_else(|| anyhow::anyhow!("Team '{}' not found", name))
-        }
-    }
-}
-
-async fn resolve_source_id(
-    client: &Client,
-    cache: &mut Cache,
-    team_id: i64,
-    source: &str,
-) -> Result<i64> {
-    match parse_identifier(source) {
-        Identifier::Id(id) => Ok(id),
-        Identifier::Name(name) => {
-            if let Some(id) = cache.get_source_id(team_id, &name) {
-                return Ok(id);
-            }
-
-            let sources = client
-                .list_sources(team_id)
-                .await
-                .context("Failed to list sources")?;
-
-            let mut cache_entries: Vec<(String, i64)> =
-                sources.iter().map(|s| (s.name.clone(), s.id)).collect();
-            for s in &sources {
-                if let Some(table_ref) = s.table_ref() {
-                    cache_entries.push((table_ref, s.id));
-                }
-            }
-            cache.set_sources(team_id, &cache_entries);
-
-            sources
-                .iter()
-                .find(|s| s.name.eq_ignore_ascii_case(&name))
-                .or_else(|| {
-                    sources.iter().find(|s| {
-                        s.table_ref()
-                            .map(|r| r.eq_ignore_ascii_case(&name))
-                            .unwrap_or(false)
-                    })
-                })
-                .map(|s| s.id)
-                .ok_or_else(|| anyhow::anyhow!("Source '{}' not found", name))
-        }
-    }
-}
-
-fn parse_query_selector(input: &str) -> Result<QuerySelector> {
-    if let Ok(url) = Url::parse(input)
+fn parse_query_selector(input: &str, mode: IdentifierMode) -> Result<QuerySelector> {
+    if mode == IdentifierMode::Auto
+        && let Ok(url) = Url::parse(input)
         && url.path().contains("/logs/explore")
     {
         let id = parse_query_param_i64(&url, "id")
@@ -673,24 +665,34 @@ fn parse_query_selector(input: &str) -> Result<QuerySelector> {
         });
     }
 
-    if let Ok(id) = input.parse::<i64>() {
-        if id <= 0 {
-            anyhow::bail!("Saved query ID must be positive");
-        }
-        return Ok(QuerySelector {
-            id: Some(id),
-            name: None,
-            url_team_id: None,
-            url_source_id: None,
-        });
+    if mode == IdentifierMode::Auto
+        && let Ok(id) = input.parse::<i64>()
+        && id <= 0
+    {
+        return Err(logchef_core::Error::invalid_input("Saved query ID must be positive").into());
     }
 
-    Ok(QuerySelector {
-        id: None,
-        name: Some(input.to_string()),
-        url_team_id: None,
-        url_source_id: None,
-    })
+    match parse_identifier_with_mode(input, mode)? {
+        Identifier::Id(id) => {
+            if id <= 0 {
+                return Err(
+                    logchef_core::Error::invalid_input("Saved query ID must be positive").into(),
+                );
+            }
+            Ok(QuerySelector {
+                id: Some(id),
+                name: None,
+                url_team_id: None,
+                url_source_id: None,
+            })
+        }
+        Identifier::Name(name) => Ok(QuerySelector {
+            id: None,
+            name: Some(name),
+            url_team_id: None,
+            url_source_id: None,
+        }),
+    }
 }
 
 fn parse_query_param_i64(url: &Url, key: &str) -> Option<i64> {
@@ -834,9 +836,11 @@ mod tests {
 
     #[test]
     fn parses_explorer_url_selector() {
-        let selector =
-            parse_query_selector("https://logs.example.com/logs/explore?team=8&source=11&id=14")
-                .unwrap();
+        let selector = parse_query_selector(
+            "https://logs.example.com/logs/explore?team=8&source=11&id=14",
+            IdentifierMode::Auto,
+        )
+        .unwrap();
         assert_eq!(selector.id, Some(14));
         assert_eq!(selector.url_team_id, Some(8));
         assert_eq!(selector.url_source_id, Some(11));
@@ -844,14 +848,22 @@ mod tests {
 
     #[test]
     fn parses_numeric_selector() {
-        let selector = parse_query_selector("42").unwrap();
+        let selector = parse_query_selector("42", IdentifierMode::Auto).unwrap();
         assert_eq!(selector.id, Some(42));
         assert!(selector.name.is_none());
+
+        let forced_id = parse_query_selector("42", IdentifierMode::Id).unwrap();
+        assert_eq!(forced_id.id, Some(42));
+        assert!(parse_query_selector("not-a-number", IdentifierMode::Id).is_err());
     }
 
     #[test]
     fn parses_name_selector() {
-        let selector = parse_query_selector("Error Dashboard").unwrap();
+        let selector = parse_query_selector("Error Dashboard", IdentifierMode::Auto).unwrap();
         assert_eq!(selector.name.as_deref(), Some("Error Dashboard"));
+
+        let numeric_name = parse_query_selector("404", IdentifierMode::Name).unwrap();
+        assert_eq!(numeric_name.id, None);
+        assert_eq!(numeric_name.name.as_deref(), Some("404"));
     }
 }

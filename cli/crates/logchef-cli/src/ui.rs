@@ -8,6 +8,122 @@
 //! false when stdout/stderr is not a TTY, or when `--quiet` is set).
 
 use std::io::{IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::Serialize;
+
+use crate::cli::OutputVersion;
+
+/// Deterministic process exit codes under output version 2 (RFC 0012).
+pub const EXIT_UNEXPECTED: i32 = 1;
+pub const EXIT_AUTH: i32 = 3;
+pub const EXIT_FORBIDDEN: i32 = 4;
+pub const EXIT_NOT_FOUND: i32 = 5;
+pub const EXIT_CONFLICT: i32 = 6;
+pub const EXIT_INVALID_INPUT: i32 = 7;
+pub const EXIT_TRANSIENT: i32 = 8;
+
+/// Tracks whether raw streamed stdout bytes ended mid-line so a subsequent v2
+/// JSON error starts on its own parseable line.
+static STDOUT_NEEDS_NEWLINE: AtomicBool = AtomicBool::new(false);
+
+/// Records whether the last raw chunk written to stdout ended with `\n`.
+pub fn note_stdout_bytes(bytes: &[u8]) {
+    if let Some(&last) = bytes.last() {
+        STDOUT_NEEDS_NEWLINE.store(last != b'\n', Ordering::Relaxed);
+    }
+}
+
+/// Uniform paged list envelope for `--output-version 2 --output json`.
+/// `next_cursor` is serialized as `null` on the last page.
+#[derive(Debug, Serialize)]
+pub struct PagedList<'a, T: Serialize> {
+    pub items: &'a [T],
+    pub next_cursor: Option<&'a str>,
+}
+
+impl<'a, T: Serialize> PagedList<'a, T> {
+    pub fn new(items: &'a [T], next_cursor: Option<&'a str>) -> Self {
+        Self {
+            items,
+            next_cursor: next_cursor.filter(|c| !c.is_empty()),
+        }
+    }
+}
+
+/// Canonical write action values for the output version 2 write envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WriteAction {
+    Created,
+    Updated,
+    Unchanged,
+    Deleted,
+}
+
+/// Uniform write envelope for `--output-version 2 --output json`.
+#[derive(Debug, Serialize)]
+pub struct WriteEnvelope {
+    pub action: WriteAction,
+    pub dry_run: bool,
+    pub data: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<serde_json::Value>,
+}
+
+impl WriteEnvelope {
+    pub fn new(action: WriteAction, dry_run: bool, data: serde_json::Value) -> Self {
+        Self {
+            action,
+            dry_run,
+            data,
+            changes: None,
+            preview: None,
+        }
+    }
+
+    pub fn with_changes(mut self, changes: Option<serde_json::Value>) -> Self {
+        self.changes = changes;
+        self
+    }
+
+    pub fn with_preview(mut self, preview: Option<serde_json::Value>) -> Self {
+        self.preview = preview;
+        self
+    }
+}
+
+/// Prints a write command's JSON output using either the legacy v1 payload or
+/// the uniform v2 [`WriteEnvelope`].
+pub fn print_write(
+    version: OutputVersion,
+    v1_json: serde_json::Value,
+    envelope: WriteEnvelope,
+) -> anyhow::Result<()> {
+    let rendered = match version {
+        OutputVersion::V1 => serde_json::to_string_pretty(&v1_json)?,
+        OutputVersion::V2 => serde_json::to_string_pretty(&envelope)?,
+    };
+    println!("{rendered}");
+    Ok(())
+}
+
+/// Prints an empty-list response: under v2, JSON emits `[]` and JSONL emits
+/// nothing; under v1 and human formats, prints `empty_message`.
+pub fn print_empty_list(
+    version: OutputVersion,
+    is_json: bool,
+    is_jsonl: bool,
+    empty_message: &str,
+) {
+    match (version, is_json, is_jsonl) {
+        (OutputVersion::V2, true, _) => println!("[]"),
+        (OutputVersion::V2, _, true) => {}
+        _ => println!("{empty_message}"),
+    }
+}
 
 /// True when human "chrome" tied to stdout (stats lines, colored/highlighted
 /// stdout, tables) should be shown: stdout is a TTY and `--quiet` is unset.
@@ -328,6 +444,29 @@ pub struct PlainApiError {
     pub status: Option<u16>,
     pub message: String,
     pub error_type: Option<String>,
+    /// Keep output version 1's legacy `invalid_input` stderr JSON shape while
+    /// preserving the HTTP status and `error_type` for output version 2.
+    pub v1_local_json: bool,
+}
+
+impl PlainApiError {
+    pub fn new(
+        status: Option<u16>,
+        message: impl Into<String>,
+        error_type: Option<String>,
+    ) -> Self {
+        Self {
+            status,
+            message: message.into(),
+            error_type,
+            v1_local_json: false,
+        }
+    }
+
+    pub fn preserve_v1_as_local(mut self) -> Self {
+        self.v1_local_json = true;
+        self
+    }
 }
 
 impl std::fmt::Display for PlainApiError {
@@ -338,19 +477,49 @@ impl std::fmt::Display for PlainApiError {
 
 impl std::error::Error for PlainApiError {}
 
-/// Renders a failed command to stderr the way anyhow's default `main` would
-/// (`Error:` + cause chain), then appends a single actionable `→` hint when
-/// stderr is an interactive terminal (and not `--quiet`). Hints are pure human
-/// chrome. With `--output json|jsonl`, every failure is written as one JSON
-/// error object on stderr (carrying HTTP `status` and `error_type` when
-/// available); auth failures also write to stdout for backwards compatibility.
-/// The process still exits non-zero.
-pub fn report_error(err: &anyhow::Error, quiet: bool, json_output: bool) {
+/// Renders a failed command according to the selected output contract version:
+///
+/// - Output version 1 (default): identical to legacy behavior. With
+///   `--output json|jsonl`, writes one JSON error object on stderr (and the
+///   legacy `auth_required` JSON object on stdout for auth failures). In text
+///   mode, renders `Error:` + optional interactive `→` hint on stderr.
+/// - Output version 2: with any machine-readable `--output` format
+///   (`json|jsonl|json-flat|csv|msg`), writes one structured
+///   `{"error": {status, error_type, message, hint, retryable, ...}}` JSON
+///   object to stdout (preceded by a newline if partial streamed output did
+///   not end in one) and a human summary (`Error: ...`, plus interactive `→`
+///   hint unless `--quiet`) to stderr. In text mode, keeps stdout empty and
+///   renders `Error:` + optional interactive `→` hint on stderr.
+pub fn report_error(
+    err: &anyhow::Error,
+    quiet: bool,
+    json_output: bool,
+    output_version: OutputVersion,
+) {
     if json_output {
-        if let Some(object) = auth_json_error(err) {
-            println!("{object}");
+        match output_version {
+            OutputVersion::V1 => {
+                if let Some(object) = auth_json_error(err) {
+                    let _ = writeln!(std::io::stdout(), "{object}");
+                }
+                eprintln!("{}", stderr_json_error(err));
+            }
+            OutputVersion::V2 => {
+                let info = classify_v2_error(err);
+                // A closed stdout (`| head`) must not turn the error into a panic.
+                let mut stdout = std::io::stdout();
+                if STDOUT_NEEDS_NEWLINE.swap(false, Ordering::Relaxed) {
+                    let _ = writeln!(stdout);
+                }
+                let _ = writeln!(stdout, "{}", info.to_json());
+                eprintln!("Error: {}", info.message);
+                if stderr_human(quiet)
+                    && let Some(hint) = &info.hint
+                {
+                    eprintln!("\n  → {hint}");
+                }
+            }
         }
-        eprintln!("{}", stderr_json_error(err));
         return;
     }
     eprintln!("Error: {err:?}");
@@ -358,6 +527,305 @@ pub fn report_error(err: &anyhow::Error, quiet: bool, json_output: bool) {
         && let Some(hint) = hint_for_error(err)
     {
         eprintln!("\n  → {hint}");
+    }
+}
+
+/// Process exit code for a failed command. Output version 1 always exits 1
+/// (plus clap's 2 on argument parsing errors); output version 2 maps failures
+/// deterministically to codes 1 and 3–8.
+pub fn exit_code(err: &anyhow::Error, output_version: OutputVersion) -> i32 {
+    match output_version {
+        OutputVersion::V1 => EXIT_UNEXPECTED,
+        OutputVersion::V2 => classify_v2_error(err).exit_code,
+    }
+}
+
+/// The structured JSON error object written to stdout under output version 2.
+#[cfg(test)]
+pub fn v2_json_error(err: &anyhow::Error) -> serde_json::Value {
+    classify_v2_error(err).to_json()
+}
+
+struct V2ErrorInfo {
+    exit_code: i32,
+    status: Option<u16>,
+    error_type: String,
+    message: String,
+    hint: Option<String>,
+    retryable: bool,
+    approval_id: Option<String>,
+    approval_url: Option<String>,
+    candidates: Option<Vec<logchef_core::error::IdentifierCandidate>>,
+}
+
+impl V2ErrorInfo {
+    fn local(
+        exit_code: i32,
+        error_type: &str,
+        message: String,
+        hint: Option<String>,
+        retryable: bool,
+    ) -> Self {
+        Self {
+            exit_code,
+            status: None,
+            error_type: error_type.to_owned(),
+            message,
+            hint,
+            retryable,
+            approval_id: None,
+            approval_url: None,
+            candidates: None,
+        }
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        let mut inner = serde_json::Map::new();
+        inner.insert("status".into(), serde_json::json!(self.status));
+        inner.insert("error_type".into(), serde_json::json!(self.error_type));
+        inner.insert("message".into(), serde_json::json!(self.message));
+        inner.insert("hint".into(), serde_json::json!(self.hint));
+        inner.insert("retryable".into(), serde_json::json!(self.retryable));
+        if let Some(approval_id) = &self.approval_id {
+            inner.insert("approval_id".into(), serde_json::json!(approval_id));
+        }
+        if let Some(approval_url) = &self.approval_url {
+            inner.insert("approval_url".into(), serde_json::json!(approval_url));
+        }
+        if let Some(candidates) = &self.candidates {
+            inner.insert("candidates".into(), serde_json::json!(candidates));
+        }
+        serde_json::json!({ "error": serde_json::Value::Object(inner) })
+    }
+}
+
+fn classify_v2_error(err: &anyhow::Error) -> V2ErrorInfo {
+    use logchef_core::Error;
+
+    for cause in err.chain() {
+        if let Some(plain) = cause.downcast_ref::<PlainApiError>() {
+            let (exit_code, retryable) =
+                classify_http_error(plain.status, plain.error_type.as_deref());
+            return V2ErrorInfo {
+                exit_code,
+                status: plain.status,
+                error_type: plain
+                    .error_type
+                    .clone()
+                    .unwrap_or_else(|| "api_error".to_owned()),
+                message: plain.message.clone(),
+                hint: None,
+                retryable,
+                approval_id: None,
+                approval_url: None,
+                candidates: None,
+            };
+        }
+        if let Some(core) = cause.downcast_ref::<Error>() {
+            return match core {
+                Error::AuthRequired { reason, fix } => V2ErrorInfo::local(
+                    EXIT_AUTH,
+                    "auth_required",
+                    reason.clone(),
+                    Some(fix.clone()),
+                    false,
+                ),
+                Error::Api {
+                    status,
+                    message,
+                    error_type,
+                    approval_id,
+                    approval_url,
+                } => {
+                    let (exit_code, retryable) =
+                        classify_http_error(*status, error_type.as_deref());
+                    V2ErrorInfo {
+                        exit_code,
+                        status: *status,
+                        error_type: error_type.clone().unwrap_or_else(|| "api_error".to_owned()),
+                        message: message.clone(),
+                        hint: hint_for_error(err),
+                        retryable,
+                        approval_id: approval_id.clone(),
+                        approval_url: approval_url.clone(),
+                        candidates: None,
+                    }
+                }
+                Error::NotFound { message } => V2ErrorInfo::local(
+                    EXIT_NOT_FOUND,
+                    "not_found",
+                    message.clone(),
+                    hint_for_error(err),
+                    false,
+                ),
+                Error::AmbiguousIdentifier {
+                    candidates,
+                    message,
+                } => V2ErrorInfo {
+                    candidates: Some(candidates.clone()),
+                    ..V2ErrorInfo::local(
+                        EXIT_CONFLICT,
+                        "ambiguous_identifier",
+                        message.clone(),
+                        hint_for_error(err),
+                        false,
+                    )
+                },
+                Error::InvalidInput(message) => V2ErrorInfo::local(
+                    EXIT_INVALID_INPUT,
+                    "invalid_input",
+                    message.clone(),
+                    hint_for_error(err),
+                    false,
+                ),
+                Error::Network(_) => V2ErrorInfo::local(
+                    EXIT_TRANSIENT,
+                    "network_error",
+                    format!("{err:#}"),
+                    hint_for_error(err),
+                    true,
+                ),
+                Error::OAuth(_)
+                | Error::OAuthRedirect { .. }
+                | Error::AuthCancelled
+                | Error::AuthTimeout => {
+                    let (error_type, retryable) = match core {
+                        Error::AuthTimeout => ("auth_timeout", true),
+                        Error::AuthCancelled => ("auth_cancelled", false),
+                        _ => ("oauth_error", false),
+                    };
+                    V2ErrorInfo::local(
+                        EXIT_AUTH,
+                        error_type,
+                        format!("{err:#}"),
+                        hint_for_error(err),
+                        retryable,
+                    )
+                }
+                Error::Config(_) => V2ErrorInfo::local(
+                    EXIT_INVALID_INPUT,
+                    "config_error",
+                    format!("{err:#}"),
+                    hint_for_error(err),
+                    false,
+                ),
+                Error::InvalidUrl(_) | Error::Json(_) => V2ErrorInfo::local(
+                    EXIT_INVALID_INPUT,
+                    "invalid_input",
+                    format!("{err:#}"),
+                    hint_for_error(err),
+                    false,
+                ),
+                Error::Other(_) | Error::Io(_) => V2ErrorInfo::local(
+                    EXIT_UNEXPECTED,
+                    "unexpected_error",
+                    format!("{err:#}"),
+                    hint_for_error(err),
+                    false,
+                ),
+            };
+        }
+        if cause.downcast_ref::<reqwest::Error>().is_some() {
+            return V2ErrorInfo::local(
+                EXIT_TRANSIENT,
+                "network_error",
+                format!("{err:#}"),
+                hint_for_error(err),
+                true,
+            );
+        }
+        if cause.downcast_ref::<std::io::Error>().is_some() {
+            return V2ErrorInfo::local(
+                EXIT_UNEXPECTED,
+                "unexpected_error",
+                format!("{err:#}"),
+                hint_for_error(err),
+                false,
+            );
+        }
+        if cause.downcast_ref::<serde_json::Error>().is_some()
+            || cause.downcast_ref::<url::ParseError>().is_some()
+            || cause.downcast_ref::<std::num::ParseIntError>().is_some()
+            || cause.downcast_ref::<chrono::ParseError>().is_some()
+        {
+            return V2ErrorInfo::local(
+                EXIT_INVALID_INPUT,
+                "invalid_input",
+                format!("{err:#}"),
+                hint_for_error(err),
+                false,
+            );
+        }
+    }
+
+    let message = format!("{err:#}");
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("not authenticated")
+        || lower.contains("no context configured")
+        || lower.contains("run 'logchef auth'")
+        || lower.contains("token required")
+    {
+        return V2ErrorInfo::local(
+            EXIT_AUTH,
+            "auth_required",
+            message,
+            hint_for_error(err),
+            false,
+        );
+    }
+
+    V2ErrorInfo::local(
+        EXIT_UNEXPECTED,
+        "unexpected_error",
+        message,
+        hint_for_error(err),
+        false,
+    )
+}
+
+fn classify_http_error(status: Option<u16>, error_type: Option<&str>) -> (i32, bool) {
+    use logchef_core::error::{
+        APPROVAL_REQUIRED, IDEMPOTENCY_CONFLICT, IDEMPOTENCY_IN_PROGRESS, INSUFFICIENT_SCOPE,
+        MANAGED_RESOURCE, OUTBOUND_APPROVAL_REQUIRED, SESSION_REQUIRED, TOO_MANY_PENDING_APPROVALS,
+        WRITE_GRANT_EXPIRED,
+    };
+
+    match error_type {
+        Some(SESSION_REQUIRED) => return (EXIT_AUTH, false),
+        Some(APPROVAL_REQUIRED) => return (EXIT_FORBIDDEN, true),
+        Some(
+            INSUFFICIENT_SCOPE
+            | WRITE_GRANT_EXPIRED
+            | OUTBOUND_APPROVAL_REQUIRED
+            | MANAGED_RESOURCE
+            | "DEMO_INSTANCE",
+        ) => {
+            return (EXIT_FORBIDDEN, false);
+        }
+        Some(TOO_MANY_PENDING_APPROVALS) => return (EXIT_TRANSIENT, true),
+        Some(IDEMPOTENCY_IN_PROGRESS) => return (EXIT_CONFLICT, true),
+        Some(IDEMPOTENCY_CONFLICT | "revision_mismatch") => return (EXIT_CONFLICT, false),
+        _ => {}
+    }
+
+    match status {
+        Some(401) => (EXIT_AUTH, false),
+        Some(403) => (EXIT_FORBIDDEN, false),
+        Some(404) => (EXIT_NOT_FOUND, false),
+        Some(408 | 429 | 500..=599) => (EXIT_TRANSIENT, true),
+        Some(409 | 412 | 428) => (EXIT_CONFLICT, false),
+        Some(400 | 413 | 415 | 422) => (EXIT_INVALID_INPUT, false),
+        _ => match error_type {
+            Some("AuthenticationError") => (EXIT_AUTH, false),
+            Some("AuthorizationError") => (EXIT_FORBIDDEN, false),
+            Some("NotFoundError") => (EXIT_NOT_FOUND, false),
+            Some("ConflictError") => (EXIT_CONFLICT, false),
+            Some("ValidationError" | "ActivityUnsupported" | "ActivityLimitExceeded") => {
+                (EXIT_INVALID_INPUT, false)
+            }
+            Some("DatabaseError" | "ExternalServiceError") => (EXIT_TRANSIENT, true),
+            _ => (EXIT_UNEXPECTED, false),
+        },
     }
 }
 
@@ -393,12 +861,16 @@ pub fn stderr_json_error(err: &anyhow::Error) -> serde_json::Value {
             });
         }
         if let Some(plain) = cause.downcast_ref::<PlainApiError>() {
-            return api_json_error(&plain.message, plain.status, plain.error_type.as_deref());
+            if !plain.v1_local_json {
+                return api_json_error(&plain.message, plain.status, plain.error_type.as_deref());
+            }
+            continue;
         }
         if let Some(logchef_core::Error::Api {
             status,
             message,
             error_type,
+            ..
         }) = cause.downcast_ref()
         {
             return api_json_error(message, *status, error_type.as_deref());
@@ -437,14 +909,21 @@ fn local_json_error(message: &str, error_type: &str) -> serde_json::Value {
     })
 }
 
-/// True when the invoked command (or subcommand) was given `--output json`
-/// or `--output jsonl`. Each command defines its own `--output`, so this reads
-/// the raw value from whichever level has it.
-pub fn wants_json_output(matches: &clap::ArgMatches) -> bool {
+/// True when the invoked command (or subcommand) requested machine-readable
+/// `--output` that should receive JSON errors. Under v1, only `json` and
+/// `jsonl` match (preserving legacy behavior); under v2, every machine-readable
+/// format (`json`, `jsonl`, `json-flat`, `csv`, `msg`) emits the structured
+/// JSON error on stdout.
+pub fn wants_json_output(matches: &clap::ArgMatches, output_version: OutputVersion) -> bool {
     let mut level = Some(matches);
     while let Some(m) = level {
         if let Ok(Some(mut values)) = m.try_get_raw("output")
-            && values.any(|v| v == "json" || v == "jsonl")
+            && values.any(|v| match output_version {
+                OutputVersion::V1 => v == "json" || v == "jsonl",
+                OutputVersion::V2 => {
+                    v == "json" || v == "jsonl" || v == "json-flat" || v == "csv" || v == "msg"
+                }
+            })
         {
             return true;
         }
@@ -469,6 +948,11 @@ pub fn hint_for_error(err: &anyhow::Error) -> Option<String> {
             if suppress_fallback_hint(core) {
                 return None;
             }
+        }
+        if cause.downcast_ref::<reqwest::Error>().is_some() {
+            return Some(
+                "can't reach the server — check the URL/connection, then `logchef doctor`".into(),
+            );
         }
     }
 
@@ -552,9 +1036,32 @@ fn is_self_explanatory_403(message: &str) -> bool {
 
 fn hint_for_core(err: &logchef_core::Error) -> Option<String> {
     use logchef_core::Error;
+    use logchef_core::error::{
+        OUTBOUND_APPROVAL_REQUIRED, SESSION_REQUIRED, TOO_MANY_PENDING_APPROVALS,
+    };
     match err {
         // The message already names the fix.
         Error::AuthRequired { .. } => None,
+        Error::Api {
+            error_type: Some(kind),
+            ..
+        } if kind == OUTBOUND_APPROVAL_REQUIRED => Some(
+            "this alert sends to an outside destination and requires a browser session in the web UI or an API token"
+                .into(),
+        ),
+        Error::Api {
+            error_type: Some(kind),
+            ..
+        } if kind == SESSION_REQUIRED => Some(
+            "this action requires a browser session in the web UI; bearer tokens cannot perform it"
+                .into(),
+        ),
+        Error::Api {
+            error_type: Some(kind),
+            ..
+        } if kind == TOO_MANY_PENDING_APPROVALS => {
+            Some("review pending approvals in Connected Apps (/settings/connected-apps)".into())
+        }
         Error::Api {
             status: Some(401), ..
         } => Some("token invalid or expired — run `logchef auth`".into()),
@@ -572,6 +1079,7 @@ fn hint_for_core(err: &logchef_core::Error) -> Option<String> {
             error_type: Some(kind),
             ..
         } => hint_for_error_type(kind),
+        Error::AmbiguousIdentifier { .. } => Some("pass the numeric ID instead".into()),
         Error::Network(_) => {
             Some("can't reach the server — check the URL/connection, then `logchef doctor`".into())
         }
@@ -620,11 +1128,11 @@ mod tests {
 
     #[test]
     fn stderr_json_error_preserves_status_and_error_type() {
-        let err = anyhow::Error::new(PlainApiError {
-            status: Some(403),
-            message: "Only the creator of alert rule 4 or a global admin can edit it.".into(),
-            error_type: Some("AuthorizationError".into()),
-        });
+        let err = anyhow::Error::new(PlainApiError::new(
+            Some(403),
+            "Only the creator of alert rule 4 or a global admin can edit it.",
+            Some("AuthorizationError".into()),
+        ));
         assert_eq!(hint_for_error(&err), None);
         assert_eq!(
             stderr_json_error(&err),
@@ -646,6 +1154,263 @@ mod tests {
                     "status": null,
                     "error_type": "invalid_input"
                 }
+            })
+        );
+    }
+
+    #[test]
+    fn v1_always_exits_1_while_v2_maps_exit_codes_deterministically() {
+        use logchef_core::Error;
+        use logchef_core::error::IdentifierCandidate;
+
+        let cases: Vec<(anyhow::Error, i32, bool)> = vec![
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(401),
+                    "Invalid token",
+                    Some("AuthenticationError".into()),
+                )),
+                EXIT_AUTH,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::auth_required("prod", "Grant revoked")),
+                EXIT_AUTH,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(401),
+                    "Use the web UI",
+                    Some("session_required".into()),
+                )),
+                EXIT_AUTH,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(403),
+                    "Service accounts are session-only",
+                    Some("session_required".into()),
+                )),
+                EXIT_AUTH,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(403),
+                    "Forbidden",
+                    Some("AuthorizationError".into()),
+                )),
+                EXIT_FORBIDDEN,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(403),
+                    "Outbound destination requires browser session or API token",
+                    Some("outbound_approval_required".into()),
+                )),
+                EXIT_FORBIDDEN,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(403),
+                    "Managed by config",
+                    Some("ManagedResourceError".into()),
+                )),
+                EXIT_FORBIDDEN,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(404),
+                    "Alert not found",
+                    Some("NotFoundError".into()),
+                )),
+                EXIT_NOT_FOUND,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::not_found("Alert 'missing' not found")),
+                EXIT_NOT_FOUND,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(409),
+                    "Revision conflict",
+                    Some("ConflictError".into()),
+                )),
+                EXIT_CONFLICT,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::ambiguous_identifier(
+                    vec![
+                        IdentifierCandidate {
+                            id: 1,
+                            name: "404".into(),
+                        },
+                        IdentifierCandidate {
+                            id: 2,
+                            name: "404".into(),
+                        },
+                    ],
+                    "Saved query name '404' is ambiguous",
+                )),
+                EXIT_CONFLICT,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(400),
+                    "Invalid query",
+                    Some("ValidationError".into()),
+                )),
+                EXIT_INVALID_INPUT,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(422),
+                    "Unprocessable",
+                    Some("ValidationError".into()),
+                )),
+                EXIT_INVALID_INPUT,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::invalid_input("Invalid numeric ID 'abc'")),
+                EXIT_INVALID_INPUT,
+                false,
+            ),
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(408),
+                    "Request timeout",
+                    Some("GeneralError".into()),
+                )),
+                EXIT_TRANSIENT,
+                true,
+            ),
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(429),
+                    "Too many requests",
+                    Some("GeneralError".into()),
+                )),
+                EXIT_TRANSIENT,
+                true,
+            ),
+            (
+                anyhow::Error::new(Error::api_with_type(
+                    Some(503),
+                    "Service unavailable",
+                    Some("GeneralError".into()),
+                )),
+                EXIT_TRANSIENT,
+                true,
+            ),
+            (
+                anyhow::Error::new(Error::other("Failed to parse response: EOF")),
+                EXIT_UNEXPECTED,
+                false,
+            ),
+            (
+                anyhow::Error::new(std::io::Error::other("disk full")),
+                EXIT_UNEXPECTED,
+                false,
+            ),
+            (
+                anyhow::anyhow!("unclassified failure"),
+                EXIT_UNEXPECTED,
+                false,
+            ),
+        ];
+
+        for (err, want_code, want_retryable) in cases {
+            assert_eq!(exit_code(&err, OutputVersion::V1), EXIT_UNEXPECTED, "{err}");
+            assert_eq!(exit_code(&err, OutputVersion::V2), want_code, "{err}");
+            let json = v2_json_error(&err);
+            assert_eq!(json["error"]["retryable"], want_retryable, "{json}");
+        }
+    }
+
+    #[test]
+    fn v2_json_error_emits_outbound_hint_and_candidates_fields() {
+        let outbound_err = anyhow::Error::new(logchef_core::Error::api_with_type(
+            Some(403),
+            "Attaching an outside notification destination is not allowed for OAuth sign-ins.",
+            Some("outbound_approval_required".into()),
+        ));
+        let json = v2_json_error(&outbound_err);
+        assert_eq!(json["error"]["status"], 403);
+        assert_eq!(json["error"]["error_type"], "outbound_approval_required");
+        assert_eq!(json["error"]["retryable"], false);
+        let hint = json["error"]["hint"].as_str().unwrap();
+        assert!(hint.contains("outside"), "{json}");
+        assert!(
+            hint.contains("browser session") && hint.contains("API token"),
+            "{json}"
+        );
+        assert!(!hint.contains("--approval"), "{json}");
+
+        let ambiguous = anyhow::Error::new(logchef_core::Error::ambiguous_identifier(
+            vec![
+                logchef_core::error::IdentifierCandidate {
+                    id: 10,
+                    name: "errors".into(),
+                },
+                logchef_core::error::IdentifierCandidate {
+                    id: 11,
+                    name: "errors".into(),
+                },
+            ],
+            "Saved query name 'errors' is ambiguous",
+        ));
+        let json = v2_json_error(&ambiguous);
+        assert_eq!(json["error"]["status"], serde_json::Value::Null);
+        assert_eq!(json["error"]["error_type"], "ambiguous_identifier");
+        assert_eq!(json["error"]["hint"], "pass the numeric ID instead");
+        assert_eq!(
+            json["error"]["candidates"],
+            serde_json::json!([
+                {"id": 10, "name": "errors"},
+                {"id": 11, "name": "errors"}
+            ])
+        );
+    }
+
+    #[test]
+    fn v2_envelopes_serialize_with_contract_shapes() {
+        let page = PagedList::new(&[1, 2], Some("cur-1"));
+        assert_eq!(
+            serde_json::to_value(page).unwrap(),
+            serde_json::json!({"items": [1, 2], "next_cursor": "cur-1"})
+        );
+        let last_page = PagedList::new(&[3], None);
+        assert_eq!(
+            serde_json::to_value(last_page).unwrap(),
+            serde_json::json!({"items": [3], "next_cursor": null})
+        );
+
+        let write = WriteEnvelope::new(WriteAction::Updated, true, serde_json::json!({"id": 42}))
+            .with_changes(Some(serde_json::json!({
+                "threshold_value": {"from": 10, "to": 25}
+            })))
+            .with_preview(Some(
+                serde_json::json!({"value": 12, "threshold_met": true}),
+            ));
+        assert_eq!(
+            serde_json::to_value(write).unwrap(),
+            serde_json::json!({
+                "action": "updated",
+                "dry_run": true,
+                "data": {"id": 42},
+                "changes": {"threshold_value": {"from": 10, "to": 25}},
+                "preview": {"value": 12, "threshold_met": true}
             })
         );
     }

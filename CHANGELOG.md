@@ -74,6 +74,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **CLI output version 2 and deterministic exit codes (opt-in, RFC 0012 P6).**
+  Added an opt-in `--output-version 1|2` global flag (also configurable via
+  `LOGCHEF_OUTPUT_VERSION`; default `1`) tailored for agents and automation.
+  Default v1 output and exit codes stay backward-compatible — bare JSON arrays
+  from `audit list --output json`, alert/silence write JSON
+  (`{"action","id","saved","alert"|"silence"}`), stderr error JSON, first-match
+  team/source and name-first `collections` resolution, and exit code `1` on
+  runtime errors — with four minor v1 differences: `--quiet` now also drops
+  `Warning:`/`note:` lines in `alerts test|backtest|--dry-run`, `explain`,
+  `histogram`, `open`, `advisor --ddl`, `tail` reconnecting lines, and the
+  `"Running saved query:"` line; `alerts get abc` (and other alert subcommands)
+  performs a name lookup (exit `1`) instead of a clap exit `2`; and
+  `saved-queries -S` and `tail -S` now also match VictoriaLogs/Loki base URLs;
+  and a connection dropped mid-stream in `sql --stream` or a CSV export reports
+  `error_type` `network_error` instead of `invalid_input`.
+  Under opt-in `--output-version 2`, the CLI maps failures deterministically to
+  exit codes `0`–`8` (`1` I/O or unclassified error, `3` auth/`session_required`,
+  `4` forbidden/scope/managed resource/`outbound_approval_required`, `5` not
+  found or zero-match name lookup, `6` conflict or ambiguous name with
+  candidate IDs, `7` invalid input, `8` HTTP 408/429/5xx or network/stream
+  error), writes structured error JSON
+  (`{"error":{"status","error_type","message","hint","retryable",...}}`) to
+  stdout on machine-readable `--output` formats with a short human summary on
+  stderr, wraps cursor-paginated lists (`audit list`, now with `--cursor` and
+  `--all`) in `{"items":[...],"next_cursor":...}`, and wraps alert and silence
+  writes in `{"action","dry_run","data","changes","preview"}`. Also added
+  boolean `--id` / `--name` disambiguation flags on positional identifier
+  lookups (`alerts`, `saved-queries`, `collections`, `advisor`) and a stderr
+  deprecation notice on legacy `logchef collections` pointing to
+  `logchef saved-queries`. The new flags require a CLI release newer than
+  `0.5.0`.
 - **Temporary OAuth write grants for CLI and MCP sign-ins (RFC 0012 P3).**
   Added opt-in, time-limited OAuth step-up write grants, starting with
   `alerts:write` (inside-only alert rule create, update, and previews).

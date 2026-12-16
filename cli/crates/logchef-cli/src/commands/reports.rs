@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use clap::{Args, Subcommand};
 use logchef_core::Config;
@@ -129,7 +129,7 @@ async fn list(args: ListArgs, global: GlobalArgs) -> Result<()> {
 
 async fn runs(args: RunsArgs, global: GlobalArgs) -> Result<()> {
     if !(1..=100).contains(&args.limit) {
-        bail!("--limit must be 1 to 100");
+        return Err(logchef_core::Error::invalid_input("--limit must be 1 to 100").into());
     }
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
@@ -181,6 +181,7 @@ fn explain(
             logchef_core::Error::Api {
                 status: Some(403),
                 message,
+                error_type,
                 ..
             },
             _,
@@ -195,21 +196,37 @@ fn explain(
             } else {
                 format!(": {message}")
             };
-            anyhow!(
-                "The server refused to {action}{reason}\n\
-                 It needs an API token with the {scope} scope (or *). A `logchef auth` sign-in \
-                 cannot reach reports. Create one under {API_TOKENS_PAGE}, then pass it with \
-                 --token or LOGCHEF_AUTH_TOKEN.{admin}"
+            anyhow::Error::new(
+                ui::PlainApiError::new(
+                    Some(403),
+                    format!(
+                        "The server refused to {action}{reason}\n\
+                         It needs an API token with the {scope} scope (or *). A `logchef auth` sign-in \
+                         cannot reach reports. Create one under {API_TOKENS_PAGE}, then pass it with \
+                         --token or LOGCHEF_AUTH_TOKEN.{admin}"
+                    ),
+                    error_type,
+                )
+                .preserve_v1_as_local(),
             )
         }
         (
             logchef_core::Error::Api {
-                status: Some(404), ..
+                status: Some(404),
+                error_type,
+                ..
             },
             Some(id),
-        ) => anyhow!(
-            "Report {id} was not found, or you are not its owner or a global admin. \
-             Only they read its runs or start one. List yours with `logchef reports list`."
+        ) => anyhow::Error::new(
+            ui::PlainApiError::new(
+                Some(404),
+                format!(
+                    "Report {id} was not found, or you are not its owner or a global admin. \
+                     Only they read its runs or start one. List yours with `logchef reports list`."
+                ),
+                error_type,
+            )
+            .preserve_v1_as_local(),
         ),
         (other, _) => anyhow::Error::new(other).context(format!("Failed to {action}")),
     }

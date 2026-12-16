@@ -7,15 +7,18 @@ use logchef_core::api::{
     AggregationInfo, Client, Collection, CollectionQueryContent, Column, QueryRequest, QueryStats,
     SqlQueryRequest,
 };
-use logchef_core::cache::{Cache, Identifier, parse_identifier};
+use logchef_core::cache::{
+    Cache, Identifier, IdentifierMode, parse_identifier, parse_identifier_with_mode,
+    resolve_unique_name,
+};
 use logchef_core::highlight::{
     FormatOptions, HighlightOptions, Highlighter, format_log_entry_with_options,
 };
 use logchef_core::timerange::{TimeInput, resolve_time_range};
 use serde::Serialize;
 
-use crate::cli::GlobalArgs;
-use crate::commands::query;
+use crate::cli::{GlobalArgs, OutputVersion};
+use crate::commands::{IdentifierFlags, cache_sources, query, resolve_source, resolve_team};
 use crate::session;
 use crate::ui;
 
@@ -30,8 +33,12 @@ use crate::ui;
   # Run one with a variable override, as JSON
   logchef collections 'By Service' --var service=api --output json")]
 pub struct CollectionsArgs {
-    /// Collection name to run (optional - lists collections if not provided)
-    name: Option<String>,
+    /// Collection name or numeric ID to run (optional - lists collections if not provided)
+    #[arg(value_name = "NAME")]
+    query: Option<String>,
+
+    #[command(flatten)]
+    identifier: IdentifierFlags,
 
     /// Team ID or name
     #[arg(long, short = 't')]
@@ -107,6 +114,19 @@ struct JsonOutput<'a> {
 }
 
 pub async fn run(args: CollectionsArgs, global: GlobalArgs) -> Result<()> {
+    if !global.quiet {
+        eprintln!(
+            "Deprecated: `logchef collections` lists and runs saved queries; use `logchef saved-queries` instead."
+        );
+    }
+
+    if args.query.is_none() && (args.identifier.id || args.identifier.name) {
+        return Err(logchef_core::Error::invalid_input(
+            "--id and --name require a collection identifier",
+        )
+        .into());
+    }
+
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
     let (client, ctx) = (&s.client, &s.ctx);
@@ -118,7 +138,7 @@ pub async fn run(args: CollectionsArgs, global: GlobalArgs) -> Result<()> {
     // Clone args values we need before any potential moves
     let arg_team = args.team.clone();
     let arg_source = args.source.clone();
-    let arg_name = args.name.clone();
+    let arg_name = args.query.clone();
 
     // Detect interactive mode
     let is_interactive = arg_name.is_none()
@@ -132,80 +152,27 @@ pub async fn run(args: CollectionsArgs, global: GlobalArgs) -> Result<()> {
     let team_id = if is_interactive {
         prompt_team_interactive(client, &mut cache).await?
     } else {
-        let team_input = arg_team.or(default_team).ok_or_else(|| {
-            anyhow::anyhow!(
-                "Team not specified. Use --team or set defaults.team. List teams with 'logchef teams'."
-            )
-        })?;
-
-        match parse_identifier(&team_input) {
-            Identifier::Id(id) => id,
-            Identifier::Name(name) => {
-                if let Some(id) = cache.get_team_id(&name) {
-                    id
-                } else {
-                    let teams = client.list_teams().await.context("Failed to list teams")?;
-                    cache.set_teams(
-                        &teams
-                            .iter()
-                            .map(|t| (t.name.clone(), t.id))
-                            .collect::<Vec<_>>(),
-                    );
-                    teams
-                        .iter()
-                        .find(|t| t.name.eq_ignore_ascii_case(&name))
-                        .map(|t| t.id)
-                        .ok_or_else(|| anyhow::anyhow!("Team '{}' not found", name))?
-                }
-            }
-        }
+        resolve_team(
+            client,
+            &mut cache,
+            arg_team.or(default_team),
+            global.output_version,
+        )
+        .await?
     };
 
     // Resolve source
     let source_id = if is_interactive {
         prompt_source_interactive(client, team_id, &mut cache).await?
     } else {
-        let source_input = arg_source.or(default_source).ok_or_else(|| {
-            anyhow::anyhow!(
-                "Source not specified. Use --source or set defaults.source. List sources with 'logchef sources --team <team>'."
-            )
-        })?;
-
-        match parse_identifier(&source_input) {
-            Identifier::Id(id) => id,
-            Identifier::Name(name) => {
-                if let Some(id) = cache.get_source_id(team_id, &name) {
-                    id
-                } else {
-                    let sources = client
-                        .list_sources(team_id)
-                        .await
-                        .context("Failed to list sources")?;
-
-                    let mut cache_entries: Vec<(String, i64)> =
-                        sources.iter().map(|s| (s.name.clone(), s.id)).collect();
-                    for s in &sources {
-                        if let Some(target_ref) = s.target_ref() {
-                            cache_entries.push((target_ref, s.id));
-                        }
-                    }
-                    cache.set_sources(team_id, &cache_entries);
-
-                    sources
-                        .iter()
-                        .find(|s| s.name.eq_ignore_ascii_case(&name))
-                        .or_else(|| {
-                            sources.iter().find(|s| {
-                                s.target_ref()
-                                    .map(|r| r.eq_ignore_ascii_case(&name))
-                                    .unwrap_or(false)
-                            })
-                        })
-                        .map(|s| s.id)
-                        .ok_or_else(|| anyhow::anyhow!("Source '{}' not found", name))?
-                }
-            }
-        }
+        resolve_source(
+            client,
+            &mut cache,
+            team_id,
+            arg_source.or(default_source),
+            global.output_version,
+        )
+        .await?
     };
 
     // Fetch collections
@@ -216,19 +183,21 @@ pub async fn run(args: CollectionsArgs, global: GlobalArgs) -> Result<()> {
 
     // If no name provided (or list output), show the list
     if arg_name.is_none() && !is_interactive {
-        return list_collections(&collections, &args);
+        return list_collections(&collections, &args, global.output_version);
     }
 
     // Get the collection to run
     let collection = if is_interactive {
         prompt_collection_interactive(&collections)?
     } else {
-        let name = arg_name.as_ref().unwrap();
-        collections
-            .iter()
-            .find(|c| c.name.eq_ignore_ascii_case(name))
-            .ok_or_else(|| anyhow::anyhow!("Collection '{}' not found", name))?
-            .clone()
+        let input = arg_name.as_deref().unwrap();
+        select_collection(
+            &collections,
+            input,
+            args.identifier.mode(),
+            global.output_version,
+        )?
+        .clone()
     };
 
     // Run the collection
@@ -245,8 +214,50 @@ pub async fn run(args: CollectionsArgs, global: GlobalArgs) -> Result<()> {
     .await
 }
 
-fn list_collections(collections: &[Collection], args: &CollectionsArgs) -> Result<()> {
-    if collections.is_empty() {
+fn select_collection<'a>(
+    collections: &'a [Collection],
+    input: &str,
+    mode: IdentifierMode,
+    output_version: OutputVersion,
+) -> Result<&'a Collection> {
+    if !output_version.is_v2() && mode == IdentifierMode::Auto {
+        if let Some(found) = collections
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(input))
+        {
+            return Ok(found);
+        }
+        if let Identifier::Id(id) = parse_identifier(input)
+            && let Some(found) = collections.iter().find(|c| c.id == id)
+        {
+            return Ok(found);
+        }
+        return Err(
+            logchef_core::Error::not_found(format!("Collection '{}' not found", input)).into(),
+        );
+    }
+    match parse_identifier_with_mode(input, mode)? {
+        Identifier::Id(id) => collections.iter().find(|c| c.id == id).ok_or_else(|| {
+            logchef_core::Error::not_found(format!("Collection '{}' not found", id)).into()
+        }),
+        Identifier::Name(name) => {
+            let matches: Vec<&Collection> = collections
+                .iter()
+                .filter(|c| c.name.eq_ignore_ascii_case(&name))
+                .collect();
+            let id =
+                resolve_unique_name("Collection", &name, &matches, |c| c.id, |c| c.name.clone())?;
+            Ok(collections.iter().find(|c| c.id == id).unwrap())
+        }
+    }
+}
+
+fn list_collections(
+    collections: &[Collection],
+    args: &CollectionsArgs,
+    output_version: OutputVersion,
+) -> Result<()> {
+    if collections.is_empty() && !output_version.is_v2() {
         println!("No collections found for this source.");
         return Ok(());
     }
@@ -271,6 +282,10 @@ fn list_collections(collections: &[Collection], args: &CollectionsArgs) -> Resul
             );
         }
         OutputFormat::List | OutputFormat::Text | OutputFormat::Table => {
+            if collections.is_empty() {
+                println!("No collections found for this source.");
+                return Ok(());
+            }
             println!("{:<4} {:<30} {:<12} DESCRIPTION", "ID", "NAME", "TYPE");
             println!("{}", "-".repeat(70));
             for c in collections {
@@ -364,11 +379,13 @@ async fn run_collection(
     };
     let limit = args.limit.or(content.limit).unwrap_or(100);
 
-    eprintln!(
-        "Running collection: {} ({})",
-        collection.name,
-        collection_query_label(collection)
-    );
+    if !quiet {
+        eprintln!(
+            "Running collection: {} ({})",
+            collection.name,
+            collection_query_label(collection)
+        );
+    }
 
     let response = if collection.query_language == "logchefql" {
         let time_range = resolve_time_range(
@@ -646,14 +663,7 @@ async fn prompt_source_interactive(
         .find(|s| selection.starts_with(&s.name))
         .ok_or_else(|| anyhow::anyhow!("Source not found"))?;
 
-    let mut cache_entries: Vec<(String, i64)> =
-        sources.iter().map(|s| (s.name.clone(), s.id)).collect();
-    for s in &sources {
-        if let Some(target_ref) = s.target_ref() {
-            cache_entries.push((target_ref, s.id));
-        }
-    }
-    cache.set_sources(team_id, &cache_entries);
+    cache_sources(cache, team_id, &sources);
 
     Ok(source.id)
 }

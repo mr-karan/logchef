@@ -56,8 +56,14 @@ Use whichever is available:
 1. **Logchef MCP**: call `get_meta`. The tools this skill needs exist from the
    release that added `test_alert`; if `get_meta` shows an older server, say
    which steps fall back to the web UI.
-2. **`logchef` CLI**: run `logchef doctor` (it also reports read scopes a
-   sign-in lacks), then `logchef skills get core --full` for syntax and flags.
+2. **`logchef` CLI**: pass `--output-version 2` as a flag on CLI invocations
+   (it fails loudly on older CLIs instead of silently falling back to v1; or
+   check `logchef --version` first if exporting `LOGCHEF_OUTPUT_VERSION=2`) to
+   get deterministic exit codes (`0`–`8`; on exit `8`, retry reads and re-list
+   or check before retrying writes) and uniform JSON envelopes
+   (`{items, next_cursor}`, `{action, dry_run, data, changes, preview}`, and
+   structured stdout errors), run `logchef doctor` (it also reports read scopes
+   a sign-in lacks), then `logchef skills get core --full` for syntax and flags.
 3. **Neither**: stop. `logchef agent setup --host <claude-code|codex|cursor>`
    prints the connection steps.
 

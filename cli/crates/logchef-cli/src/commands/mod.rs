@@ -28,11 +28,42 @@ pub mod teams;
 pub mod views;
 pub mod whoami;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use chrono::Duration;
-use logchef_core::api::Client;
-use logchef_core::cache::{Cache, Identifier, parse_identifier};
+use clap::Args;
+use logchef_core::api::{Client, Source, Team};
+use logchef_core::cache::{
+    Cache, Identifier, IdentifierMode, parse_identifier, resolve_unique_name,
+};
+use std::collections::{BTreeMap, HashMap};
 use std::io::{IsTerminal, Read, Write};
+
+use crate::cli::OutputVersion;
+
+/// Shared `--id` / `--name` disambiguation flags for commands that take a
+/// positional object identifier (ID or name).
+#[derive(Args, Clone, Copy, Debug, Default)]
+pub(crate) struct IdentifierFlags {
+    /// Force numeric ID parsing for the positional identifier
+    #[arg(long, conflicts_with = "name")]
+    pub(crate) id: bool,
+
+    /// Force name lookup for the positional identifier (for numeric names like "404")
+    #[arg(long, conflicts_with = "id")]
+    pub(crate) name: bool,
+}
+
+impl IdentifierFlags {
+    pub(crate) fn mode(self) -> IdentifierMode {
+        if self.id {
+            IdentifierMode::Id
+        } else if self.name {
+            IdentifierMode::Name
+        } else {
+            IdentifierMode::Auto
+        }
+    }
+}
 
 /// Parses a relative lookback string (e.g. `15m`, `1h`, `24h`, `7d`, `2w`)
 /// into a `chrono::Duration`. A bare number is treated as minutes. Shared by
@@ -65,16 +96,81 @@ pub(crate) fn parse_lookback(s: &str) -> Result<Duration> {
     }
 }
 
+/// Caches source names and non-colliding target-ref aliases for a team.
+/// A target-ref alias is cached only when no source shares that name and only
+/// one source has that target ref.
+pub(crate) fn cache_sources(cache: &mut Cache, team_id: i64, sources: &[Source]) {
+    let mut name_counts: HashMap<String, usize> = HashMap::new();
+    let mut target_counts: HashMap<String, usize> = HashMap::new();
+    for source in sources {
+        *name_counts
+            .entry(source.name.to_ascii_lowercase())
+            .or_insert(0) += 1;
+        if let Some(target_ref) = source.target_ref() {
+            *target_counts
+                .entry(target_ref.to_ascii_lowercase())
+                .or_insert(0) += 1;
+        }
+    }
+    let mut cache_entries = Vec::with_capacity(sources.len() * 2);
+    for source in sources {
+        if name_counts
+            .get(&source.name.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0)
+            == 1
+        {
+            cache_entries.push((source.name.clone(), source.id));
+        }
+        if let Some(target_ref) = source.target_ref() {
+            let lower = target_ref.to_ascii_lowercase();
+            if !name_counts.contains_key(&lower)
+                && target_counts.get(&lower).copied().unwrap_or(0) == 1
+            {
+                cache_entries.push((target_ref, source.id));
+            }
+        }
+    }
+    cache.set_sources(team_id, &cache_entries);
+}
+
+/// Selects a team ID by case-insensitive name from an already-fetched list.
+/// Under output v1, keeps legacy first-match semantics; under v2, rejects
+/// ambiguous names with exit 6 and candidate IDs.
+pub(crate) fn select_team_id(
+    teams: &[Team],
+    name: &str,
+    output_version: OutputVersion,
+) -> Result<i64> {
+    let matches: Vec<_> = teams
+        .iter()
+        .filter(|team| team.name.eq_ignore_ascii_case(name))
+        .collect();
+    if !output_version.is_v2() {
+        return matches.first().map(|team| team.id).ok_or_else(|| {
+            logchef_core::Error::not_found(format!("Team '{name}' not found")).into()
+        });
+    }
+    Ok(resolve_unique_name(
+        "Team",
+        name,
+        &matches,
+        |team| team.id,
+        |team| team.name.clone(),
+    )?)
+}
+
 /// Resolves a team identifier (ID or name) to a team ID, populating the cache
 /// on a name lookup. Shared by the non-interactive commands.
 pub(crate) async fn resolve_team(
     client: &Client,
     cache: &mut Cache,
     team: Option<String>,
+    output_version: OutputVersion,
 ) -> Result<i64> {
     let team = team.ok_or_else(|| {
-        anyhow::anyhow!(
-            "Team not specified. Use --team or set defaults.team. List teams with 'logchef teams'."
+        logchef_core::Error::invalid_input(
+            "Team not specified. Use --team or set defaults.team. List teams with 'logchef teams'.",
         )
     })?;
 
@@ -91,11 +187,7 @@ pub(crate) async fn resolve_team(
                     .map(|team| (team.name.clone(), team.id))
                     .collect::<Vec<_>>(),
             );
-            teams
-                .iter()
-                .find(|team| team.name.eq_ignore_ascii_case(&name))
-                .map(|team| team.id)
-                .ok_or_else(|| anyhow::anyhow!("Team '{}' not found", name))
+            select_team_id(&teams, &name, output_version)
         }
     }
 }
@@ -108,10 +200,11 @@ pub(crate) async fn resolve_source(
     cache: &mut Cache,
     team_id: i64,
     source: Option<String>,
+    output_version: OutputVersion,
 ) -> Result<i64> {
     let source = source.ok_or_else(|| {
-        anyhow::anyhow!(
-            "Source not specified. Use --source or set defaults.source. List sources with 'logchef sources --team <team>'."
+        logchef_core::Error::invalid_input(
+            "Source not specified. Use --source or set defaults.source. List sources with 'logchef sources --team <team>'.",
         )
     })?;
 
@@ -125,29 +218,34 @@ pub(crate) async fn resolve_source(
                 .list_sources(team_id)
                 .await
                 .context("Failed to list sources")?;
-            let mut cache_entries = sources
+            cache_sources(cache, team_id, &sources);
+            let mut matches: Vec<_> = sources
                 .iter()
-                .map(|source| (source.name.clone(), source.id))
-                .collect::<Vec<_>>();
-            for source in &sources {
-                if let Some(target_ref) = source.target_ref() {
-                    cache_entries.push((target_ref, source.id));
-                }
-            }
-            cache.set_sources(team_id, &cache_entries);
-            sources
-                .iter()
-                .find(|source| source.name.eq_ignore_ascii_case(&name))
-                .or_else(|| {
-                    sources.iter().find(|source| {
+                .filter(|source| source.name.eq_ignore_ascii_case(&name))
+                .collect();
+            if matches.is_empty() {
+                matches = sources
+                    .iter()
+                    .filter(|source| {
                         source
                             .target_ref()
                             .map(|target| target.eq_ignore_ascii_case(&name))
                             .unwrap_or(false)
                     })
-                })
-                .map(|source| source.id)
-                .ok_or_else(|| anyhow::anyhow!("Source '{}' not found", name))
+                    .collect();
+            }
+            if !output_version.is_v2() {
+                return matches.first().map(|source| source.id).ok_or_else(|| {
+                    logchef_core::Error::not_found(format!("Source '{name}' not found")).into()
+                });
+            }
+            Ok(resolve_unique_name(
+                "Source",
+                &name,
+                &matches,
+                |source| source.id,
+                |source| source.name.clone(),
+            )?)
         }
     }
 }
@@ -158,12 +256,50 @@ pub(crate) async fn resolve_source_id(
     cache: &mut Cache,
     team: Option<String>,
     source: String,
+    output_version: OutputVersion,
 ) -> Result<i64> {
     if let Identifier::Id(id) = parse_identifier(&source) {
         return Ok(id);
     }
-    let team_id = resolve_team(client, cache, team).await?;
-    resolve_source(client, cache, team_id, Some(source)).await
+    let team_id = resolve_team(client, cache, team, output_version).await?;
+    resolve_source(client, cache, team_id, Some(source), output_version).await
+}
+
+/// Diffs `keys` between two JSON resource snapshots (`before` and `after`).
+pub(crate) fn diff_json_fields(
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+    keys: &[&str],
+) -> BTreeMap<String, (serde_json::Value, serde_json::Value)> {
+    let mut changes = BTreeMap::new();
+    for &key in keys {
+        let old_val = before.get(key).cloned().unwrap_or(serde_json::Value::Null);
+        let new_val = after.get(key).cloned().unwrap_or(serde_json::Value::Null);
+        if !json_values_equal(&old_val, &new_val) {
+            changes.insert(key.to_owned(), (old_val, new_val));
+        }
+    }
+    changes
+}
+
+pub(crate) fn changes_to_json(
+    changes: &BTreeMap<String, (serde_json::Value, serde_json::Value)>,
+) -> serde_json::Value {
+    let obj: serde_json::Map<String, serde_json::Value> = changes
+        .iter()
+        .map(|(k, (from, to))| (k.clone(), serde_json::json!({"from": from, "to": to})))
+        .collect();
+    serde_json::Value::Object(obj)
+}
+
+fn json_values_equal(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    }
 }
 
 pub(crate) fn read_json_object(file: &str, expected: &str) -> Result<serde_json::Value> {
@@ -180,7 +316,10 @@ pub(crate) fn read_json_object(file: &str, expected: &str) -> Result<serde_json:
     let request: serde_json::Value = serde_json::from_str(&text)
         .with_context(|| format!("The request in '{file}' is not valid JSON"))?;
     if !request.is_object() {
-        bail!("The request in '{file}' must be a JSON object, the body of {expected}");
+        return Err(logchef_core::Error::invalid_input(format!(
+            "The request in '{file}' must be a JSON object, the body of {expected}"
+        ))
+        .into());
     }
     Ok(request)
 }
@@ -225,9 +364,10 @@ pub(crate) fn sanitize_for_prompt(value: &str) -> String {
 pub(crate) fn confirm_delete(yes: bool, subject: &str, prompt: &str) -> Result<()> {
     match delete_confirm_decision(yes, std::io::stdin().is_terminal(), crate::env_flags::ci()) {
         DeleteConfirm::Proceed => Ok(()),
-        DeleteConfirm::RefuseNonInteractive => {
-            bail!("Refusing to delete {subject} without --yes: stdin is not a terminal.");
-        }
+        DeleteConfirm::RefuseNonInteractive => Err(logchef_core::Error::invalid_input(format!(
+            "Refusing to delete {subject} without --yes: stdin is not a terminal."
+        ))
+        .into()),
         DeleteConfirm::Prompt => {
             eprint!("{prompt}");
             let _ = std::io::stderr().flush();
@@ -236,7 +376,7 @@ pub(crate) fn confirm_delete(yes: bool, subject: &str, prompt: &str) -> Result<(
                 .read_line(&mut answer)
                 .context("Failed to read confirmation")?;
             if !confirm_from_answer(&answer) {
-                bail!("Delete cancelled.");
+                return Err(logchef_core::Error::invalid_input("Delete cancelled.").into());
             }
             Ok(())
         }

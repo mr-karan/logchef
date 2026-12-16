@@ -6,7 +6,7 @@ use logchef_core::Config;
 use logchef_core::api::{
     Client, Column, ExportSqlRequest, QueryStats, Source, SqlQueryRequest, TemplateVariable,
 };
-use logchef_core::cache::{Cache, Identifier, parse_identifier};
+use logchef_core::cache::Cache;
 use logchef_core::config::Context;
 use logchef_core::highlight::{
     FormatOptions, HighlightOptions, Highlighter, format_log_entry_with_options,
@@ -17,6 +17,7 @@ use std::io::{Read, Write};
 use tokio::time::{Duration, sleep};
 
 use crate::cli::GlobalArgs;
+use crate::commands::{cache_sources, resolve_source, resolve_team};
 use crate::session;
 use crate::ui;
 
@@ -203,80 +204,27 @@ pub async fn run(args: SqlArgs, global: GlobalArgs) -> Result<()> {
     let team_id = if is_interactive {
         prompt_team_interactive(client, &mut cache).await?
     } else {
-        let team_input = arg_team.or(default_team).ok_or_else(|| {
-            anyhow::anyhow!(
-                "Team not specified. Use --team or set defaults.team. List teams with 'logchef teams'."
-            )
-        })?;
-
-        match parse_identifier(&team_input) {
-            Identifier::Id(id) => id,
-            Identifier::Name(name) => {
-                if let Some(id) = cache.get_team_id(&name) {
-                    id
-                } else {
-                    let teams = client.list_teams().await.context("Failed to list teams")?;
-                    cache.set_teams(
-                        &teams
-                            .iter()
-                            .map(|t| (t.name.clone(), t.id))
-                            .collect::<Vec<_>>(),
-                    );
-                    teams
-                        .iter()
-                        .find(|t| t.name.eq_ignore_ascii_case(&name))
-                        .map(|t| t.id)
-                        .ok_or_else(|| anyhow::anyhow!("Team '{}' not found", name))?
-                }
-            }
-        }
+        resolve_team(
+            client,
+            &mut cache,
+            arg_team.or(default_team),
+            global.output_version,
+        )
+        .await?
     };
 
     // Resolve source
     let source_id = if is_interactive {
         prompt_source_interactive(client, team_id, &mut cache).await?
     } else {
-        let source_input = arg_source.or(default_source).ok_or_else(|| {
-            anyhow::anyhow!(
-                "Source not specified. Use --source or set defaults.source. List sources with 'logchef sources --team <team>'."
-            )
-        })?;
-
-        match parse_identifier(&source_input) {
-            Identifier::Id(id) => id,
-            Identifier::Name(name) => {
-                if let Some(id) = cache.get_source_id(team_id, &name) {
-                    id
-                } else {
-                    let sources = client
-                        .list_sources(team_id)
-                        .await
-                        .context("Failed to list sources")?;
-
-                    let mut cache_entries: Vec<(String, i64)> =
-                        sources.iter().map(|s| (s.name.clone(), s.id)).collect();
-                    for s in &sources {
-                        if let Some(target_ref) = s.target_ref() {
-                            cache_entries.push((target_ref, s.id));
-                        }
-                    }
-                    cache.set_sources(team_id, &cache_entries);
-
-                    sources
-                        .iter()
-                        .find(|s| s.name.eq_ignore_ascii_case(&name))
-                        .or_else(|| {
-                            sources.iter().find(|s| {
-                                s.target_ref()
-                                    .map(|r| r.eq_ignore_ascii_case(&name))
-                                    .unwrap_or(false)
-                            })
-                        })
-                        .map(|s| s.id)
-                        .ok_or_else(|| anyhow::anyhow!("Source '{}' not found", name))?
-                }
-            }
-        }
+        resolve_source(
+            client,
+            &mut cache,
+            team_id,
+            arg_source.or(default_source),
+            global.output_version,
+        )
+        .await?
     };
 
     // Read SQL from argument, stdin, or interactive prompt
@@ -413,14 +361,21 @@ pub async fn run(args: SqlArgs, global: GlobalArgs) -> Result<()> {
                         .context("Failed to download CSV export")?;
 
                     let mut stdout = std::io::stdout().lock();
-                    while let Some(chunk) = response
-                        .chunk()
-                        .await
-                        .context("Failed to read CSV export")?
-                    {
-                        stdout
-                            .write_all(&chunk)
-                            .context("Failed to write CSV export to stdout")?;
+                    loop {
+                        match response.chunk().await {
+                            Ok(Some(chunk)) => {
+                                stdout
+                                    .write_all(&chunk)
+                                    .context("Failed to write CSV export to stdout")?;
+                                ui::note_stdout_bytes(&chunk);
+                            }
+                            Ok(None) => break,
+                            Err(err) => {
+                                let _ = stdout.flush();
+                                return Err(anyhow::Error::new(logchef_core::Error::Network(err))
+                                    .context("Failed to read CSV export"));
+                            }
+                        }
                     }
                     stdout.flush().context("Failed to flush stdout")?;
                     return Ok(());
@@ -493,10 +448,21 @@ pub async fn run(args: SqlArgs, global: GlobalArgs) -> Result<()> {
             .context("SQL stream failed")?;
 
         let mut stdout = std::io::stdout().lock();
-        while let Some(chunk) = response.chunk().await.context("Failed to read stream")? {
-            stdout
-                .write_all(&chunk)
-                .context("Failed to write stream to stdout")?;
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    stdout
+                        .write_all(&chunk)
+                        .context("Failed to write stream to stdout")?;
+                    ui::note_stdout_bytes(&chunk);
+                }
+                Ok(None) => break,
+                Err(err) => {
+                    let _ = stdout.flush();
+                    return Err(anyhow::Error::new(logchef_core::Error::Network(err))
+                        .context("Failed to read stream"));
+                }
+            }
         }
         stdout.flush().context("Failed to flush stdout")?;
         return Ok(());
@@ -1403,14 +1369,7 @@ async fn prompt_source_interactive(
         .find(|s| selection.starts_with(&s.name))
         .ok_or_else(|| anyhow::anyhow!("Source not found"))?;
 
-    let mut cache_entries: Vec<(String, i64)> =
-        sources.iter().map(|s| (s.name.clone(), s.id)).collect();
-    for s in &sources {
-        if let Some(target_ref) = s.target_ref() {
-            cache_entries.push((target_ref, s.id));
-        }
-    }
-    cache.set_sources(team_id, &cache_entries);
+    cache_sources(cache, team_id, &sources);
 
     Ok(source.id)
 }

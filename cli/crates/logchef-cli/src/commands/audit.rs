@@ -1,11 +1,11 @@
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use clap::{Args, Subcommand};
 use logchef_core::Config;
 use logchef_core::api::{AuditEvent, AuditEventFilter};
 use logchef_core::auth::API_TOKENS_PAGE;
 
-use crate::cli::GlobalArgs;
+use crate::cli::{GlobalArgs, OutputVersion};
 use crate::commands::parse_lookback;
 use crate::session;
 use crate::ui;
@@ -68,6 +68,14 @@ struct ListArgs {
     #[arg(long, short = 'l', default_value_t = 100)]
     limit: usize,
 
+    /// Resume listing from a previous page's `next_cursor`.
+    #[arg(long)]
+    cursor: Option<String>,
+
+    /// Fetch every page until `next_cursor` is empty (ignores `--limit`).
+    #[arg(long)]
+    all: bool,
+
     /// Output format.
     #[arg(long, default_value = "table")]
     output: OutputFormat,
@@ -93,27 +101,36 @@ pub async fn run(args: AuditArgs, global: GlobalArgs) -> Result<()> {
 }
 
 async fn list(args: ListArgs, global: GlobalArgs) -> Result<()> {
-    if args.limit == 0 {
-        bail!("--limit must be at least 1");
+    if !args.all && args.limit == 0 {
+        return Err(logchef_core::Error::invalid_input("--limit must be at least 1").into());
     }
     let filter = build_filter(&args, Utc::now())?;
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
 
-    let events = s
+    let page = s
         .client
-        .list_audit_events(&filter, args.limit)
+        .list_audit_events_paged(&filter, args.limit, args.cursor.as_deref(), args.all)
         .await
         .map_err(explain_forbidden)?;
 
     match args.output {
-        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&events)?),
+        OutputFormat::Json => match global.output_version {
+            OutputVersion::V1 => println!("{}", serde_json::to_string_pretty(&page.items)?),
+            OutputVersion::V2 => println!(
+                "{}",
+                serde_json::to_string_pretty(&ui::PagedList::new(
+                    &page.items,
+                    page.next_cursor.as_deref(),
+                ))?
+            ),
+        },
         OutputFormat::Jsonl => {
-            for event in &events {
+            for event in &page.items {
                 println!("{}", serde_json::to_string(event)?);
             }
         }
-        OutputFormat::Table => print!("{}", render_table(&events)),
+        OutputFormat::Table => print!("{}", render_table(&page.items)),
     }
     Ok(())
 }
@@ -151,7 +168,9 @@ fn parse_time(value: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
         return Ok(time.with_timezone(&Utc));
     }
     let lookback = parse_lookback(value).map_err(|_| {
-        anyhow!("'{value}' is neither a lookback such as 24h or 7d nor an RFC 3339 time")
+        logchef_core::Error::invalid_input(format!(
+            "'{value}' is neither a lookback such as 24h or 7d nor an RFC 3339 time"
+        ))
     })?;
     Ok(now - lookback)
 }
@@ -162,7 +181,10 @@ fn parse_target(value: &str) -> Result<(Option<String>, Option<String>)> {
         Some((kind, id)) if !kind.is_empty() && !id.is_empty() => {
             Ok((Some(kind.to_owned()), Some(id.to_owned())))
         }
-        _ => bail!("--target takes a type such as source, or type:id such as source:7"),
+        _ => Err(logchef_core::Error::invalid_input(
+            "--target takes a type such as source, or type:id such as source:7",
+        )
+        .into()),
     }
 }
 
@@ -176,18 +198,26 @@ fn explain_forbidden(err: logchef_core::Error) -> anyhow::Error {
         logchef_core::Error::Api {
             status: Some(403),
             message,
+            error_type,
             ..
-        } => anyhow!(
-            "The server refused the audit log{}\n\
-             Reading it needs a global admin's API token with the audit:read scope (or *). \
-             A `logchef auth` sign-in cannot read it. Create one under {API_TOKENS_PAGE}, \
-             then pass it with --token or LOGCHEF_AUTH_TOKEN.",
-            // A missing scope's message says what the advice below says.
-            if scope_denied {
-                ".".to_owned()
-            } else {
-                format!(": {message}")
-            }
+        } => anyhow::Error::new(
+            ui::PlainApiError::new(
+                Some(403),
+                format!(
+                    "The server refused the audit log{}\n\
+                     Reading it needs a global admin's API token with the audit:read scope (or *). \
+                     A `logchef auth` sign-in cannot read it. Create one under {API_TOKENS_PAGE}, \
+                     then pass it with --token or LOGCHEF_AUTH_TOKEN.",
+                    // A missing scope's message says what the advice below says.
+                    if scope_denied {
+                        ".".to_owned()
+                    } else {
+                        format!(": {message}")
+                    }
+                ),
+                error_type,
+            )
+            .preserve_v1_as_local(),
         ),
         other => anyhow::Error::new(other).context("Failed to list audit events"),
     }
@@ -291,6 +321,8 @@ mod tests {
             target: target.map(str::to_owned),
             outcome: Some(Outcome::Failure),
             limit: 100,
+            cursor: None,
+            all: false,
             output: OutputFormat::Table,
         }
     }

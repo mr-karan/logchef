@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
 
-use crate::cli::GlobalArgs;
+use crate::cli::{GlobalArgs, OutputVersion};
+use crate::commands::select_team_id;
 use crate::session;
 use crate::ui;
 
@@ -143,7 +144,13 @@ pub async fn run(args: FindArgs, global: GlobalArgs) -> Result<()> {
     let mut cache = Cache::new(&s.ctx.server_url);
     let timezone = resolve_timezone(s.ctx.defaults.timezone.as_deref()).to_string();
     let client = Arc::new(s.client);
-    let teams = resolve_teams(&client, &mut cache, args.team.as_deref()).await?;
+    let teams = resolve_teams(
+        &client,
+        &mut cache,
+        args.team.as_deref(),
+        global.output_version,
+    )
+    .await?;
     let search = Arc::new(Search {
         pattern: args.pattern.clone(),
         since: args.since.clone(),
@@ -477,6 +484,7 @@ async fn resolve_teams(
     client: &Client,
     cache: &mut Cache,
     team: Option<&str>,
+    output_version: OutputVersion,
 ) -> Result<Vec<Team>> {
     let teams = client.list_teams().await.context("Failed to list teams")?;
     cache.set_teams(
@@ -492,11 +500,7 @@ async fn resolve_teams(
 
     let team_id = match parse_identifier(team) {
         Identifier::Id(id) => id,
-        Identifier::Name(name) => teams
-            .iter()
-            .find(|team| team.name.eq_ignore_ascii_case(&name))
-            .map(|team| team.id)
-            .ok_or_else(|| anyhow::anyhow!("Team '{}' not found", name))?,
+        Identifier::Name(name) => select_team_id(&teams, &name, output_version)?,
     };
 
     Ok(teams

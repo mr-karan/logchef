@@ -80,8 +80,9 @@ pub async fn run(args: OpenArgs, global: GlobalArgs) -> Result<()> {
         .clone()
         .or_else(|| ctx.defaults.source_with_env());
 
-    let team_id = resolve_team(client, &mut cache, team).await?;
-    let source_id = resolve_source(client, &mut cache, team_id, source).await?;
+    let team_id = resolve_team(client, &mut cache, team, global.output_version).await?;
+    let source_id =
+        resolve_source(client, &mut cache, team_id, source, global.output_version).await?;
 
     // The web explorer lives at /logs/explore and hydrates its state from query
     // params (see frontend useUrlState.ts / stores/explore.ts):
@@ -149,10 +150,12 @@ pub async fn run(args: OpenArgs, global: GlobalArgs) -> Result<()> {
     let ui_url = match client.get_meta().await {
         Ok(meta) => meta.data.ui_url,
         Err(e) => {
-            eprintln!(
-                "warning: could not read the server's web UI address ({e}); linking to {}",
-                ctx.server_url
-            );
+            if !global.quiet {
+                eprintln!(
+                    "warning: could not read the server's web UI address ({e}); linking to {}",
+                    ctx.server_url
+                );
+            }
             None
         }
     };

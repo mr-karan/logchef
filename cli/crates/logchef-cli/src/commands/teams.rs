@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use crate::cli::GlobalArgs;
 use crate::session;
+use crate::ui;
 
 #[derive(Args)]
 pub struct TeamsArgs {
@@ -43,7 +44,12 @@ pub async fn run(args: TeamsArgs, global: GlobalArgs) -> Result<()> {
         .await
         .context("Failed to list teams")?;
     if teams.is_empty() {
-        println!("No teams available.");
+        ui::print_empty_list(
+            global.output_version,
+            matches!(args.output, OutputFormat::Json),
+            matches!(args.output, OutputFormat::Jsonl),
+            "No teams available.",
+        );
         return Ok(());
     }
 

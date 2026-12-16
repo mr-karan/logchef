@@ -14,6 +14,10 @@ pub struct ApiErrorResponse {
     pub message: String,
     #[serde(default)]
     pub error_type: Option<String>,
+    #[serde(default)]
+    pub approval_id: Option<String>,
+    #[serde(default)]
+    pub approval_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -679,7 +683,7 @@ impl CollectionQueryContent {
     ) -> crate::error::Result<Vec<TemplateVariable>> {
         let saved = self.variables.as_deref().unwrap_or_default();
         if saved.is_empty() && !overrides.is_empty() {
-            return Err(crate::error::Error::other(
+            return Err(crate::error::Error::invalid_input(
                 "This query has no variables; --var cannot be used",
             ));
         }
@@ -692,12 +696,12 @@ impl CollectionQueryContent {
             std::collections::HashMap::new();
         for item in overrides {
             let (name, value) = item.split_once('=').ok_or_else(|| {
-                crate::error::Error::other(format!(
+                crate::error::Error::invalid_input(format!(
                     "Invalid --var {item:?}, expected name=value. Saved variables: {names}"
                 ))
             })?;
             if name.trim() != name || !saved.iter().any(|v| v.name == name) {
-                return Err(crate::error::Error::other(format!(
+                return Err(crate::error::Error::invalid_input(format!(
                     "Invalid --var name {name:?}. Saved variables: {names}"
                 )));
             }
@@ -714,7 +718,7 @@ impl CollectionQueryContent {
                 {
                     let multi = variable.input_type.as_deref() == Some("multiselect");
                     if supplied.len() > 1 && !multi {
-                        return Err(crate::error::Error::other(format!(
+                        return Err(crate::error::Error::invalid_input(format!(
                             "Repeated --var for {} requires a multiselect variable. Saved variables: {names}", variable.name
                         )));
                     }
@@ -1024,7 +1028,16 @@ pub struct AuditEvent {
 #[derive(Debug, Deserialize)]
 pub(crate) struct AuditEventsPage {
     pub events: Vec<AuditEvent>,
+    #[serde(default)]
     pub next_cursor: String,
+}
+
+/// Result of a paged audit event listing, preserving `next_cursor` for
+/// output version 2's `{items, next_cursor}` envelope (`None` on the last page).
+#[derive(Debug, Clone)]
+pub struct AuditEventsResult {
+    pub items: Vec<AuditEvent>,
+    pub next_cursor: Option<String>,
 }
 
 /// Filters of the audit event list. `None` leaves a filter off; without

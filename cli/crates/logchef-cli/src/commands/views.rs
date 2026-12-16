@@ -1,8 +1,8 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use logchef_core::Config;
 use logchef_core::api::{Client, SavedView, SavedViewList};
-use logchef_core::cache::Cache;
+use logchef_core::cache::{Cache, resolve_unique_name};
 
 use crate::cli::GlobalArgs;
 use crate::commands::{resolve_source, resolve_team};
@@ -68,8 +68,9 @@ async fn list(args: ListArgs, global: GlobalArgs) -> Result<()> {
     let mut cache = Cache::new(&ctx.server_url);
     let team = args.team.or_else(|| ctx.defaults.team_with_env());
     let source = args.source.or_else(|| ctx.defaults.source_with_env());
-    let team_id = resolve_team(client, &mut cache, team).await?;
-    let source_id = resolve_source(client, &mut cache, team_id, source).await?;
+    let team_id = resolve_team(client, &mut cache, team, global.output_version).await?;
+    let source_id =
+        resolve_source(client, &mut cache, team_id, source, global.output_version).await?;
 
     let list = client
         .list_saved_views(team_id, source_id)
@@ -146,20 +147,27 @@ pub(crate) async fn resolve_view(
 /// the three scopes. More than one match is ambiguous: pass the id instead.
 fn find_by_name(list: &SavedViewList, name: &str) -> Result<i64> {
     let matches: Vec<&SavedView> = list.views.iter().filter(|v| v.name == name).collect();
-    match matches.as_slice() {
-        [] => bail!(
-            "No view is named '{name}' for this team and source. List them with 'logchef views list'."
-        ),
-        [view] => Ok(view.id),
-        _ => {
-            let found = matches
-                .iter()
-                .map(|v| format!("  {} ({})", v.id, v.scope))
-                .collect::<Vec<_>>()
-                .join("\n");
-            bail!("View '{name}' matches more than one view. Pass the id with --view:\n{found}")
-        }
-    }
+    resolve_unique_name("View", name, &matches, |v| v.id, |v| v.name.clone())
+        .map_err(|err| match err {
+            logchef_core::Error::NotFound { .. } => logchef_core::Error::not_found(format!(
+                "No view is named '{name}' for this team and source. List them with 'logchef views list'."
+            )),
+            logchef_core::Error::AmbiguousIdentifier { candidates, .. } => {
+                let found = matches
+                    .iter()
+                    .map(|v| format!("  {} ({})", v.id, v.scope))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                logchef_core::Error::ambiguous_identifier(
+                    candidates,
+                    format!(
+                        "View '{name}' matches more than one view. Pass the id with --view:\n{found}"
+                    ),
+                )
+            }
+            other => other,
+        })
+        .map_err(Into::into)
 }
 
 #[cfg(test)]

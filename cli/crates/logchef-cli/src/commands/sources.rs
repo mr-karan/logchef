@@ -3,11 +3,13 @@ use clap::Args;
 use inquire::Select;
 use logchef_core::Config;
 use logchef_core::api::Client;
-use logchef_core::cache::{Cache, Identifier, parse_identifier};
+use logchef_core::cache::Cache;
 use serde::Serialize;
 
 use crate::cli::GlobalArgs;
+use crate::commands::resolve_team;
 use crate::session;
+use crate::ui;
 
 #[derive(Args)]
 pub struct SourcesArgs {
@@ -53,33 +55,13 @@ pub async fn run(args: SourcesArgs, global: GlobalArgs) -> Result<()> {
     let team_id = if is_interactive {
         prompt_team_interactive(client, &mut cache).await?
     } else {
-        let team_input = args.team.or(default_team).ok_or_else(|| {
-            anyhow::anyhow!(
-                "Team not specified. Use --team or set defaults.team. List teams with 'logchef teams'."
-            )
-        })?;
-
-        match parse_identifier(&team_input) {
-            Identifier::Id(id) => id,
-            Identifier::Name(name) => {
-                if let Some(id) = cache.get_team_id(&name) {
-                    id
-                } else {
-                    let teams = client.list_teams().await.context("Failed to list teams")?;
-                    cache.set_teams(
-                        &teams
-                            .iter()
-                            .map(|t| (t.name.clone(), t.id))
-                            .collect::<Vec<_>>(),
-                    );
-                    teams
-                        .iter()
-                        .find(|t| t.name.eq_ignore_ascii_case(&name))
-                        .map(|t| t.id)
-                        .ok_or_else(|| anyhow::anyhow!("Team '{}' not found", name))?
-                }
-            }
-        }
+        resolve_team(
+            client,
+            &mut cache,
+            args.team.or(default_team),
+            global.output_version,
+        )
+        .await?
     };
 
     let sources = client
@@ -88,7 +70,12 @@ pub async fn run(args: SourcesArgs, global: GlobalArgs) -> Result<()> {
         .context("Failed to list sources")?;
 
     if sources.is_empty() {
-        println!("No sources available for this team.");
+        ui::print_empty_list(
+            global.output_version,
+            matches!(args.output, OutputFormat::Json),
+            matches!(args.output, OutputFormat::Jsonl),
+            "No sources available for this team.",
+        );
         return Ok(());
     }
 

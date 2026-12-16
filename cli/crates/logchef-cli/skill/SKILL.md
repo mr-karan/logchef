@@ -75,15 +75,15 @@ source resolve, and prints a fix hint for each problem.
 | `logchef history` | Your recent query history (`--limit`, default 50, max 200; `--output text\|json\|jsonl\|table`). |
 | `logchef tail '<logchefql>'` | Live follow — native server streaming (SSE), works for both backends; `--poll` for the polling fallback. |
 | `logchef find '<pattern>'` | Which sources contain a service / host / message pattern (ClickHouse **and** VictoriaLogs). Searches 4 sources at once (`--concurrency`), skips one that takes longer than `--timeout` (30 s) and names every skipped source on stderr; matches always print. Narrow with `-t` on a server with many sources. |
-| `logchef collections` / `logchef saved-queries` | List/run saved queries (by name, id, or explorer URL; `--var k=v`). |
+| `logchef collections` / `logchef saved-queries` | List/run saved queries (by name, id, or explorer URL; `--var k=v`; `--id` / `--name` to disambiguate numeric names). Legacy `logchef collections` is deprecated and prints a stderr notice pointing to `logchef saved-queries`. |
 | `logchef open [query]` | Open a query in the web explorer — carries the query (`--sql` for native), `--since` or `--from/--to`, `--limit`, and `--view <id\|name>` for a saved view; `--print` just prints the URL. |
 | `logchef views list` | Saved Explorer views of a source (personal, team, source): id, name, scope, default mark, and the parts each sets (columns, sort, display mode, filter, time range). `--output json` for the raw list. Read-only. |
-| `logchef alerts list [-S <src>]` / `get <id>` / `history <id>` / `instances <id>` | Inspect alert rules: list rules you can see (every source or one), show one rule by ID, read recent trigger/resolution history (`--limit`), or list group instances (firing first). Read-only; works with a `logchef auth` sign-in or an API token with `alerts:read`. |
+| `logchef alerts list [-S <src>]` / `get <id\|name>` / `history <id\|name>` / `instances <id\|name>` | Inspect alert rules: list rules you can see (every source or one), show one rule by ID or exact name (`--id` / `--name`), read recent trigger/resolution history (`--limit`), or list group instances (firing first). Read-only; works with a `logchef auth` sign-in or an API token with `alerts:read`. |
 | `logchef alerts test\|backtest\|create\|update\|pause\|resume\|resolve\|delete` | Test or backtest an unsaved rule (`-f <file\|->`, missing `source_id` from `-S`; `backtest` takes `--range 1h\|6h\|24h\|7d` or `--from`/`--to`/`--end` and `--frequency`, up to 120 evaluations, saves nothing). Create, patch, pause, or resume inside-only rules with either a temporary OAuth write grant (`logchef auth --allow-writes alerts`) or an API token with `alerts:write`; attaching outside destinations (webhooks, Slack, PagerDuty, Alertmanager, external email), deleting, and resolving rules require an API token with `alerts:write`. `create` and `update` reject unknown keys and support `--dry-run`; `create` creates rules paused when `is_active` is omitted and checks for duplicate names (`--if-not-exists`, `--allow-duplicate`); `delete` requires `--yes` when non-interactive. See "Alert rules" below. |
 | `logchef silences list\|create\|update\|delete` | List a source's silences (`-S <src>`), or create, replace (`update <id>`), and delete (`delete <id> [--yes]`) silences from a JSON file or stdin (`-f <file\|->`). Unknown keys are refused. Writes need an API token with `alerts:write` (CLI newer than 0.5.0). |
 | `logchef destinations list` | Notification destinations you may put on a rule (id for `destination_ids`, name, type, scope, team, active). A sign-in never sees recipients, URLs or keys. Read-only. |
 | `logchef dashboards list` | Dashboards you can see (yours, and those with a panel on your teams): id, name, panel and tab counts, panel kinds, editable, last change. No panels. Read-only. |
-| `logchef audit list` | Audit events (who changed configuration, signed in or exported data), newest first. Filters: `--since`/`--until` (`24h` or RFC 3339; default the last 7 days), `--action source.update` or `--action source.` for a resource, `--actor <user id>`, `--target source:7`, `--outcome failure`, `--limit` (default 100; pages for you). `--output table\|json\|jsonl`. Global admins only, with an API token that has `audit:read`; a `logchef auth` sign-in cannot read it. Read-only. |
+| `logchef audit list` | Audit events (who changed configuration, signed in or exported data), newest first. Filters: `--since`/`--until` (`24h` or RFC 3339; default the last 7 days), `--action source.update` or `--action source.` for a resource, `--actor <user id>`, `--target source:7`, `--outcome failure`, `--limit` (default 100), `--cursor <cursor>` to resume a page, `--all` to fetch every page. `--output table\|json\|jsonl` (with `--output-version 2 --output json`, wraps results in `{"items":[...],"next_cursor":...}`). Global admins only, with an API token that has `audit:read`; a `logchef auth` sign-in cannot read it. Read-only. |
 | `logchef advisor <source>` | Schema advice for a ClickHouse source: indexes, materialized columns, types, codecs, keys, each with evidence, gain, cost and the DDL to copy. `<source>` is an id, a name or `database.table`. `--refresh` analyzes first (reads system tables and a budgeted sample; `--window-days 7..90`, default 30). `--ddl` prints only the statements of findings that are not dismissed. `--output json` for the raw response, dismissed findings included. Global admins only, with an API token that has `sources:read`; a `logchef auth` sign-in cannot reach it. Logchef never runs the DDL. |
 | `logchef reports list` / `runs <id>` / `run <id>` | Scheduled email reports. `list` shows id, source, schedule with its timezone, next run (UTC), last run status and owner; `--scope mine\|received\|all` (`all` for global admins). `runs <id>` shows the run history, newest first, with status, reason code and panel and delivery counts (`--limit`, default 20, at most 100). `run <id>` sends the report to you now, `--all` to every recipient; it starts in the background, so follow it with `runs`. `--output json` on `list` and `runs`. `runs` and `run` are for the owner or a global admin. Needs an API token with `reports:read` (`reports:write` for `run`); a `logchef auth` sign-in cannot reach reports. The CLI does not create or edit reports. |
 | `logchef doctor` | Diagnose config, auth, active/expired OAuth write access, the read scopes a sign-in lacks, server reachability, CLI and server versions, and default team/source — each problem with a `→` fix hint. `--json` for scripts. A 403 that names a missing scope on a `logchef auth` sign-in means the sign-in predates that scope: run `logchef auth` again (or `logchef auth --allow-writes alerts` when a temporary write grant has expired). |
@@ -268,19 +268,52 @@ CLI wins for scripting, piping to `jq`/`grep`, tailing, and fast iteration.
 ## Output and piping (for agents)
 
 Default `--output text` is highlighted for humans. For machine parsing use
-`--output jsonl | jq` — one JSON object per line, no pretty-print, stats go to
-stderr so stdout stays clean. Add **`--quiet`/`-q`** to drop stats, highlighting,
-and spinners entirely — ideal in scripts and for agents alongside `--output jsonl`.
-Color is auto-disabled when stdout isn't a TTY, so piped output is already clean.
+`--output jsonl | jq` (or `--output json`) — stats, hints, spinners, notices,
+and update checks go to stderr so stdout stays pure data. Add
+**`--quiet`/`-q`** to silence stderr chrome, notices, and hints. Color is
+auto-disabled when stdout isn't a TTY, so piped output is already clean.
+
+**Recommended for agents:** opt in to output version 2 (CLI newer than 0.5.0)
+by passing **`--output-version 2`** as a flag on each command — unlike
+`LOGCHEF_OUTPUT_VERSION=2`, the flag fails loudly on older CLIs instead of
+silently falling back to v1 (check `logchef --version` first if you want to
+export `LOGCHEF_OUTPUT_VERSION=2`). Default output version 1 stays
+backward-compatible for existing scripts; output version 2 adds:
+
+- **Deterministic exit codes (`0`–`8`)**: `0` ok, `1` unexpected / local I/O /
+  unclassified failure, `2` usage/flags, `3` auth required/expired/revoked or
+  `session_required`, `4` forbidden/scope/managed resource/`outbound_approval_required`,
+  `5` not found (including 0-match name lookup), `6` conflict or ambiguous name
+  (lists candidate IDs), `7` invalid input/validation, `8` transient
+  (`408`/`429`/`5xx`/network/stream — retry reads; for writes, re-list or check
+  before retrying).
+- **Structured error JSON on stdout** (on any machine-readable `--output`
+  format: `json`, `jsonl`, `json-flat`, `csv`, `msg`):
+  `{"error": {"status", "error_type", "message", "hint", "retryable", ...}}`
+  (plus `candidates` on ambiguous name lookups), preceded by a newline if
+  partial streamed output did not end in one, while a short human summary goes
+  to stderr.
+- **Paged list envelope** (`--output json` on paged commands like `audit list`):
+  `{"items": [...], "next_cursor": "..." | null}`.
+- **Uniform write envelope** (`--output json` on `alerts` and `silences` writes):
+  `{"action": "created"|"updated"|"unchanged"|"deleted", "dry_run": false, "data": ..., "changes": ..., "preview": ...}`.
+  `data` is always the resource object (with `group_by_changed` on alert dry
+  runs); `changes` diffs modified fields on updates and update dry runs;
+  `preview` carries dry-run test evaluation results when run.
+- **Identifier disambiguation**: pass the boolean flag `--id` or `--name`
+  alongside the positional argument on identifier lookups (`alerts`,
+  `saved-queries`, `collections`, `advisor`) when a name is all digits (such as
+  `"404"`).
 
 ```bash
-logchef query 'status>=500' -s 15m --output jsonl --no-highlight | jq -r '.msg'
-logchef sql "SELECT service, count() c FROM logs.app
-  WHERE level='error' GROUP BY service ORDER BY c DESC LIMIT 10" -s 1h --output json | jq
+logchef --output-version 2 query 'status>=500' -s 15m --quiet --output jsonl | jq -r '.msg'
+logchef --output-version 2 audit list --limit 50 --output json | jq '{count: (.items | length), next: .next_cursor}'
+logchef --output-version 2 alerts create -f rule.json -S app-logs --dry-run --output json | jq '{action, dry_run, name: .data.name, threshold_met: .preview.threshold_met}'
+logchef --output-version 2 alerts get 404 --name --output json
 ```
 
 Formats: `text` `json` `jsonl` `json-flat` `table` `msg`; `sql` adds `csv`.
-Details, flags, and stdin (`sql -`) in `references/output-and-piping.md`.
+Details, v2 envelopes, exit codes, and stdin (`sql -`) in `references/output-and-piping.md`.
 
 ## Loading current instructions
 
