@@ -387,8 +387,8 @@ func TestHelmFilesMatchDockerStarter(t *testing.T) {
 }
 
 func TestHelmOperatorDefaultUnchanged(t *testing.T) {
-	// Normalized SHA-256 baselines captured from origin/dev before standalone mode was added
-	// (ignoring only Chart.yaml helm.sh/chart and app.kubernetes.io/version labels).
+	// These baselines track operator renders with the current release pins.
+	// The normalization covers the chart and app version labels only.
 	versionLabelRe := regexp.MustCompile(`(?m)(helm\.sh/chart:|app\.kubernetes\.io/version:).*`)
 	cases := []struct {
 		name     string
@@ -405,7 +405,7 @@ func TestHelmOperatorDefaultUnchanged(t *testing.T) {
 				"--set", "dex.connectors[0].id=example",
 				"--set", "dex.connectors[0].name=Example",
 			},
-			wantHash: "d6cd63fff41607c9d630356ac61894ed2dc5f171f58e62b2695dc16a9bf4f6cb",
+			wantHash: "dca368e0e9071e7258ebdcae86de8632b0dae8c43ad47680fa6f8e68d4ab2402",
 		},
 		{
 			name: "operator with external OIDC",
@@ -415,7 +415,7 @@ func TestHelmOperatorDefaultUnchanged(t *testing.T) {
 				"--set", "dex.enabled=false",
 				"--set", "logchef.config.oidc.provider_url=https://idp.example.com",
 			},
-			wantHash: "b0d371beba123a70f0e17c8526f07927229cddf3e3e47afc914676074a6479cf",
+			wantHash: "ecf5fbaf9aaea87fba2dab2f54d54697c111320cc69a50d115b1d194b433ab13",
 		},
 	}
 	// The baselines were rendered with the Helm version pinned in
@@ -439,7 +439,7 @@ func TestHelmOperatorDefaultUnchanged(t *testing.T) {
 				sum := sha256.Sum256(norm)
 				got := hex.EncodeToString(sum[:])
 				if got != tc.wantHash {
-					t.Errorf("operator render changed vs origin/dev baseline: got %s, want %s", got, tc.wantHash)
+					t.Errorf("operator render changed: got hash %s, want %s", got, tc.wantHash)
 				}
 			} else {
 				t.Logf("skipping render hash: baselines use Helm %s, found %s", baselineHelmVersion, helmVersion)

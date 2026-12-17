@@ -91,7 +91,7 @@ Database migrations in Logchef are forward-only — always back up SQLite metada
 
 ### Docker Compose
 
-1. **Logchef:** bump `LOGCHEF_IMAGE` in `.env` (for example `ghcr.io/mr-karan/logchef:v2.8.3` to the target tag):
+1. **Logchef:** set `LOGCHEF_IMAGE` in `.env` to the target image tag, for example `ghcr.io/mr-karan/logchef:v2.9.0`:
 
    ```bash
    docker compose pull logchef
@@ -116,7 +116,7 @@ Upgrade the release with the same values file:
 ```bash
 helm upgrade logchef deployment/helm -n logchef \
   -f deployment/helm/values-standalone.yaml \
-  --set logchef.image.tag=v2.8.3
+  --set logchef.image.tag=v2.9.0
 ```
 
 What to expect during rollout:

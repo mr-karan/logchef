@@ -174,7 +174,7 @@ For what is sent and who sees it, read
 - Short Logchef and Dex resource names remain unchanged. Long names reserve
   their suffixes and include a hash. Deployments that relied on truncated long
   names need a planned resource migration.
-- The Logchef image is pinned to `v2.3.1`, matching this chart's `appVersion`.
+- The default Logchef image tag follows this chart's `appVersion`.
   Set `logchef.image.tag` to retain a newer explicitly chosen image on upgrade.
 - Extra pod security fields now take effect. SQLite deployments use a stop/start
   upgrade rather than overlapping pods.

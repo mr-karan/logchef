@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-17
+
 ### Breaking
 
 - **Account, token, and settings changes require a browser session.** The 14
@@ -18,9 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `session_required` for bearer writes that target a service account. The
   `tokens:write`, `users:write`, and `settings:write` scopes are retired for new
   tokens. Existing tokens retain their other permissions, including scoped reads.
+- **Only owners and editors can change shared collections.** Members can no
+  longer add queries or remove pins; they can still read and run queries. Query
+  creators and global admins acting through a browser session or API token can
+  remove a managed link from any collection role. Removing the link keeps the
+  saved query.
 
 ### Upgrade notes
 
+- **Metadata migrations.** Back up the metadata database before upgrading.
+  SQLite moves to version 62 and Postgres to version 36.
 - **Move affected scripts to the web UI.** Rotate service-account tokens in
   **Admin → Service Tokens**. Session-only writes require a matching browser
   `Origin` and `Content-Type: application/json` for `POST`, `PUT`, `PATCH`, or
@@ -81,14 +90,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   match VictoriaLogs and Loki base URLs; and a connection dropped mid-stream in
   `sql --stream` or a CSV export reports `error_type` `network_error` instead
   of `invalid_input`. Needs a CLI release newer than `0.5.0`.
-- **Temporary OAuth write grants for CLI and MCP sign-ins.** Request alert
-  writes with `logchef auth --allow-writes alerts` and opt in on the consent
-  screen. Grants expire after `24h` by default, configurable up to `72h` with
-  `auth.oauth.write_grant_ttl`. Revoke write access in **Connected Apps** while
-  keeping read access. The CLI shows grants and expiry in `whoami`, `doctor`, and
+- **Temporary OAuth write grants for alert writes.** The
+  `logchef auth --allow-writes alerts` option ships in the next CLI release
+  after `0.5.0`. Opt in on the consent screen. Grants expire after `24h` by
+  default, configurable up to `72h` with `auth.oauth.write_grant_ttl`. Revoke
+  write access in **Connected Apps** while keeping read access. The CLI shows grants and expiry in `whoami`, `doctor`, and
   `auth --status`. Admins can disable write grants with `auth.oauth.allow_writes`
   or `oauth.writes_enabled`. Dynamically registered clients also need
-  `oauth.allow_dcr_writes`, which defaults to `false`.
+  `oauth.allow_dcr_writes`, which defaults to `false`. MCP tools stay read-only
+  in this release.
 - **Server-side alert rule previews.** Added `POST /api/v1/alerts/preview` and
   `PUT /api/v1/alerts/:alertID/preview`. Preview a rule after the same validation
   and permission checks as a save, without saving the rule or sending
@@ -192,11 +202,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version 1 still picks the first match.
 - The legacy `logchef collections` command prints a deprecation notice to
   stderr. Use `logchef saved-queries` for saved queries.
-- Only owners and editors can add queries to shared collections and remove
-  pins or managed links. Members can no longer add queries or remove pins;
-  they can read and run queries. Query creators and global admins acting
-  through a browser session or API token can remove a managed link from any
-  collection role. Removing the link keeps the saved query.
 - Postgres 18 is supported as a metadata database: CI runs the
   Postgres-backed tests on Postgres 17 and 18.
 - The Library's **Links that lost delegation** report is now **Pins in
@@ -2982,7 +2987,8 @@ Initial public release.
 - Embedded web UI
 - Prometheus metrics endpoint
 
-[Unreleased]: https://github.com/mr-karan/logchef/compare/v2.8.3...HEAD
+[Unreleased]: https://github.com/mr-karan/logchef/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/mr-karan/logchef/compare/v2.8.3...v2.9.0
 [2.8.3]: https://github.com/mr-karan/logchef/compare/v2.8.2...v2.8.3
 [2.8.2]: https://github.com/mr-karan/logchef/compare/v2.8.1...v2.8.2
 [2.8.1]: https://github.com/mr-karan/logchef/compare/v2.8.0...v2.8.1

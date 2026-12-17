@@ -829,11 +829,79 @@ const unreleasedShots = [
       <p>What's new in Logchef.</p>
     </header>
 
+    <article class="version" id="v2.9.0">
+      <div class="version-header">
+        <a class="version-tag" href="#v2.9.0">v2.9.0</a>
+        <span class="version-date">Dec 17, 2026</span>
+        <span class="version-badge">Latest</span>
+        <a href="https://github.com/mr-karan/logchef/releases/tag/v2.9.0" class="version-link" target="_blank" rel="noopener">Release notes &rarr;</a>
+      </div>
+
+      <p class="release-intro">
+        Back up your metadata database before upgrading to v2.9.0. It migrates SQLite to version 62 and Postgres to version 36. The OpenAI default moves from <code>gpt-4o</code> to <code>gpt-6-luna</code>. OpenAI shuts down <code>gpt-4o</code> on its API on 14 January 2027. The migration updates only an exact <code>gpt-4o</code> in the stored <code>ai.model</code> when the stored base URL is blank or points to OpenAI's <code>/v1</code> API, including regional endpoints. Manually update any remaining pins that use <code>gpt-4o</code> on OpenAI's API, including <code>ai.ask_chef_model</code>.
+      </p>
+
+      <div class="change-section">
+        <div class="change-type breaking">Breaking changes</div>
+        <ul class="change-list">
+          <li>Creating or revoking API tokens, managing users, passwords and service accounts, and changing system settings now require a browser session. API tokens, including <code>*</code>, receive <code>401 session_required</code> on these routes. The shared team-member routes return <code>403 session_required</code> for API-token writes targeting a service account. New tokens cannot request <code>tokens:write</code>, <code>users:write</code>, or <code>settings:write</code>. Existing tokens keep their other permissions. Move affected scripts to the web UI.</li>
+          <li>In shared collections, only owners and editors can now add queries or remove pins and managed links. Members can still read and run queries. A query's creator and global admins can also remove its managed link.</li>
+        </ul>
+      </div>
+
+      <div class="change-section">
+        <div class="change-type added">Added</div>
+        <ul class="change-list">
+          <li>Self-hosted Docker Compose and standalone Helm setups include local sign-in, a single-node ClickHouse, and Vector for log ingestion.</li>
+          <li>The server can issue temporary OAuth grants for alert writes. The <code>logchef auth --allow-writes alerts</code> option ships in the next CLI release after 0.5.0. MCP tools stay read-only in this release.</li>
+          <li>Alert rule previews validate changes without saving the rule or sending notifications.</li>
+          <li>Prometheus Alertmanager destinations accept firing alerts and resolutions at up to five URLs and report delivery failures per host.</li>
+          <li>Admins can set and reset local user passwords. Users can change their own passwords in Settings.</li>
+          <li>Stable builds check for updates about once a day and show newer releases on the Admin overview.</li>
+          <li>Explorer search covers query history and table column names. Native LogsQL can filter from cells, expanded rows, and sidebar values, and dashboard table columns can be reordered.</li>
+        </ul>
+      </div>
+
+      <div class="change-section">
+        <div class="change-type changed">Changed</div>
+        <ul class="change-list">
+          <li>Configuration and access changes roll back if their audit events cannot be recorded.</li>
+          <li>The Library's <strong>Pins in shared collections</strong> report lists all shared pins and identifies legacy queries with no creator.</li>
+          <li>Postgres 18 is supported for metadata. Use a UTF-8 metadata database.</li>
+        </ul>
+      </div>
+
+      <div class="change-section">
+        <div class="change-type removed">Removed</div>
+        <ul class="change-list">
+          <li>Removed the public <code>/swagger/*</code> endpoint and its outdated API documentation.</li>
+        </ul>
+      </div>
+
+      <div class="change-section">
+        <div class="change-type security">Security</div>
+        <ul class="change-list">
+          <li>Delegated actions from OAuth, Ask Chef, and scheduled reports follow the user's team and ownership permissions, including for global admins.</li>
+          <li>The server and web app reject sign-in redirect paths containing ASCII control characters to keep redirects on the same site (<a href="https://github.com/mr-karan/logchef/pull/442">#442</a>).</li>
+          <li>Failed Alertmanager deliveries report the host and HTTP status or request error. Server logs and delivery history omit the response body, which may contain credentials or alert data.</li>
+        </ul>
+      </div>
+
+      <div class="change-section">
+        <div class="change-type fixed">Fixed</div>
+        <ul class="change-list">
+          <li>Alert backtests evaluate through the reported end time, and grouped ClickHouse alerts keep distinct groups with malformed UTF-8 values.</li>
+          <li>Replicas pick up source connection changes without restarting. Disconnected export clients release their ClickHouse connections.</li>
+          <li>CSV exports handle nullable timestamps, and Add User preserves the selected status when a password is set.</li>
+          <li>ClickHouse substring filters handle Map values with quoted or parenthesized Enum labels, and Explorer recognizes quoted dotted column names in filters.</li>
+        </ul>
+      </div>
+    </article>
+
     <article class="version" id="v2.8.3">
       <div class="version-header">
         <a class="version-tag" href="#v2.8.3">v2.8.3</a>
         <span class="version-date">Nov 26, 2026</span>
-        <span class="version-badge">Latest</span>
         <a href="https://github.com/mr-karan/logchef/releases/tag/v2.8.3" class="version-link" target="_blank" rel="noopener">Release notes &rarr;</a>
       </div>
 

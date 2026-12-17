@@ -32,7 +32,7 @@ logchef:
   enabled: true
   image:
     repository: ghcr.io/mr-karan/logchef
-    tag: "v2.8.3"
+    tag: "v2.9.0"
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:

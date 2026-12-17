@@ -43,7 +43,7 @@ services:
       start_period: 15s
 
   logchef:
-    image: ${LOGCHEF_IMAGE:-ghcr.io/mr-karan/logchef:v2.8.3}
+    image: ${LOGCHEF_IMAGE:-ghcr.io/mr-karan/logchef:v2.9.0}
     restart: unless-stopped
     mem_limit: ${LOGCHEF_MEM_LIMIT:-512m}
     ports:

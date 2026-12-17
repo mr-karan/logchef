@@ -76,7 +76,7 @@ For VictoriaLogs or Grafana Loki instead of ClickHouse, follow the [VictoriaLogs
 To run Logchef without Docker against an existing ClickHouse, VictoriaLogs, or Grafana Loki instance:
 
 ```bash
-VERSION="2.8.3"
+VERSION="2.9.0"
 curl -LO "https://github.com/mr-karan/logchef/releases/download/v${VERSION}/logchef_${VERSION}_linux_amd64.tar.gz"
 tar xzf "logchef_${VERSION}_linux_amd64.tar.gz"
 chmod +x logchef
@@ -95,7 +95,7 @@ Logchef's built-in ClickHouse [OpenTelemetry schema](/integration/schema-design/
 
 After signing in on a binary install without [declarative provisioning](/getting-started/provisioning/), add a team under **Access → Teams**, add yourself to it, connect your backend under **Sources → Manage Sources**, and assign the source to your team.
 
-Stable release builds starting with the next release after `v2.8.3` check for a new version about once a day; development builds do not. Read [Update checks and privacy](/getting-started/configuration/#update-checks-and-privacy) to see what is sent or to disable it.
+Stable release builds from `v2.9.0` check for a new version about once a day. Read [Update checks and privacy](/getting-started/configuration/#update-checks-and-privacy) to see what is sent or to disable it.
 
 ## Build your first dashboard
 
