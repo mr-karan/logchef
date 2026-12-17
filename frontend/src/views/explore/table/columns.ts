@@ -5,7 +5,7 @@ import type { Column, ColumnDef, Row } from "./tableFeatures";
 import { formatTimestamp } from "@/lib/utils";
 import { getStandardSeverityClasses } from "@/lib/utils";
 import type { ColumnInfo } from '@/api/explore';
-import { compareTimestamps } from './timestampSort';
+import { createTimestampSort } from './timestampSort';
 import { getOutcomeTone, type OutcomeTone } from './outcomeTone';
 import { classifyCellValue, type CellValueKind } from './cellTypography';
 
@@ -170,9 +170,7 @@ export function createColumns(
       size: Math.max(180, Math.ceil(col.name.length * 7.5) + 32),
       minSize: 50,
       maxSize: 2000,
-      sortFn: columnType === 'timestamp'
-        ? (left, right, columnId) => compareTimestamps(left.getValue(columnId), right.getValue(columnId))
-        : 'auto',
+      sortFn: columnType === 'timestamp' ? createTimestampSort(id) : 'auto',
 
       // Accessor function for data
       accessorFn: (row: Record<string, any>) => {

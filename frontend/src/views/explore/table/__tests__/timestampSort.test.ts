@@ -1,7 +1,25 @@
-import { describe, expect, it } from 'vitest'
-import { compareTimestamps } from '../timestampSort'
+import { describe, expect, it, vi } from 'vitest'
+import { createTimestampSort } from '../timestampSort'
+
+const byTime = createTimestampSort('time')
+const compareTimestamps = (left: unknown, right: unknown) =>
+  byTime({ getValue: () => left }, { getValue: () => right })
 
 describe('timestamp sorting', () => {
+  it('reads each row once per timestamp column, including invalid values', () => {
+    const earlier = '2026-01-01T00:00:00.000000001Z'
+    const later = '2026-01-01T00:00:00.000000002Z'
+    const a = { getValue: vi.fn((id: string) => id === 'time' ? earlier : later) }
+    const b = { getValue: vi.fn((id: string) => id === 'time' ? later : null) }
+    const byArrival = createTimestampSort('arrival')
+    expect(byTime(a, b)).toBe(-1)
+    expect(byTime(b, a)).toBe(1)
+    expect(byArrival(a, b)).toBe(1)
+    expect(byArrival(b, a)).toBe(-1)
+    expect(a.getValue).toHaveBeenCalledTimes(2)
+    expect(b.getValue).toHaveBeenCalledTimes(2)
+  })
+
   it('sorts variable-width fractions chronologically', () => {
     const values = ['8', '9', '760', '770'].map(fraction => `2026-01-01T00:00:00.${fraction}Z`)
     expect(values.sort(compareTimestamps)).toEqual([
