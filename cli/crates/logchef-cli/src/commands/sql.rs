@@ -17,7 +17,7 @@ use std::io::{Read, Write};
 use tokio::time::{Duration, sleep};
 
 use crate::cli::GlobalArgs;
-use crate::commands::{cache_sources, resolve_source, resolve_team};
+use crate::commands::{cache_sources, query, resolve_source, resolve_team};
 use crate::session;
 use crate::ui;
 
@@ -528,7 +528,7 @@ pub async fn run(args: SqlArgs, global: GlobalArgs) -> Result<()> {
             anyhow::bail!("Use --stream --output csv for CSV output");
         }
         OutputFormat::Msg => {
-            print_msg(entries, &response.columns, true);
+            query::print_msg(entries, &response.columns, true)?;
         }
         OutputFormat::Text => {
             let highlighter = if args.no_highlight || !ui::human(global.quiet) {
@@ -1250,39 +1250,6 @@ fn flatten_msg(entry: &logchef_core::api::LogEntry) -> logchef_core::api::LogEnt
         }
     }
     out
-}
-
-fn print_msg(
-    entries: &[logchef_core::api::LogEntry],
-    columns: &[logchef_core::api::Column],
-    fallback_to_first_column: bool,
-) {
-    let field = if entries.iter().any(|entry| entry.contains_key("msg")) {
-        Some("msg")
-    } else if fallback_to_first_column {
-        columns.first().map(|column| column.name.as_str())
-    } else {
-        None
-    };
-
-    let Some(field) = field else {
-        return;
-    };
-
-    for entry in entries {
-        println!(
-            "{}",
-            entry.get(field).map(json_value_to_line).unwrap_or_default()
-        );
-    }
-}
-
-fn json_value_to_line(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Null => String::new(),
-        _ => value.to_string(),
-    }
 }
 
 fn print_table(entries: &[logchef_core::api::LogEntry], columns: &[logchef_core::api::Column]) {

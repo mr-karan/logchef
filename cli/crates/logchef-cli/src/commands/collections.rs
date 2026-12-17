@@ -475,11 +475,11 @@ async fn run_collection(
             );
         }
         OutputFormat::Msg => {
-            print_msg(
+            query::print_msg(
                 entries,
                 &response.columns,
                 collection.query_language != "logchefql",
-            );
+            )?;
         }
         OutputFormat::Text | OutputFormat::List => {
             let highlighter = if args.no_highlight || !ui::human(quiet) {
@@ -533,39 +533,6 @@ fn flatten_msg(entry: &logchef_core::api::LogEntry) -> logchef_core::api::LogEnt
         }
     }
     out
-}
-
-fn print_msg(
-    entries: &[logchef_core::api::LogEntry],
-    columns: &[logchef_core::api::Column],
-    fallback_to_first_column: bool,
-) {
-    let field = if entries.iter().any(|entry| entry.contains_key("msg")) {
-        Some("msg")
-    } else if fallback_to_first_column {
-        columns.first().map(|column| column.name.as_str())
-    } else {
-        None
-    };
-
-    let Some(field) = field else {
-        return;
-    };
-
-    for entry in entries {
-        println!(
-            "{}",
-            entry.get(field).map(json_value_to_line).unwrap_or_default()
-        );
-    }
-}
-
-fn json_value_to_line(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Null => String::new(),
-        _ => value.to_string(),
-    }
 }
 
 fn parse_duration(s: &str) -> Result<Duration> {

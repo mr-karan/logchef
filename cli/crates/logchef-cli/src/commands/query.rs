@@ -10,6 +10,7 @@ use logchef_core::highlight::{
 };
 use logchef_core::timerange::{TimeInput, resolve_time_range};
 use serde::Serialize;
+use std::io::{BufWriter, Write};
 
 use crate::cli::GlobalArgs;
 use crate::commands::{cache_sources, resolve_source, resolve_team};
@@ -286,7 +287,7 @@ pub async fn run(args: QueryArgs, global: GlobalArgs) -> Result<()> {
             );
         }
         OutputFormat::Msg => {
-            print_msg(entries, &response.columns, false);
+            print_msg(entries, &response.columns, false)?;
         }
         OutputFormat::Text => {
             let highlighter = if args.no_highlight || !ui::human(global.quiet) {
@@ -409,11 +410,25 @@ fn flatten_msg(entry: &logchef_core::api::LogEntry) -> logchef_core::api::LogEnt
     out
 }
 
-fn print_msg(
+pub(crate) fn print_msg(
     entries: &[logchef_core::api::LogEntry],
-    columns: &[logchef_core::api::Column],
+    columns: &[Column],
     fallback_to_first_column: bool,
-) {
+) -> Result<()> {
+    write_msg(
+        std::io::stdout().lock(),
+        entries,
+        columns,
+        fallback_to_first_column,
+    )
+}
+
+fn write_msg(
+    output: impl Write,
+    entries: &[logchef_core::api::LogEntry],
+    columns: &[Column],
+    fallback_to_first_column: bool,
+) -> Result<()> {
     let field = if entries.iter().any(|entry| entry.contains_key("msg")) {
         Some("msg")
     } else if fallback_to_first_column {
@@ -423,23 +438,20 @@ fn print_msg(
     };
 
     let Some(field) = field else {
-        return;
+        return Ok(());
     };
 
+    let mut out = BufWriter::with_capacity(64 * 1024, output);
     for entry in entries {
-        println!(
-            "{}",
-            entry.get(field).map(json_value_to_line).unwrap_or_default()
-        );
+        match entry.get(field) {
+            Some(serde_json::Value::String(s)) => out.write_all(s.as_bytes())?,
+            Some(serde_json::Value::Null) | None => {}
+            Some(value) => serde_json::to_writer(&mut out, value)?,
+        }
+        out.write_all(b"\n")?;
     }
-}
-
-fn json_value_to_line(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Null => String::new(),
-        _ => value.to_string(),
-    }
+    out.flush()?;
+    Ok(())
 }
 
 /// The columns the table prints: every result column of an aggregation in
@@ -554,6 +566,46 @@ fn prompt_query_interactive() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_output_preserves_raw_text_blank_lines_and_json() {
+        let entries =
+            serde_json::from_value::<Vec<logchef_core::api::LogEntry>>(serde_json::json!([
+                {"other": "ignored"},
+                {"msg": "first\nsecond"},
+                {"msg": null},
+                {"msg": {"count": 42}},
+                {"msg": true}
+            ]))
+            .unwrap();
+
+        let mut out = Vec::new();
+        write_msg(&mut out, &entries, &[], false).unwrap();
+        assert_eq!(out, b"\nfirst\nsecond\n\n{\"count\":42}\ntrue\n");
+    }
+
+    #[test]
+    fn message_output_only_falls_back_if_allowed_and_msg_absent_everywhere() {
+        let columns = [Column {
+            name: "body".into(),
+            column_type: "String".into(),
+            description: None,
+        }];
+        let mut entries = [
+            logchef_core::api::LogEntry::from([("body".into(), "fallback".into())]),
+            logchef_core::api::LogEntry::new(),
+        ];
+        let mut out = Vec::new();
+        write_msg(&mut out, &entries, &columns, false).unwrap();
+        assert!(out.is_empty());
+        write_msg(&mut out, &entries, &columns, true).unwrap();
+        assert_eq!(out, b"fallback\n\n");
+
+        out.clear();
+        entries[1].insert("msg".into(), "actual".into());
+        write_msg(&mut out, &entries, &columns, true).unwrap();
+        assert_eq!(out, b"\nactual\n");
+    }
 
     #[test]
     fn parse_time_range_passes_rfc3339_bounds_through() {
