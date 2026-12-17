@@ -229,10 +229,9 @@ func (c *Client) buildHistogramQuery(baseQuery, timestampField, intervalFunc, gr
 		`, intervalFunc, modifiedQuery), nil
 	}
 
-	// One atomic grouped query with top-N ranking and a synthetic remainder.
-	// Keep the original group value through the aggregate/rank/join chain so
-	// nullable values retain their identity. Convert only the displayed top-N
-	// value, after the null-safe join has assigned its rank.
+	// ClickHouse expands each CTE reference, so carry the totals forward instead
+	// of joining back to the aggregate and reading the source twice. Dense rank
+	// gives every bucket of a series the same rank, breaking ties by the raw key.
 	quotedGroupBy := queryescape.ClickHouseIdentifier(groupBy)
 	modifiedQuery, err = c.ensureTimestampInQuery(modifiedQuery, groupBy)
 	if err != nil {
@@ -242,39 +241,29 @@ func (c *Client) buildHistogramQuery(baseQuery, timestampField, intervalFunc, gr
 		WITH aggregated AS (
 			SELECT
 				%s AS bucket,
-				%s AS group_value,
-				count(*) AS log_count
+				%s AS group_key,
+				count(*) AS bucket_count
 			FROM (%s) AS raw_logs
-			GROUP BY bucket, group_value
+			GROUP BY bucket, group_key
 		),
 		group_totals AS (
-			SELECT
-				group_value,
-				sum(log_count) AS total_logs
+			SELECT *, sum(bucket_count) OVER (PARTITION BY group_key) AS total_logs
 			FROM aggregated
-			GROUP BY group_value
 		),
 		ranked AS (
-			SELECT
-				group_value,
-				row_number() OVER (ORDER BY total_logs DESC, group_value ASC) AS rn
+			SELECT *, dense_rank() OVER (ORDER BY total_logs DESC, group_key ASC) AS series_rank
 			FROM group_totals
 		)
 		SELECT
-			a.bucket,
-			if(r.rn IS NOT NULL AND r.rn <= %d,
-				ifNull(toString(a.group_value), ''),
-				'Other'
-			) AS group_value,
-			sum(a.log_count) AS log_count,
-			if(r.rn IS NOT NULL AND r.rn <= %d, 0, 1) AS is_other,
-			if(r.rn IS NOT NULL AND r.rn <= %d AND isNull(a.group_value), 1, 0) AS is_null
-		FROM aggregated AS a
-		LEFT JOIN ranked AS r
-			ON tuple(a.group_value) = tuple(r.group_value)
-		GROUP BY a.bucket, group_value, is_other, is_null
-		ORDER BY a.bucket ASC, log_count DESC
-	`, intervalFunc, quotedGroupBy, modifiedQuery, defaultHistogramSeriesLimit, defaultHistogramSeriesLimit, defaultHistogramSeriesLimit), nil
+			bucket,
+			if(is_other, 'Other', ifNull(toString(group_key), '')) AS group_value,
+			sum(bucket_count) AS log_count,
+			series_rank > %d AS is_other,
+			NOT is_other AND isNull(group_key) AS is_null
+		FROM ranked
+		GROUP BY bucket, group_value, is_other, is_null
+		ORDER BY bucket ASC, log_count DESC
+	`, intervalFunc, quotedGroupBy, modifiedQuery, defaultHistogramSeriesLimit), nil
 }
 
 func (c *Client) parseHistogramResults(result *models.QueryResult, hasGroupBy bool) []HistogramData {

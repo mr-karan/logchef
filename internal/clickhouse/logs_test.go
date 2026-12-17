@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -529,7 +530,7 @@ func TestHistogramParams(t *testing.T) {
 	}
 }
 
-func TestBuildGroupedHistogramQueryUsesNullSafeRankedRemainder(t *testing.T) {
+func TestBuildGroupedHistogramQueryReadsSourceOnce(t *testing.T) {
 	client := &Client{}
 	query, err := client.buildHistogramQuery(
 		"SELECT * FROM logs",
@@ -541,20 +542,51 @@ func TestBuildGroupedHistogramQueryUsesNullSafeRankedRemainder(t *testing.T) {
 		t.Fatalf("buildHistogramQuery returned error: %v", err)
 	}
 
-	for _, want := range []string{
-		"row_number() OVER",
-		"ifNull(toString(a.group_value), '')",
-		"tuple(a.group_value) = tuple(r.group_value)",
-		"GROUP BY a.bucket, group_value, is_other, is_null",
-		"AS is_other",
-		"AS is_null",
-	} {
-		if !containsIgnoreCase(query, want) {
-			t.Errorf("grouped query missing %q:\n%s", want, query)
+	// Reusing any CTE would repeat all the work upstream of it.
+	for _, source := range []string{"logs", "aggregated", "group_totals", "ranked"} {
+		if strings.Count(query, "FROM "+source) != 1 {
+			t.Errorf("expected one read from %s:\n%s", source, query)
 		}
 	}
-	if containsIgnoreCase(query, "NOT IN") {
-		t.Errorf("grouped query must not use NOT IN:\n%s", query)
+	if containsIgnoreCase(query, "JOIN") {
+		t.Errorf("unexpected join in grouped histogram:\n%s", query)
+	}
+}
+
+func TestGroupedHistogramGlobalRanksClickHouse(t *testing.T) {
+	client, ctx := integrationClient(t)
+	// NULL wins globally by one event but ties for last in the second minute.
+	// The other series tie, so g-7 and g-8 fall into the remainder in both.
+	result, err := client.GetHistogramData(ctx, "unused", "ts", HistogramParams{
+		Window:  TimeWindow1m,
+		GroupBy: "service",
+		Query: `SELECT
+			toDateTime('2026-01-01 00:00:00', 'UTC') + 60 * intDiv(number, 13) AS ts,
+			multiIf(number % 13 = 9, '', number % 13 = 10, 'Other', number % 13 > 10, NULL,
+				concat('g-', toString(number % 13))) AS service
+			FROM numbers(25)`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := make(map[HistogramData]bool)
+	for minute := range 2 {
+		bucket := time.Date(2026, 1, 1, 0, minute, 0, 0, time.UTC)
+		want[HistogramData{Bucket: bucket, LogCount: 2 - minute, IsNull: true}] = true
+		want[HistogramData{Bucket: bucket, LogCount: 2, GroupValue: "Other", IsOther: true}] = true
+		for _, group := range []string{"", "Other", "g-0", "g-1", "g-2", "g-3", "g-4", "g-5", "g-6"} {
+			want[HistogramData{Bucket: bucket, LogCount: 1, GroupValue: group}] = true
+		}
+	}
+	for _, row := range result.Data {
+		row.Bucket = row.Bucket.UTC()
+		if !want[row] {
+			t.Errorf("unexpected row: %+v", row)
+		}
+		delete(want, row)
+	}
+	for row := range want {
+		t.Errorf("missing row: %+v", row)
 	}
 }
 
