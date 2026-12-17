@@ -358,19 +358,21 @@ impl SseParser {
     }
 
     fn feed(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
+        // Only the final byte of the buffered frame can start a separator
+        // that ends in this chunk.
+        let mut scan = self.buf.len().saturating_sub(1);
         self.buf.extend_from_slice(chunk);
         let mut events = Vec::new();
-        while let Some(end) = self
-            .buf
-            .windows(2)
-            .position(|w| w == b"\n\n")
-            .map(|i| i + 2)
-        {
-            let block: Vec<u8> = self.buf.drain(..end).collect();
-            if let Some(event) = parse_sse_block(&block) {
+        let mut start = 0;
+        while let Some(offset) = self.buf[scan..].windows(2).position(|w| w == b"\n\n") {
+            let end = scan + offset + 2;
+            if let Some(event) = parse_sse_block(&self.buf[start..end]) {
                 events.push(event);
             }
+            start = end;
+            scan = end;
         }
+        self.buf.drain(..start);
         events
     }
 }
@@ -499,12 +501,8 @@ async fn run_poll(
         }
 
         let returned = response.entries().len();
-        let mut entries = response.entries().iter().collect::<Vec<_>>();
-        entries.sort_by_key(|entry| parse_entry_timestamp(entry, ts_field.as_deref()));
-
         let mut newest = None;
-        for entry in entries {
-            let ts = parse_entry_timestamp(entry, ts_field.as_deref());
+        for (ts, entry) in sorted_poll_entries(response.entries(), ts_field.as_deref()) {
             let key = dedup_key(entry, ts);
             if seen.insert(key, ()).is_some() {
                 continue;
@@ -554,6 +552,19 @@ async fn run_poll(
             _ = sleep(Duration::from_secs(args.interval)) => {}
         }
     }
+}
+
+fn sorted_poll_entries<'a>(
+    entries: &'a [LogEntry],
+    ts_field: Option<&str>,
+) -> Vec<(Option<DateTime<Utc>>, &'a LogEntry)> {
+    // Keep the parsed timestamp for both deduplication and cursor advancement.
+    let mut rows: Vec<_> = entries
+        .iter()
+        .map(|entry| (parse_entry_timestamp(entry, ts_field), entry))
+        .collect();
+    rows.sort_by_key(|(ts, _)| *ts);
+    rows
 }
 
 #[derive(Hash, Eq, PartialEq, Clone, Debug)]
@@ -713,6 +724,23 @@ mod tests {
             e.insert(k.to_string(), serde_json::Value::String(v.to_string()));
         }
         e
+    }
+
+    #[test]
+    fn poll_entries_sort_oldest_first_preserving_ties_and_unparseable_rows() {
+        let entries = [
+            entry_from(&[("_time", "2026-05-19T09:15:01Z")]),
+            entry_from(&[("_time", "invalid")]),
+            entry_from(&[("_time", "2026-05-19T09:15:00Z")]),
+            entry_from(&[("msg", "missing time")]),
+            entry_from(&[("timestamp", "2026-05-19 09:15:00")]),
+        ];
+        let sorted = sorted_poll_entries(&entries, Some("_time"));
+        let expected = [1, 3, 2, 4, 0].map(|i| &entries[i]);
+        assert_eq!(sorted.iter().map(|(_, e)| *e).collect::<Vec<_>>(), expected);
+        assert!(sorted[0].0.is_none());
+        assert!(sorted[2].0.is_some());
+        assert_eq!(sorted[2].0, sorted[3].0);
     }
 
     #[test]
@@ -876,6 +904,34 @@ mod tests {
         match &events[0] {
             SseEvent::Rows(rows) => assert_eq!(rows[0].get("a").unwrap().as_str(), Some("b")),
             other => panic!("expected rows, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sse_parser_preserves_events_across_every_chunk_size() {
+        let wire = concat!(
+            ": hb\n\n",
+            "event: rows\ndata: [{\"msg\":\"café\"}]\n\n",
+            "event: notice\ndata: {\"message\":\"dropped rows\"}\n\n",
+            "event: end\ndata: {\"reason\":\"ttl_expired\"}\n\n",
+        );
+        let expected = vec![
+            SseEvent::Rows(vec![entry_from(&[("msg", "café")])]),
+            SseEvent::Notice("dropped rows".into()),
+            SseEvent::End {
+                reason: "ttl_expired".into(),
+                message: None,
+            },
+        ];
+        for size in 1..=wire.len() {
+            let mut parser = SseParser::new();
+            let events: Vec<_> = wire
+                .as_bytes()
+                .chunks(size)
+                .flat_map(|chunk| parser.feed(chunk))
+                .collect();
+            assert_eq!(events, expected, "chunk size {size}");
+            assert!(parser.buf.is_empty());
         }
     }
 
