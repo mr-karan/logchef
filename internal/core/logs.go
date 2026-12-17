@@ -54,13 +54,13 @@ type AllFieldValuesResult = datasource.AllFieldValuesResult
 // fieldValuesFilter is the part of a LogchefQL query that field values read:
 // the sidebar stays open on an aggregated query, and its values come from
 // the logs that the filter in front of the pipe matches.
-func fieldValuesFilter(language models.QueryLanguage, query string) (string, error) {
+func fieldValuesFilter(language models.QueryLanguage, query string) (*logchefql.FieldFilter, error) {
 	if models.NormalizeQueryLanguage(language) != models.QueryLanguageLogchefQL {
-		return query, nil
+		return nil, nil
 	}
-	filter, perr := logchefql.WithoutAggregation(query)
+	filter, perr := logchefql.ParseFieldFilter(query)
 	if perr != nil {
-		return "", &QueryRequestError{Message: "invalid filter: " + perr.Message}
+		return nil, &QueryRequestError{Message: "invalid filter: " + perr.Message}
 	}
 	return filter, nil
 }
@@ -73,7 +73,9 @@ func GetFieldValues(ctx context.Context, ds *datasource.Service, src access.Auth
 	if err != nil {
 		return nil, err
 	}
-	params.QueryText = filter
+	if filter != nil {
+		params.QueryText, params.ParsedFilter = filter.Text(), filter
+	}
 	result, err := ds.GetFieldValues(ctx, src.SourceID(), params)
 	if err != nil {
 		if errors.Is(err, models.ErrNotFound) {
@@ -92,7 +94,9 @@ func GetAllFieldValues(ctx context.Context, ds *datasource.Service, src access.A
 	if err != nil {
 		return nil, err
 	}
-	params.QueryText = filter
+	if filter != nil {
+		params.QueryText, params.ParsedFilter = filter.Text(), filter
+	}
 	result, err := ds.GetAllFieldValues(ctx, src.SourceID(), params)
 	if err != nil {
 		if errors.Is(err, models.ErrNotFound) {

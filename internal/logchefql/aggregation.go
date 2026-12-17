@@ -384,19 +384,44 @@ func PinTimeWindow(query, window string) string {
 // and a bare `| count()` gives "". A query without an aggregation comes back
 // unchanged.
 func WithoutAggregation(query string) (string, *ParseError) {
+	filter, err := ParseFieldFilter(query)
+	if err != nil {
+		return "", err
+	}
+	return filter.Text(), nil
+}
+
+// FieldFilter keeps the filter text for providers that translate their own
+// queries and the parsed filter for schema-aware ClickHouse translation.
+type FieldFilter struct {
+	text   string
+	parsed *PQuery
+}
+
+func (f *FieldFilter) Text() string { return f.text }
+
+// Translate generates SQL for the filter without parsing its text again.
+func (f *FieldFilter) Translate(schema *Schema) *TranslateResult {
+	return translateAST(ConvertToAST(f.parsed), schema, "")
+}
+
+// ParseFieldFilter strips the aggregation before translation. Field discovery
+// only needs the rows feeding an aggregation, even if it is a bare count().
+func ParseFieldFilter(query string) (*FieldFilter, *ParseError) {
 	if strings.TrimSpace(query) == "" {
-		return query, nil
+		return &FieldFilter{text: query}, nil
 	}
 	pq, err := ParseLogchefQL(query)
 	if err != nil {
-		return "", convertParticipleError(query, err)
+		return nil, convertParticipleError(query, err)
 	}
-	if pq.Aggregate == nil {
-		return query, nil
+	if pq.Aggregate != nil {
+		// Only blanks separate the pipe from the first aggregate.
+		head := query[:pq.Aggregate.Pos.Offset]
+		query = strings.TrimSpace(head[:strings.LastIndex(head, "|")])
+		pq.Aggregate = nil
 	}
-	// Only blanks separate the pipe from the first aggregate.
-	head := query[:pq.Aggregate.Pos.Offset]
-	return strings.TrimSpace(head[:strings.LastIndex(head, "|")]), nil
+	return &FieldFilter{text: query, parsed: pq}, nil
 }
 
 // AggregationOf returns the aggregation of a parsed query, or nil.

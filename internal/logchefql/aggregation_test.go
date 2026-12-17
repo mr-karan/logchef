@@ -300,3 +300,26 @@ func TestWithoutAggregation(t *testing.T) {
 		t.Error("WithoutAggregation(\"x=\") succeeded, want the parse error")
 	}
 }
+
+func TestFieldFilterTranslation(t *testing.T) {
+	schema := &Schema{Columns: []ColumnInfo{
+		{Name: "msg", Type: "String"},
+		{Name: "attributes", Type: "Map(String, String)"},
+	}}
+	for _, query := range []string{
+		`msg="a|b" and attributes.service="api" | count() by service`,
+		`msg=error | msg`,
+		"unknown=1",
+		"| count()",
+		"",
+	} {
+		filter, err := ParseFieldFilter(query)
+		if err != nil {
+			t.Fatalf("%q: %v", query, err)
+		}
+		got, want := filter.Translate(schema), Translate(filter.Text(), schema)
+		if got.Valid != want.Valid || got.SQL != want.SQL || got.SelectClause != want.SelectClause || !reflect.DeepEqual(got.Error, want.Error) {
+			t.Errorf("%q: parsed filter = %+v, want %+v", query, got, want)
+		}
+	}
+}

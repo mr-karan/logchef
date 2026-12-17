@@ -46,18 +46,24 @@ type FieldValuesParams struct {
 	Timezone       string    // Optional: timezone for time conversion (defaults to UTC)
 	Limit          int       // Optional: max values to return (default 10, max 100)
 	Timeout        *int      // Optional: query timeout in seconds
-	LogchefQL      string    // Optional: LogchefQL query string - parsed on backend for proper SQL generation
-	schema         *logchefql.Schema
+	LogchefQL      string
+	ParsedFilter   *logchefql.FieldFilter // Optional pre-parsed form of LogchefQL
+	conditionsSQL  string                 // Compiled once for all fields in a bulk request.
 }
 
-// buildLogchefQLConditionsSQL parses a LogchefQL query and returns the SQL WHERE clause fragment.
-// This uses the proper LogchefQL parser which handles nested fields, Map columns, JSON extraction, etc.
-func buildLogchefQLConditionsSQL(query string, schema *logchefql.Schema) (string, error) {
+// buildLogchefQLConditionsSQL compiles the filter against the source schema.
+// Direct client callers can supply text alone and must omit aggregations.
+func buildLogchefQLConditionsSQL(query string, parsed *logchefql.FieldFilter, schema *logchefql.Schema) (string, error) {
 	if query == "" || strings.TrimSpace(query) == "" {
 		return "", nil
 	}
 
-	result := logchefql.Translate(query, schema)
+	var result *logchefql.TranslateResult
+	if parsed != nil && parsed.Text() == query {
+		result = parsed.Translate(schema)
+	} else {
+		result = logchefql.Translate(query, schema)
+	}
 	if !result.Valid {
 		return "", fmt.Errorf("invalid field-value filter: %w", result.Error)
 	}
@@ -98,16 +104,17 @@ func (c *Client) GetFieldDistinctValues(ctx context.Context, database, table str
 	isLowCard := strings.Contains(params.FieldType, "LowCardinality")
 	startTimeStr := params.StartTime.UTC().Format("2006-01-02 15:04:05.999999999")
 	endTimeStr := params.EndTime.UTC().Format("2006-01-02 15:04:05.999999999")
-	if strings.TrimSpace(params.LogchefQL) != "" && params.schema == nil {
+	// Bulk requests supply conditionsSQL directly, so each field can skip
+	// both the schema lookup and SQL generation.
+	if strings.TrimSpace(params.LogchefQL) != "" {
 		columns, err := c.getColumns(ctx, database, table)
 		if err != nil {
 			return nil, err
 		}
-		params.schema = fieldValueSchema(columns)
-	}
-	additionalConditions, err := buildLogchefQLConditionsSQL(params.LogchefQL, params.schema)
-	if err != nil {
-		return nil, err
+		params.conditionsSQL, err = buildLogchefQLConditionsSQL(params.LogchefQL, params.ParsedFilter, fieldValueSchema(columns))
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	quotedField := queryescape.ClickHouseIdentifier(params.FieldName)
@@ -119,14 +126,18 @@ func (c *Client) GetFieldDistinctValues(ctx context.Context, database, table str
 	// String columns need the empty-value filter.
 	emptyFilter := emptyValueFilter(params.FieldType, quotedField)
 
+	// Run uniq on the original type (including Nullable) across all groups
+	// before LIMIT. Only the displayed values need string conversion.
 	query := fmt.Sprintf(`
-		SELECT toString(%s) AS value, count() AS cnt
-		FROM %s
-		WHERE %s BETWEEN toDateTime64('%s', 9, 'UTC') AND toDateTime64('%s', 9, 'UTC') AND %s%s
-		GROUP BY value ORDER BY cnt DESC LIMIT %d
-	`, quotedField, qualifiedTable,
+		SELECT toString(filtered.%s) AS value, count() AS cnt, uniq(filtered.%s) OVER () AS total
+		FROM (
+			SELECT %s FROM %s
+			WHERE %s BETWEEN toDateTime64('%s', 9, 'UTC') AND toDateTime64('%s', 9, 'UTC') AND %s%s
+		) AS filtered
+		GROUP BY filtered.%s ORDER BY cnt DESC LIMIT %d
+	`, quotedField, quotedField, quotedField, qualifiedTable,
 		quotedTS, startTimeStr, endTimeStr,
-		emptyFilter, additionalConditions, limit)
+		emptyFilter, params.conditionsSQL, quotedField, limit)
 
 	result, err := c.QueryWithTimeout(ctx, query, timeoutSeconds)
 	if err != nil {
@@ -135,9 +146,13 @@ func (c *Client) GetFieldDistinctValues(ctx context.Context, database, table str
 
 	values := extractFieldValues(result, isStringColumnType(params.FieldType))
 
-	totalDistinct, err := c.queryTotalDistinct(ctx, database, table, params, startTimeStr, endTimeStr, additionalConditions, timeoutSeconds)
-	if err != nil {
-		return nil, err
+	var totalDistinct int64
+	if len(result.Logs) > 0 {
+		var ok bool
+		totalDistinct, ok = extractInt64FromRow(result.Logs[0], "total")
+		if !ok {
+			return nil, fmt.Errorf("distinct count query returned an invalid total")
+		}
 	}
 
 	return &FieldValuesResult{
@@ -246,40 +261,6 @@ func extractInt64FromRow(row map[string]any, key string) (int64, bool) {
 	}
 }
 
-func (c *Client) queryTotalDistinct(ctx context.Context, database, table string, params FieldValuesParams, startTimeStr, endTimeStr, additionalConditions string, timeoutSeconds *int) (int64, error) {
-	quotedField := queryescape.ClickHouseIdentifier(params.FieldName)
-	quotedTS := queryescape.ClickHouseIdentifier(params.TimestampField)
-	qualifiedTable := fmt.Sprintf("%s.%s", queryescape.ClickHouseIdentifier(database), queryescape.ClickHouseIdentifier(table))
-	emptyFilter := emptyValueFilter(params.FieldType, quotedField)
-
-	query := fmt.Sprintf(`
-		SELECT uniq(%s) AS total
-		FROM %s
-		WHERE %s BETWEEN toDateTime64('%s', 9, 'UTC') AND toDateTime64('%s', 9, 'UTC') AND %s%s
-	`, quotedField, qualifiedTable,
-		quotedTS, startTimeStr, endTimeStr,
-		emptyFilter, additionalConditions)
-
-	result, err := c.QueryWithTimeout(ctx, query, timeoutSeconds)
-	if err != nil {
-		return 0, fmt.Errorf("querying distinct count for %s: %w", params.FieldName, err)
-	}
-	if len(result.Logs) == 0 {
-		return 0, fmt.Errorf("distinct count query returned no row")
-	}
-
-	if total, ok := result.Logs[0]["total"]; ok {
-		switch v := total.(type) {
-		case uint64:
-			// #nosec G115 -- distinct count values are bounded by actual row counts
-			return int64(min(v, uint64(math.MaxInt64))), nil
-		case int64:
-			return v, nil
-		}
-	}
-	return 0, fmt.Errorf("distinct count query returned an invalid total")
-}
-
 // AllFieldValuesParams holds parameters for fetching field values for filterable columns.
 type AllFieldValuesParams struct {
 	TimestampField string    // Required: timestamp column name for time range filter
@@ -288,7 +269,8 @@ type AllFieldValuesParams struct {
 	Timezone       string    // Optional: timezone for time conversion (defaults to UTC)
 	Limit          int       // Optional: max values per field (default 10, max 100)
 	Timeout        *int      // Optional: query timeout in seconds (default 5s for String fields)
-	LogchefQL      string    // Optional: LogchefQL query string - parsed on backend for proper SQL generation
+	LogchefQL      string
+	ParsedFilter   *logchefql.FieldFilter // Optional pre-parsed form of LogchefQL
 }
 
 // unwrapColumnType returns the scalar type after removing ClickHouse's
@@ -394,9 +376,12 @@ func (c *Client) GetAllFilterableFieldValues(ctx context.Context, database, tabl
 	if err != nil {
 		return nil, fmt.Errorf("failed to get columns: %w", err)
 	}
-	schema := fieldValueSchema(columns)
-	if _, err := buildLogchefQLConditionsSQL(params.LogchefQL, schema); err != nil {
-		return nil, err
+	var additionalConditions string
+	if strings.TrimSpace(params.LogchefQL) != "" {
+		additionalConditions, err = buildLogchefQLConditionsSQL(params.LogchefQL, params.ParsedFilter, fieldValueSchema(columns))
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	results := make(map[string]*FieldValuesResult)
@@ -454,8 +439,7 @@ func (c *Client) GetAllFilterableFieldValues(ctx context.Context, database, tabl
 			Timezone:       params.Timezone,
 			Limit:          params.Limit,
 			Timeout:        timeout,
-			LogchefQL:      params.LogchefQL, // Pass through user's LogchefQL query
-			schema:         schema,
+			conditionsSQL:  additionalConditions,
 		}
 
 		// Acquire a slot, but honor cancellation while all slots are busy

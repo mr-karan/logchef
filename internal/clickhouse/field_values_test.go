@@ -119,9 +119,58 @@ func testFieldValuesMemoryJSONFilter(t *testing.T, columnType string) {
 }
 
 func TestFieldValueFilterRejectsAggregation(t *testing.T) {
-	_, err := buildLogchefQLConditionsSQL("x=1 | count()", nil)
+	_, err := buildLogchefQLConditionsSQL("x=1 | count()", nil, nil)
 	parseErr, ok := errors.AsType[*logchefql.ParseError](err)
 	if !ok || parseErr.Code != logchefql.ErrAggregationNotAllowed {
 		t.Fatalf("error=%v, want %s", err, logchefql.ErrAggregationNotAllowed)
+	}
+}
+
+func TestFieldValueTotalsBeforeLimitClickHouse(t *testing.T) {
+	client, ctx := integrationClient(t)
+	table := fmt.Sprintf("logchef_field_totals_%d", time.Now().UnixNano())
+	// Use source columns named like the query's output aliases.
+	if err := client.conn.Exec(ctx, "CREATE TABLE "+table+" (ts DateTime64(3), value Nullable(Int16), cnt String, total String) ENGINE=Memory"); err != nil {
+		t.Fatal(err)
+	}
+	defer client.conn.Exec(ctx, "DROP TABLE "+table)
+	if err := client.conn.Exec(ctx, "INSERT INTO "+table+` SELECT
+		toDateTime64('2026-01-01 00:00:00', 3, 'UTC'),
+		[42, 42, 7, NULL, 8][number + 1],
+		['a', 'a', 'b', '', 'c'][number + 1],
+		if(number < 4, 'keep', 'skip') FROM numbers(5)`); err != nil {
+		t.Fatal(err)
+	}
+	filter, perr := logchefql.ParseFieldFilter("total=keep | count() by cnt")
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	params := AllFieldValuesParams{
+		TimestampField: "ts", StartTime: start, EndTime: start.Add(time.Minute), Limit: 1,
+		LogchefQL: filter.Text(), ParsedFilter: filter,
+	}
+	results, err := client.GetAllFilterableFieldValues(ctx, "default", table, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, want := range map[string]FieldValueInfo{
+		"value": {Value: "42", Count: 2},
+		"cnt":   {Value: "a", Count: 2},
+	} {
+		got := results[field]
+		if got == nil || got.Error != "" || got.TotalDistinct != 2 || len(got.Values) != 1 || got.Values[0] != want {
+			t.Errorf("%s = %+v, want only %+v and two distinct values", field, got, want)
+		}
+	}
+	empty, err := client.GetFieldDistinctValues(ctx, "default", table, FieldValuesParams{
+		FieldName: "total", FieldType: "String", TimestampField: "ts",
+		StartTime: start.Add(time.Second), EndTime: start.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.TotalDistinct != 0 || empty.Values == nil || len(empty.Values) != 0 {
+		t.Errorf("empty range = %+v, want zero total and an empty list", empty)
 	}
 }

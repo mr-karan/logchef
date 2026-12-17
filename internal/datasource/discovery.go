@@ -3,6 +3,7 @@ package datasource
 import (
 	"time"
 
+	"github.com/mr-karan/logchef/internal/logchefql"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -33,6 +34,7 @@ type FieldValuesRequest struct {
 	Limit          int
 	Timeout        *int
 	QueryText      string
+	ParsedFilter   *logchefql.FieldFilter
 }
 
 type AllFieldValuesRequest struct {
@@ -44,6 +46,7 @@ type AllFieldValuesRequest struct {
 	Limit          int
 	Timeout        *int
 	QueryText      string
+	ParsedFilter   *logchefql.FieldFilter
 }
 
 type AllFieldValuesResult map[string]*FieldValuesResult
