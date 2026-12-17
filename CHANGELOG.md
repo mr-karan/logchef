@@ -89,10 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failing argument parsing (exit `2`); `saved-queries -S` and `tail -S` also
   match VictoriaLogs and Loki base URLs; and a connection dropped mid-stream in
   `sql --stream` or a CSV export reports `error_type` `network_error` instead
-  of `invalid_input`. Needs a CLI release newer than `0.5.0`.
+  of `invalid_input`. Needs CLI `0.6.0` or later.
 - **Temporary OAuth write grants for alert writes.** The
-  `logchef auth --allow-writes alerts` option ships in the next CLI release
-  after `0.5.0`. Opt in on the consent screen. Grants expire after `24h` by
+  `logchef auth --allow-writes alerts` option ships in CLI `0.6.0`. Opt in on the consent screen. Grants expire after `24h` by
   default, configurable up to `72h` with `auth.oauth.write_grant_ttl`. Revoke
   write access in **Connected Apps** while keeping read access. The CLI shows grants and expiry in `whoami`, `doctor`, and
   `auth --status`. Admins can disable write grants with `auth.oauth.allow_writes`
@@ -114,7 +113,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `alerts:write` in the CLI. New rules are paused by default when `is_active` is
   omitted. `create` checks for duplicate names (`--if-not-exists` /
   `--allow-duplicate`), and non-interactive deletes require `--yes`. Ships in
-  the next CLI release.
+  CLI `0.6.0`.
 - **CLI JSON errors for every command.** With `--output json` or `jsonl`, any
   command failure in default output version 1 writes a JSON error object
   (`message`, `status`, `error_type`) to stderr. Scripts that read errors from
@@ -139,7 +138,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   any directory with `--dir`. Run it again after a CLI upgrade to refresh the
   copies it installed. It leaves folders, symlinks and Windows junctions it
   did not create alone unless you pass `--force`, and `--dry-run` shows what
-  it would change. Ships in the next CLI release.
+  it would change. Ships in CLI `0.6.0`.
 - **Prometheus Alertmanager destinations.** Send alert groups to up to five
   Alertmanager URLs with optional basic or bearer authentication and extra
   labels. Logchef refreshes firing alerts and sends their resolutions.
