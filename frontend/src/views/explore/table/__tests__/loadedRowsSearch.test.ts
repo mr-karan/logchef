@@ -81,3 +81,42 @@ it('shows milliseconds in compact timestamps and the stored prefix field before 
     unmount()
   }
 })
+
+it('reads only the current compact page until a search needs all loaded rows', async () => {
+  const data = Array.from({ length: 205 }, (_, i) => ({
+    ...ROWS[0], msg: i % 2 ? 'request served' : 'cache miss',
+  }))
+  const last = data[204]
+  const readLast = vi.fn(() => last)
+  Object.defineProperty(data, 204, { get: readLast })
+  const { host, unmount } = mount(CompactLogList, { data })
+  const range = () => host.querySelector('[data-result-range]')?.textContent
+  const firstId = () => host.querySelector('[data-row-id]')?.getAttribute('data-row-id')
+  async function nextPage() {
+    const next = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Go to next page'))
+    if (!next) throw new Error('Missing next page button')
+    next.click()
+    await nextTick()
+  }
+  try {
+    await nextTick()
+    expect(range()).toBe('Showing 1–100 of 205 rows')
+    await nextPage()
+    expect(range()).toBe('Showing 101–200 of 205 rows')
+    expect(firstId()).toBe(ROWS[0].timestamp + '-100')
+    expect(readLast).not.toHaveBeenCalled()
+
+    await search(host, 'CACHE')
+    expect(range()).toBe('Showing 1–100 of 103 rows')
+    await nextPage()
+    expect(range()).toBe('Showing 101–103 of 103 rows')
+    expect(firstId()).toBe(ROWS[0].timestamp + '-200')
+    expect(host.querySelectorAll('[data-row-id]')).toHaveLength(3)
+
+    await search(host, '')
+    expect(range()).toBe('Showing 1–100 of 205 rows')
+    expect(firstId()).toBe(ROWS[0].timestamp + '-0')
+  } finally {
+    unmount()
+  }
+}, 15000)

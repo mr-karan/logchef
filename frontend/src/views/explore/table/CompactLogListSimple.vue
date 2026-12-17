@@ -9,17 +9,12 @@ import TableControls from './TableControls.vue'
 import LogTimelineModal from '@/components/log-timeline/LogTimelineModal.vue'
 import { Clock } from 'lucide-vue-next'
 import { SearchableSelect } from '@/components/ui/searchable-select'
-import { 
-  useTable,
-  type PaginationState,
-  type ColumnVisibilityState as VisibilityState,
-} from '@tanstack/vue-table'
+import { useTable, type PaginationState } from '@tanstack/vue-table'
 import { logTableFeatures, type ColumnDef } from './tableFeatures'
 import { valueUpdater } from '@/lib/utils'
 import { logContextState, rowStreamLabels, type LogContextSource } from '@/lib/logContext'
 import { isPrimaryMessageField } from './fieldSemantics'
 import { usePreferencesStore } from '@/stores/preferences'
-import { epochMs, formatInZone } from '@/utils/timeWindow'
 import type { FilterOperator } from '@/utils/logchefql/filters'
 
 const { t, locale } = useI18n();
@@ -65,8 +60,6 @@ const pagination = ref<PaginationState>({
   pageSize: 100, // Default to 100 for compact view
 })
 const globalFilter = ref('')
-const columnVisibility = ref<VisibilityState>({})
-const columnOrder = ref<string[]>([])
 const preferencesStore = usePreferencesStore()
 
 // Create proper column definitions for the table - ensure all columns have proper IDs
@@ -103,52 +96,31 @@ const tableColumns = computed<ColumnDef<Record<string, any>>[]>(() => {
   return []
 })
 
-// Initialize column state based on columns
-watch(tableColumns, (newColumns) => {
-  if (newColumns.length > 0) {
-    const newVisibility: VisibilityState = {}
-    const newOrder: string[] = []
-    
-    newColumns.forEach(col => {
-      if (col.id) {
-        newVisibility[col.id] = true
-        newOrder.push(col.id)
-      }
-    })
-    
-    columnVisibility.value = newVisibility
-    columnOrder.value = newOrder
-  }
-}, { immediate: true })
+// TanStack builds a row for every item before paginating. Only a search
+// needs the full result. Both views share the page size and search input.
+const pageStart = computed(() => pagination.value.pageIndex * pagination.value.pageSize)
+const pageRows = computed(() => logs.value.slice(pageStart.value, pageStart.value + pagination.value.pageSize))
+watch([logs, globalFilter], () => { pagination.value.pageIndex = 0 })
 
-// Create table
-const table = useTable({
-  features: logTableFeatures,
-  get data() {
-    return logs.value
-  },
-  get columns() {
-    return tableColumns.value
-  },
-  state: {
-    get pagination() {
-      return pagination.value
+function useCompactTable(manualPagination: boolean) {
+  return useTable({
+    features: logTableFeatures,
+    get columns() { return tableColumns.value },
+    get data() { return manualPagination ? pageRows.value : logs.value },
+    manualPagination,
+    get rowCount() { return manualPagination ? logs.value.length : undefined },
+    getRowId: (_row: unknown, index: number) => String(manualPagination ? pageStart.value + index : index),
+    state: {
+      get pagination() { return pagination.value },
+      get globalFilter() { return globalFilter.value },
     },
-    get globalFilter() {
-      return globalFilter.value
-    },
-    get columnVisibility() {
-      return columnVisibility.value
-    },
-    get columnOrder() {
-      return columnOrder.value
-    },
-  },
-  onPaginationChange: updaterOrValue => valueUpdater(updaterOrValue, pagination),
-  onGlobalFilterChange: updaterOrValue => valueUpdater(updaterOrValue, globalFilter),
-  onColumnVisibilityChange: updaterOrValue => valueUpdater(updaterOrValue, columnVisibility),
-  onColumnOrderChange: updaterOrValue => valueUpdater(updaterOrValue, columnOrder),
-})
+    onPaginationChange: update => valueUpdater(update, pagination),
+    onGlobalFilterChange: update => valueUpdater(update, globalFilter),
+  })
+}
+const pageTable = useCompactTable(true)
+const searchTable = useCompactTable(false)
+const table = computed(() => globalFilter.value ? searchTable : pageTable)
 
 // One optional field (a service or job name, say) shown before each line.
 const NO_PREFIX = '__none__'
@@ -178,28 +150,20 @@ const handleAddSearchToQuery = (field: string, term: string) => {
   emit('drill-down', { column: field, value: term, operator: '~' })
 }
 
-// Format timestamp for compact view
-const formatTimestamp = (timestamp: any) => {
-  if (!timestamp) return ''
-  
-  const date = new Date(timestamp)
-  if (isNaN(date.getTime())) return String(timestamp)
-  
-  // HH:mm:ss.SSS: busy sources log many lines per second.
-  return formatInZone(epochMs(date), preferencesStore.zone, {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    fractionalSecondDigits: 3,
-    hour12: false
-  })
-}
-
-const formatTooltipTimestamp = (timestamp: any) => {
-  const date = new Date(timestamp)
-  if (isNaN(date.getTime())) return String(timestamp)
-  return formatInZone(epochMs(date), preferencesStore.zone, { dateStyle: 'medium', timeStyle: 'medium' }, locale.value)
-}
+// Reuse both formatters across rows until the viewer changes zone or locale.
+const timestampFormat = computed(() => new Intl.DateTimeFormat(undefined, {
+  timeZone: preferencesStore.zone,
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  fractionalSecondDigits: 3,
+  hour12: false,
+}))
+const tooltipFormat = computed(() => new Intl.DateTimeFormat(locale.value, {
+  timeZone: preferencesStore.zone,
+  dateStyle: 'medium',
+  timeStyle: 'medium',
+}))
 
 // HTML escape utility to prevent XSS attacks
 const escapeHtml = (text: string): string => {
@@ -377,27 +341,21 @@ const highlightLogfmt = (text: string) => {
   )
 }
 
-// Pre-computed rows for performance - only the current page is rendered.
-// At high row counts (the limit picker allows up to 100k) building
-// buildMessage()/highlightLogfmt()/v-html for the *entire* filtered dataset
-// in one synchronous computed freezes/crashes the tab. Rendering just the
-// paginated row model (same approach as the full DataTable, see
-// data-table.vue's `table.getRowModel().rows` usage) keeps this bounded to
-// one page (~100 rows) regardless of result size.
 const renderedRows = computed(() => {
-  const pagedRows = table.getRowModel().rows
-
-  return pagedRows.map((tableRow) => {
+  return table.value.getRowModel().rows.map((tableRow) => {
     const row = tableRow.original
-    const ts = formatTimestamp(row[props.timestampField])
+    const timestamp = row[props.timestampField]
+    const date = new Date(timestamp)
+    const valid = Number.isFinite(date.getTime())
     const sev = row[props.severityField] || ''
     const rawMsg = buildMessage(row)
     const msg = highlightLogfmt(rawMsg)
     const severityStyles = getSeverityClasses(sev)
     
     return {
-      id: `${row[props.timestampField]}-${tableRow.id}`, // Use table row ID for stability
-      timestamp: ts,
+      id: `${timestamp}-${tableRow.id}`,
+      timestamp: !timestamp ? '' : valid ? timestampFormat.value.format(date) : String(timestamp),
+      tooltipTimestamp: valid ? tooltipFormat.value.format(date) : String(timestamp),
       prefix: prefixText(row),
       severity: sev,
       message: msg,
@@ -484,7 +442,7 @@ const handleClick = (event: MouseEvent, rowId: string) => {
             expandedRowId === row.id ? 'py-1 items-start' : 'py-0.5 min-h-[22px] items-center'
           ]"
           @click="handleClick($event, row.id)"
-          :title="t('pages.logRowTooltip', { timestamp: formatTooltipTimestamp(row.raw[props.timestampField]) })"
+          :title="t('pages.logRowTooltip', { timestamp: row.tooltipTimestamp })"
         >
           <!-- Timestamp (fixed width grid column) -->
           <span 

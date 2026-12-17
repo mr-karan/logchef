@@ -52,7 +52,7 @@ const globalFilter = computed({
 // Check if table has rows
 const hasRows = computed(() => props.table && props.table.getRowModel().rows?.length > 0)
 
-const filteredRowCount = computed(() => props.table?.getFilteredRowModel().rows.length ?? 0)
+const filteredRowCount = computed(() => props.table.getRowCount())
 
 const pageRange = computed(() => {
   const { pageIndex, pageSize } = props.table.atoms.pagination.get()
