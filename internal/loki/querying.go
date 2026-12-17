@@ -476,10 +476,11 @@ func (p *Provider) EvaluateAlert(ctx context.Context, source *models.Source, req
 // vectorResult orders the series by their labels, so an ungrouped rule that
 // reads the first row reads the same series every time.
 func vectorResult(samples []lokiSample, summary lokiSummary) *models.QueryResult {
-	slices.SortFunc(samples, func(a, b lokiSample) int { return strings.Compare(labelString(a.Metric), labelString(b.Metric)) })
+	order := metricOrder(len(samples), func(i int) map[string]string { return samples[i].Metric })
 	names := map[string]struct{}{}
 	rows := make([]map[string]any, 0, len(samples))
-	for _, s := range samples {
+	for _, i := range order {
+		s := samples[i]
 		row := make(map[string]any, len(s.Metric)+1)
 		for name, value := range s.Metric {
 			row[name] = value

@@ -2,9 +2,12 @@ package loki
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -227,6 +230,51 @@ func measurePage(t *testing.T, url string) int {
 		t.Fatal(err)
 	}
 	return page.size
+}
+
+func TestMetricOrder(t *testing.T) {
+	// Quoted label values sort differently from the raw strings.
+	labels := []map[string]string{
+		{"job": "web", "pod": "b"},
+		{"job": "api", "pod": "\n"},
+		{"job": "api", "pod": "0"},
+		{"job": "web", "pod": "a"},
+	}
+	reads := make([]int, len(labels))
+	got := metricOrder(len(labels), func(i int) map[string]string {
+		reads[i]++
+		return labels[i]
+	})
+	if !slices.Equal(got, []int{2, 1, 3, 0}) {
+		t.Fatalf("order %v, want [2 1 3 0]", got)
+	}
+	for i, n := range reads {
+		if n != 1 {
+			t.Errorf("read labels for series %d %d times, want once", i, n)
+		}
+	}
+}
+
+func BenchmarkMetricResult(b *testing.B) {
+	const count = 1000
+	page := &rangePage{}
+	for _, id := range rand.New(rand.NewPCG(1, 2)).Perm(count) {
+		page.matrix = append(page.matrix, lokiSeries{
+			Metric: map[string]string{
+				"cluster": "us-east-1", "namespace": "production", "container": "http-server",
+				"pod": fmt.Sprintf("checkout-577c7ffdf-%04d", id), "level": "error", "job": "checkout",
+			},
+			Values: [][2]json.RawMessage{{json.RawMessage("1760000000"), json.RawMessage(`"42"`)}},
+		})
+	}
+	start, end := time.Unix(1759999999, 0), time.Unix(1760000001, 0)
+	b.ReportAllocs()
+	for b.Loop() {
+		result, err := metricResult(page, start, end, count)
+		if err != nil || len(result.Logs) != count || result.Logs[0]["pod"] != "checkout-577c7ffdf-0000" {
+			b.Fatalf("unexpected metric result, err=%v", err)
+		}
+	}
 }
 
 func TestQueryLogsMetricResult(t *testing.T) {

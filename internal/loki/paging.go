@@ -410,6 +410,22 @@ func labelString(labels map[string]string) string {
 	return b.String()
 }
 
+// metricOrder sorts indexes so the original samples stay in place. Build
+// each label string once, since it sorts and quotes all the labels.
+func metricOrder(count int, metric func(int) map[string]string) []int {
+	if count == 1 {
+		return []int{0}
+	}
+	order := make([]int, count)
+	keys := make([]string, count)
+	for i := range order {
+		order[i] = i
+		keys[i] = labelString(metric(i))
+	}
+	slices.SortFunc(order, func(i, j int) int { return strings.Compare(keys[i], keys[j]) })
+	return order
+}
+
 // logResult writes each entry as a row of _time, _msg and its labels.
 func logResult(lp *logPager, limit int) *models.QueryResult {
 	entries := lp.entries
@@ -487,13 +503,13 @@ func queryResponseTooLarge() error {
 // splitter can expand a metric range to step boundaries. Filter before limiting
 // rows so those extra evaluations cannot displace an in-range sample.
 func metricResult(page *rangePage, start, end time.Time, limit int) (*models.QueryResult, error) {
-	series := slices.Clone(page.matrix)
-	slices.SortFunc(series, func(a, b lokiSeries) int { return strings.Compare(labelString(a.Metric), labelString(b.Metric)) })
+	order := metricOrder(len(page.matrix), func(i int) map[string]string { return page.matrix[i].Metric })
 	names := map[string]struct{}{}
 	var rows []map[string]any
 	truncated := false
 samples:
-	for _, s := range series {
+	for _, i := range order {
+		s := page.matrix[i]
 		for _, sample := range s.Values {
 			at, err := parseSampleTime(sample[0])
 			if err != nil {
