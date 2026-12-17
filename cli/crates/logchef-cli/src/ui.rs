@@ -709,14 +709,14 @@ fn classify_v2_error(err: &anyhow::Error) -> V2ErrorInfo {
                     hint_for_error(err),
                     false,
                 ),
-                Error::InvalidUrl(_) | Error::Json(_) => V2ErrorInfo::local(
+                Error::InvalidUrl(_) => V2ErrorInfo::local(
                     EXIT_INVALID_INPUT,
                     "invalid_input",
                     format!("{err:#}"),
                     hint_for_error(err),
                     false,
                 ),
-                Error::Other(_) | Error::Io(_) => V2ErrorInfo::local(
+                Error::Other(_) | Error::Io(_) | Error::Json(_) => V2ErrorInfo::local(
                     EXIT_UNEXPECTED,
                     "unexpected_error",
                     format!("{err:#}"),
@@ -734,7 +734,9 @@ fn classify_v2_error(err: &anyhow::Error) -> V2ErrorInfo {
                 true,
             );
         }
-        if cause.downcast_ref::<std::io::Error>().is_some() {
+        if cause.downcast_ref::<std::io::Error>().is_some()
+            || cause.downcast_ref::<serde_json::Error>().is_some()
+        {
             return V2ErrorInfo::local(
                 EXIT_UNEXPECTED,
                 "unexpected_error",
@@ -743,8 +745,7 @@ fn classify_v2_error(err: &anyhow::Error) -> V2ErrorInfo {
                 false,
             );
         }
-        if cause.downcast_ref::<serde_json::Error>().is_some()
-            || cause.downcast_ref::<url::ParseError>().is_some()
+        if cause.downcast_ref::<url::ParseError>().is_some()
             || cause.downcast_ref::<std::num::ParseIntError>().is_some()
             || cause.downcast_ref::<chrono::ParseError>().is_some()
         {
@@ -1336,6 +1337,46 @@ mod tests {
             let json = v2_json_error(&err);
             assert_eq!(json["error"]["retryable"], want_retryable, "{json}");
         }
+    }
+
+    #[test]
+    fn v2_classifies_serde_json_decode_errors_as_unexpected_while_v1_stays_unchanged() {
+        let decode_err = serde_json::from_str::<serde_json::Value>("{broken").unwrap_err();
+        let core_json_err = anyhow::Error::new(logchef_core::Error::Json(decode_err));
+        assert_eq!(
+            exit_code(&core_json_err, OutputVersion::V2),
+            EXIT_UNEXPECTED
+        );
+        let v2_core = v2_json_error(&core_json_err);
+        assert_eq!(v2_core["error"]["error_type"], "unexpected_error");
+        assert_eq!(v2_core["error"]["retryable"], false);
+        assert_eq!(
+            exit_code(&core_json_err, OutputVersion::V1),
+            EXIT_UNEXPECTED
+        );
+        assert_eq!(
+            stderr_json_error(&core_json_err)["error"]["error_type"],
+            "invalid_input"
+        );
+
+        let wrapped_decode_err =
+            anyhow::Error::new(serde_json::from_str::<serde_json::Value>("{broken").unwrap_err())
+                .context("Failed to read the schema advisor response");
+        assert_eq!(
+            exit_code(&wrapped_decode_err, OutputVersion::V2),
+            EXIT_UNEXPECTED
+        );
+        let v2_wrapped = v2_json_error(&wrapped_decode_err);
+        assert_eq!(v2_wrapped["error"]["error_type"], "unexpected_error");
+        assert_eq!(v2_wrapped["error"]["retryable"], false);
+        assert_eq!(
+            exit_code(&wrapped_decode_err, OutputVersion::V1),
+            EXIT_UNEXPECTED
+        );
+        assert_eq!(
+            stderr_json_error(&wrapped_decode_err)["error"]["error_type"],
+            "invalid_input"
+        );
     }
 
     #[test]

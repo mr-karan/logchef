@@ -1841,3 +1841,190 @@ fn tail_quiet_silences_reconnecting_lines() {
         stderr(&out)
     );
 }
+
+#[test]
+fn v2_ignores_pre_upgrade_unversioned_resolve_cache() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let server = FakeServer::start(false);
+    server.stub(
+        "GET",
+        "/api/v1/me/teams",
+        Stub::data(json!([
+            {"id": 1, "name": "Prod"},
+            {"id": 2, "name": "prod"}
+        ])),
+    );
+    server.stub(
+        "GET",
+        "/api/v1/teams/1/sources",
+        Stub::data(json!([
+            {
+                "id": 20,
+                "name": "svc-a",
+                "source_type": "clickhouse",
+                "connection": {"database": "logs", "table_name": "shared"},
+                "is_connected": true
+            },
+            {
+                "id": 21,
+                "name": "svc-b",
+                "source_type": "clickhouse",
+                "connection": {"database": "logs", "table_name": "shared"},
+                "is_connected": true
+            }
+        ])),
+    );
+    // If a stale pre-upgrade cache entry were trusted, these endpoints would succeed (exit 0).
+    server.stub("GET", "/api/v1/teams/99/sources", Stub::data(json!([])));
+    server.stub(
+        "GET",
+        "/api/v1/teams/1/sources/20/schema",
+        Stub::data(json!([{"name": "stale", "type": "String"}])),
+    );
+
+    let home = signed_in("v2-pre-upgrade-cache", &server.url);
+    let safe_name = server.url.replace("://", "_").replace(['/', ':', '.'], "_");
+    let cache_dir = home.root.join(".cache").join("logchef");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let legacy_cache = json!({
+        "teams": {
+            "prod": {
+                "id": 1,
+                "sources": {
+                    "logs.shared": 20
+                }
+            },
+            "old-team": {
+                "id": 99,
+                "sources": {}
+            }
+        },
+        "updated_at": now
+    });
+    std::fs::write(
+        cache_dir.join(format!("resolve_{safe_name}.json")),
+        legacy_cache.to_string(),
+    )
+    .unwrap();
+
+    let v2 = &[("LOGCHEF_OUTPUT_VERSION", "2")];
+
+    // Ambiguous team previously collapsed in 0.5.0 cache must hit the server and exit 6.
+    let out = logchef_env(&home, v2, &["sources", "-t", "prod", "--output", "json"]);
+    assert_eq!(exit_code(&out), 6, "stdout={}", stdout(&out));
+    let err_json: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(err_json["error"]["error_type"], "ambiguous_identifier");
+    assert_eq!(
+        err_json["error"]["candidates"],
+        json!([{"id": 1, "name": "Prod"}, {"id": 2, "name": "prod"}])
+    );
+
+    // Pre-rename team left behind in 0.5.0 cache must not resolve to stale ID 99.
+    let out = logchef_env(
+        &home,
+        v2,
+        &["sources", "-t", "old-team", "--output", "json"],
+    );
+    assert_eq!(exit_code(&out), 5, "stdout={}", stdout(&out));
+    let err_json: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(err_json["error"]["error_type"], "not_found");
+    assert!(
+        server
+            .requests_to("GET", "/api/v1/teams/99/sources")
+            .is_empty(),
+        "stale cached team ID 99 must not be queried"
+    );
+
+    // Ambiguous source alias previously collapsed in 0.5.0 cache must hit the server and exit 6.
+    let out = logchef_env(
+        &home,
+        v2,
+        &["schema", "-t", "1", "-S", "logs.shared", "--output", "json"],
+    );
+    assert_eq!(exit_code(&out), 6, "stdout={}", stdout(&out));
+    let err_json: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(err_json["error"]["error_type"], "ambiguous_identifier");
+    assert_eq!(
+        err_json["error"]["candidates"],
+        json!([{"id": 20, "name": "svc-a"}, {"id": 21, "name": "svc-b"}])
+    );
+    assert!(
+        server
+            .requests_to("GET", "/api/v1/teams/1/sources/20/schema")
+            .is_empty(),
+        "stale cached source ID 20 must not be queried"
+    );
+}
+
+#[test]
+fn v2_response_serde_json_decode_error_exits_1_while_v1_unchanged() {
+    let server = FakeServer::start(false);
+    // HTTP 200 resolved saved query whose `query_content` fails serde_json decoding in the CLI.
+    server.stub(
+        "GET",
+        "/api/v1/saved-queries/1/resolve",
+        Stub::data(json!({
+            "id": 1,
+            "name": "broken-query",
+            "source_id": 2,
+            "query_language": "logchefql",
+            "editor_mode": "visual",
+            "query_content": "{not valid json",
+            "resolved_team_id": 1
+        })),
+    );
+    // HTTP 200 schema advisor payload that fails serde_json::from_value into SchemaAdvice.
+    server.stub(
+        "GET",
+        "/api/v1/admin/sources/1/advisor",
+        Stub::data(json!({
+            "source_id": "not-an-integer"
+        })),
+    );
+
+    let home = signed_in("v2-response-decode", &server.url);
+    let v2 = &[("LOGCHEF_OUTPUT_VERSION", "2")];
+
+    // v2: malformed server payload decoded via serde_json exits 1 (unexpected_error), not 7.
+    let out = logchef_env(&home, v2, &["saved-queries", "1", "--output", "json"]);
+    assert_eq!(
+        exit_code(&out),
+        1,
+        "stdout={} stderr={}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let err_json: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(err_json["error"]["error_type"], "unexpected_error");
+    assert_eq!(err_json["error"]["retryable"], false);
+    assert!(
+        err_json["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Failed to parse query content"),
+        "error={err_json}"
+    );
+
+    // v2: advisor response failing serde_json::from_value also exits 1, not 7.
+    let out = logchef_env(&home, v2, &["advisor", "1"]);
+    assert_eq!(
+        exit_code(&out),
+        1,
+        "stdout={} stderr={}",
+        stdout(&out),
+        stderr(&out)
+    );
+
+    // v1: unchanged behavior (exit 1, empty stdout, stderr JSON error_type invalid_input).
+    let out_v1 = logchef(&home, &["saved-queries", "1", "--output", "json"]);
+    assert_eq!(exit_code(&out_v1), 1);
+    assert!(stdout(&out_v1).is_empty(), "v1 stdout={}", stdout(&out_v1));
+    let err_v1: Value = serde_json::from_str(stderr(&out_v1).trim()).unwrap();
+    assert!(err_v1["error"]["status"].is_null());
+    assert_eq!(err_v1["error"]["error_type"], "invalid_input");
+}

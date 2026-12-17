@@ -1,23 +1,51 @@
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const CACHE_TTL_SECS: u64 = 600; // 10 minutes
+const CACHE_VERSION: u32 = 2;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct CacheData {
-    teams: HashMap<String, TeamCache>,
+    version: u32,
+    #[serde(default)]
+    teams: HashMap<String, i64>,
+    #[serde(default)]
+    teams_updated_at: u64,
+    #[serde(default)]
+    sources_by_team: HashMap<i64, SourceCache>,
+}
+
+impl Default for CacheData {
+    fn default() -> Self {
+        Self {
+            version: CACHE_VERSION,
+            teams: HashMap::new(),
+            teams_updated_at: 0,
+            sources_by_team: HashMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct SourceCache {
+    sources: HashMap<String, i64>,
     #[serde(default)]
     updated_at: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct TeamCache {
-    id: i64,
-    sources: HashMap<String, i64>,
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn is_expired(updated_at: u64) -> bool {
+    updated_at == 0 || now_secs().saturating_sub(updated_at) > CACHE_TTL_SECS
 }
 
 pub struct Cache {
@@ -57,9 +85,10 @@ impl Cache {
         cache_dir.join(format!("resolve_{}.json", safe_name))
     }
 
-    fn load_from_disk(path: &PathBuf) -> Option<CacheData> {
+    fn load_from_disk(path: &Path) -> Option<CacheData> {
         let content = fs::read_to_string(path).ok()?;
-        serde_json::from_str(&content).ok()
+        let data: CacheData = serde_json::from_str(&content).ok()?;
+        (data.version == CACHE_VERSION).then_some(data)
     }
 
     fn save_to_disk(&self) {
@@ -74,23 +103,8 @@ impl Cache {
         }
     }
 
-    fn is_expired(&self) -> bool {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        now.saturating_sub(self.data.updated_at) > CACHE_TTL_SECS
-    }
-
-    fn touch(&mut self) {
-        self.data.updated_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-    }
-
     pub fn get_team_id(&self, name: &str) -> Option<i64> {
-        if self.is_expired() {
+        if is_expired(self.data.teams_updated_at) {
             return None;
         }
         let mut matches = self
@@ -98,7 +112,7 @@ impl Cache {
             .teams
             .iter()
             .filter(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, t)| t.id);
+            .map(|(_, id)| *id);
         let first = matches.next()?;
         if matches.next().is_some() {
             return None;
@@ -107,10 +121,10 @@ impl Cache {
     }
 
     pub fn get_source_id(&self, team_id: i64, source_name: &str) -> Option<i64> {
-        if self.is_expired() {
+        let team = self.data.sources_by_team.get(&team_id)?;
+        if is_expired(team.updated_at) {
             return None;
         }
-        let team = self.data.teams.values().find(|t| t.id == team_id)?;
         let mut matches = team
             .sources
             .iter()
@@ -124,51 +138,30 @@ impl Cache {
     }
 
     pub fn set_teams(&mut self, teams: &[(String, i64)]) {
-        let mut existing_sources: HashMap<i64, HashMap<String, i64>> = self
-            .data
-            .teams
-            .drain()
-            .map(|(_, t)| (t.id, t.sources))
-            .collect();
-        let unique = unique_case_insensitive_entries(teams);
-        let mut cached_ids = std::collections::HashSet::new();
-        for (name, id) in unique {
-            let sources = existing_sources.remove(&id).unwrap_or_default();
-            cached_ids.insert(id);
-            self.data.teams.insert(name, TeamCache { id, sources });
-        }
-        // Keep cached sources for teams whose names were ambiguous (not stored
-        // by name) so source lookups by numeric team ID still hit the cache.
-        for (_, id) in teams {
-            if !cached_ids.contains(id)
-                && let Some(sources) = existing_sources.remove(id)
-                && !sources.is_empty()
-            {
-                self.data
-                    .teams
-                    .insert(format!("id:{id}"), TeamCache { id: *id, sources });
-            }
-        }
-        self.touch();
+        self.data.teams = unique_case_insensitive_entries(teams);
+        self.data.teams_updated_at = now_secs();
+        let live_ids: HashSet<i64> = teams.iter().map(|(_, id)| *id).collect();
+        self.data
+            .sources_by_team
+            .retain(|id, entry| live_ids.contains(id) && !is_expired(entry.updated_at));
         self.save_to_disk();
     }
 
     pub fn set_sources(&mut self, team_id: i64, sources: &[(String, i64)]) {
-        let clean = unique_case_insensitive_entries(sources);
-        if let Some(team) = self.data.teams.values_mut().find(|t| t.id == team_id) {
-            team.sources = clean;
-            self.touch();
-            self.save_to_disk();
-            return;
+        if is_expired(self.data.teams_updated_at) {
+            self.data.teams.clear();
+            self.data.teams_updated_at = 0;
         }
-
-        let key = format!("id:{}", team_id);
-        let team = self.data.teams.entry(key).or_insert_with(|| TeamCache {
-            id: team_id,
-            sources: HashMap::new(),
-        });
-        team.sources = clean;
-        self.touch();
+        self.data
+            .sources_by_team
+            .retain(|id, entry| *id != team_id && !is_expired(entry.updated_at));
+        self.data.sources_by_team.insert(
+            team_id,
+            SourceCache {
+                sources: unique_case_insensitive_entries(sources),
+                updated_at: now_secs(),
+            },
+        );
         self.save_to_disk();
     }
 
@@ -416,24 +409,111 @@ mod tests {
         assert_eq!(cache.get_source_id(3, "logs.shared"), None);
         assert_eq!(cache.get_source_id(3, "app"), None);
 
-        // Even if a pre-existing cache file on disk has two case-colliding keys,
+        // Even if a cache file on disk has two case-colliding keys,
         // get_team_id and get_source_id return None rather than an arbitrary match.
-        cache.data.teams.insert(
-            "Dup".into(),
-            TeamCache {
-                id: 4,
+        cache.data.teams.insert("Dup".into(), 4);
+        cache.data.teams.insert("dup".into(), 5);
+        cache.data.teams_updated_at = now_secs();
+        cache.data.sources_by_team.insert(
+            4,
+            SourceCache {
                 sources: HashMap::from([("Src".into(), 40), ("src".into(), 41)]),
+                updated_at: now_secs(),
             },
         );
-        cache.data.teams.insert(
-            "dup".into(),
-            TeamCache {
-                id: 5,
-                sources: HashMap::new(),
-            },
-        );
-        cache.touch();
         assert_eq!(cache.get_team_id("dup"), None);
         assert_eq!(cache.get_source_id(4, "src"), None);
+    }
+
+    #[test]
+    fn legacy_unversioned_and_wrong_version_cache_files_are_ignored() {
+        let dir =
+            std::env::temp_dir().join(format!("logchef-cache-version-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("resolve_legacy.json");
+        let now = now_secs();
+
+        // Pre-upgrade 0.5.0 format (no `version` field, collapsed/stale keys) must be ignored.
+        let legacy_json = serde_json::json!({
+            "teams": {
+                "prod": {
+                    "id": 1,
+                    "sources": {
+                        "logs.shared": 20,
+                        "old-source": 10
+                    }
+                }
+            },
+            "updated_at": now
+        });
+        fs::write(&path, legacy_json.to_string()).unwrap();
+        assert!(Cache::load_from_disk(&path).is_none());
+
+        // Older or newer explicit schema versions are also ignored.
+        for bad_version in [0u32, 1, CACHE_VERSION + 1] {
+            let wrong = serde_json::json!({
+                "version": bad_version,
+                "teams": {"prod": 1},
+                "teams_updated_at": now,
+                "sources_by_team": {}
+            });
+            fs::write(&path, wrong.to_string()).unwrap();
+            assert!(
+                Cache::load_from_disk(&path).is_none(),
+                "version {bad_version} should be rejected"
+            );
+        }
+
+        // Saving writes CACHE_VERSION and reloads cleanly.
+        let mut cache = Cache {
+            path: path.clone(),
+            data: CacheData::default(),
+            persist: true,
+        };
+        cache.set_teams(&[("staging".into(), 3)]);
+        cache.set_sources(3, &[("app".into(), 30)]);
+
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["version"], CACHE_VERSION);
+
+        let reloaded = Cache {
+            path: path.clone(),
+            data: Cache::load_from_disk(&path).expect("v2 cache loads"),
+            persist: false,
+        };
+        assert_eq!(reloaded.get_team_id("staging"), Some(3));
+        assert_eq!(reloaded.get_source_id(3, "app"), Some(30));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refreshing_sources_or_teams_does_not_resurrect_expired_entries() {
+        let mut cache = Cache {
+            path: PathBuf::new(),
+            data: CacheData::default(),
+            persist: false,
+        };
+        let expired = now_secs().saturating_sub(CACHE_TTL_SECS + 60);
+
+        cache.data.teams.insert("old-team".into(), 1);
+        cache.data.teams_updated_at = expired;
+        cache.set_sources(1, &[("app".into(), 10)]);
+        assert_eq!(cache.get_team_id("old-team"), None);
+        assert_eq!(cache.get_source_id(1, "app"), Some(10));
+        // Synthetic team ID keys no longer exist in `teams`.
+        assert_eq!(cache.get_team_id("id:1"), None);
+
+        cache.data.sources_by_team.insert(
+            1,
+            SourceCache {
+                sources: HashMap::from([("old-src".into(), 10)]),
+                updated_at: expired,
+            },
+        );
+        cache.set_teams(&[("new-team".into(), 1)]);
+        assert_eq!(cache.get_team_id("new-team"), Some(1));
+        assert_eq!(cache.get_source_id(1, "old-src"), None);
     }
 }

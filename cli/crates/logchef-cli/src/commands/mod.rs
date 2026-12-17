@@ -313,8 +313,11 @@ pub(crate) fn read_json_object(file: &str, expected: &str) -> Result<serde_json:
         std::fs::read_to_string(file)
             .with_context(|| format!("Failed to read the request file '{file}'"))?
     };
-    let request: serde_json::Value = serde_json::from_str(&text)
-        .with_context(|| format!("The request in '{file}' is not valid JSON"))?;
+    let request: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+        logchef_core::Error::invalid_input(format!(
+            "The request in '{file}' is not valid JSON: {e}"
+        ))
+    })?;
     if !request.is_object() {
         return Err(logchef_core::Error::invalid_input(format!(
             "The request in '{file}' must be a JSON object, the body of {expected}"
