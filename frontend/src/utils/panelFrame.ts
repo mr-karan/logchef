@@ -291,14 +291,14 @@ export function reduceStat(frame: PanelFrame, options: { value: string; reduce: 
       const tied = rows.filter((r) => compareCells(r[order.name], selected[order.name], order) === 0).length;
       if (tied > 1) notices.push(`${tied} rows share the selected order value. Group the query by "${order.name}".`);
     }
-    const points = rows.map((row, i): StatPoint => {
+    const points = options.sparkline ? rows.map((row, i): StatPoint => {
       const cell = row[column.name];
       return {
         x: order && (order.kind === "time" || order.kind === "date") ? Date.parse(String(row[order.name])) : i,
         value: isExact(cell) || typeof cell === "number" ? cell : null,
         label: order ? frameCellText(row[order.name], order, options.zone) : "",
       };
-    });
+    }) : undefined;
     const value = selected?.[column.name];
     const neighbor = options.reduce === "first" ? rows[1] : rows.at(-2);
     const previous = neighbor?.[column.name];

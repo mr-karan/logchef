@@ -7,6 +7,15 @@ const frame = (rows: ReturnType<typeof row>[]) => resultFrame({ columns: [{ name
 const options = { value: "n", orderBy: "day", reduce: "last", count: false, compare: { mode: "previous_row", good: "up" }, sparkline: true } as const;
 const text = (n: unknown) => isExact(n) ? exactString(n) : n;
 describe("stat comparison", () => {
+ it.each(["first", "last"] as const)("preserves %s and its comparison without sparkline points", reduce => {
+  const f = frame([row("2026-11-12", "40"), row(null, "20"), row("2026-11-09", "10")]);
+  const withPoints = reduceStat(f, { ...options, reduce });
+  expect(withPoints.points).toHaveLength(2);
+  for (const sparkline of [false, undefined]) {
+   const stat = reduceStat(f, { ...options, reduce, sparkline });
+   expect(stat).toEqual({ ...withPoints, points: undefined });
+  }
+ });
  it("one row has no comparison", () => { expect(reduceStat(frame([row("2026-11-12", "5")]), options).comparison).toBeUndefined(); });
  it.each([[null, "5"], ["5", null]])("NULL on either side %s %s", (a, b) => {
   const stat = reduceStat(frame([row("2026-11-11", a), row("2026-11-12", b)]), options);
