@@ -20,7 +20,7 @@ Set with `--output <fmt>` on `query`, `sql`, `tail`, `collections`,
 
 ## Clean output for machines
 
-- **Pass `--output-version 2`** (requires a CLI newer than 0.5.0) in agent
+- **Pass `--output-version 2`** (requires CLI 0.6.0 or later) in agent
   invocations for deterministic exit codes and uniform JSON envelopes. Prefer
   the flag over `LOGCHEF_OUTPUT_VERSION=2` because it fails loudly on older
   CLIs instead of silently falling back to v1 (or check `logchef --version`

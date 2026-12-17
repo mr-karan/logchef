@@ -65,11 +65,11 @@ Download the latest CLI release for your platform from [GitHub Releases](https:/
 | macOS Intel | `logchef-cli_<version>_macos-x86_64.tar.gz` |
 | Windows x86_64 | `logchef-cli_<version>_windows-x86_64.zip` |
 
-Grab the latest version tag from the [CLI releases page](https://github.com/mr-karan/logchef/releases?q=cli&expanded=true) (e.g. `0.5.0`), set it once, then download:
+Grab the latest version tag from the [CLI releases page](https://github.com/mr-karan/logchef/releases?q=cli&expanded=true) (e.g. `0.6.0`), set it once, then download:
 
 ```bash
 # Set to the latest version from the releases page above
-CLI_VERSION="0.5.0"
+CLI_VERSION="0.6.0"
 
 # Linux x86_64
 curl -LO "https://github.com/mr-karan/logchef/releases/download/cli-v${CLI_VERSION}/logchef-cli_${CLI_VERSION}_linux-x86_64-musl.tar.gz"
@@ -841,7 +841,7 @@ The last scheduled evaluation lands at the reported end. A backtest runs at most
 
 One backtest runs per user at a time. A ClickHouse SQL rule must read its window from `{{__time_filter}}` to be backtested. `--output json` prints the server's result as is.
 
-To create, update, pause, resume, resolve, or delete rules, address them by numeric ID (ships in the next CLI release; 0.5.0 lacks these commands):
+To create, update, pause, resume, resolve, or delete rules, address them by numeric ID (CLI 0.6.0 or later):
 
 ```bash
 # Preview validation, duplicates, destinations, and a live test query without saving
@@ -872,7 +872,7 @@ logchef alerts delete 4 --yes
 
 ### Silences
 
-`silences` lists, creates, replaces, and deletes the [silences](/features/alerting/#silences) of a source. `list` works with a `logchef auth` sign-in or `alerts:read`; `create`, `update`, and `delete` (ships in the next CLI release; 0.5.0 lacks these write commands) need an API token with `alerts:write`.
+`silences` lists, creates, replaces, and deletes the [silences](/features/alerting/#silences) of a source. `list` works with a `logchef auth` sign-in or `alerts:read`; `create`, `update`, and `delete` (CLI 0.6.0 or later) need an API token with `alerts:write`.
 
 ```bash
 logchef silences list -t production -S app-logs
@@ -1192,7 +1192,7 @@ The CLI bundles two skills, embedded at build time so their content always match
 | Skill | What it covers |
 | :--- | :--- |
 | `core` | CLI usage, LogchefQL, SQL, LogsQL and LogQL syntax, and investigation workflows |
-| `setup` | Setting up Logchef for an app from its repository: find its production source, measure volume and noise, and propose saved queries, a collection, views, alert rules with thresholds from data, silences and scheduled reports. It previews everything and asks before it creates anything (requires a CLI built from `main` until the next CLI release; `0.5.0` bundles `core` only) |
+| `setup` | Setting up Logchef for an app from its repository: find its production source, measure volume and noise, and propose saved queries, a collection, views, alert rules with thresholds from data, silences and scheduled reports. It previews everything and asks before it creates anything (CLI 0.6.0 or later; earlier releases bundle `core` only) |
 
 `skills get core` prints the usage guide. This is the best way to get usage instructions that match your version — point an agent (or yourself) at it instead of guessing at flags.
 
@@ -1215,7 +1215,7 @@ logchef skills get setup
 
 #### Installing the skills for your agents
 
-`skills install` needs a CLI built from `main` until the next CLI release; released CLI `0.5.0` does not have it. It writes each skill as a folder (`logchef`, `logchef-setup`) into `~/.claude/skills` for Claude Code and `~/.agents/skills` for Codex, OpenCode, Cursor and other agents that read that directory. Run it again after you upgrade the CLI: it refreshes the copies it installed, so your agents load the guide for the version you have.
+`skills install` (CLI 0.6.0 or later) writes each skill as a folder (`logchef`, `logchef-setup`) into `~/.claude/skills` for Claude Code and `~/.agents/skills` for Codex, OpenCode, Cursor and other agents that read that directory. Run it again after you upgrade the CLI: it refreshes the copies it installed, so your agents load the guide for the version you have.
 
 ```bash
 # Both skills, for all agents, in your home directory
@@ -1530,7 +1530,7 @@ logchef query "" | grep "error"
 
 ### Output Version 2 (Agent Contract)
 
-> Requires a CLI release newer than `0.5.0`. Output version `1` remains the default so existing scripts keep backward-compatible output and exit codes.
+> Requires CLI `0.6.0` or later. Output version `1` remains the default so existing scripts keep backward-compatible output and exit codes.
 
 Opt in per invocation with `--output-version 2` (recommended when you want older CLIs to fail loudly instead of silently ignoring an env var) or across a shell/agent session with `LOGCHEF_OUTPUT_VERSION=2` (an empty `LOGCHEF_OUTPUT_VERSION=` is treated as unset / `1`). Output version `2` provides a stable machine-readable contract for agents and automation:
 
@@ -1603,7 +1603,7 @@ The following options can be used with any command:
 | `--context` / `-c` | `LOGCHEF_CONTEXT` | Use a specific context |
 | `--server` | `LOGCHEF_SERVER_URL` | Override server URL (ephemeral) |
 | `--token` | `LOGCHEF_AUTH_TOKEN` | Override API token |
-| `--output-version` | `LOGCHEF_OUTPUT_VERSION` | Output contract version (`1` default, `2` opt-in for agents; CLI newer than `0.5.0`) |
+| `--output-version` | `LOGCHEF_OUTPUT_VERSION` | Output contract version (`1` default, `2` opt-in for agents; CLI `0.6.0` or later) |
 | | `LOGCHEF_DEFAULT_TEAM` | Default team when `--team` is omitted |
 | | `LOGCHEF_DEFAULT_SOURCE` | Default source when `--source` is omitted |
 | `--quiet` / `-q` | | Suppress stats, highlighting, notices, and spinners (data still goes to stdout) |
@@ -1632,7 +1632,7 @@ logchef query 'level="error"' --team "production" --source "app-logs"
 # Optional defaults for stateless automation
 export LOGCHEF_DEFAULT_TEAM="production"
 export LOGCHEF_DEFAULT_SOURCE="app-logs"
-# Opt into output version 2 (uniform JSON envelopes + exit codes 0-8; CLI > 0.5.0)
+# Opt into output version 2 (uniform JSON envelopes + exit codes 0-8; CLI 0.6.0 or later)
 export LOGCHEF_OUTPUT_VERSION="2"
 logchef query 'level="error"'
 ```
