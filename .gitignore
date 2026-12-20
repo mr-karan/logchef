@@ -62,6 +62,7 @@ dist/*
 .DS_Store
 .claude/
 .plans/
+plans/
 docs/marketing/
 
 # Nix
