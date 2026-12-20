@@ -1,5 +1,5 @@
 {
-  description = "Logchef development environment";
+  description = "Logchef: log analytics for ClickHouse, VictoriaLogs and Grafana Loki";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -23,13 +23,26 @@
         "aarch64-linux"
         "x86_64-linux"
       ];
-      forAllSystems = nixpkgs.lib.genAttrs systems;
+      inherit (nixpkgs) lib;
+      forAllSystems = lib.genAttrs systems;
       pkgsFor =
         system:
         import nixpkgs {
           inherit system;
           overlays = [ rust-overlay.overlays.default ];
         };
+
+      # The last released version in CHANGELOG.md plus the commit, so a flake
+      # build never claims to be a release. The update check skips it.
+      releasedVersion =
+        let
+          lines = lib.splitString "\n" (builtins.readFile ./CHANGELOG.md);
+          versions = lib.filter (m: m != null) (
+            map (builtins.match "## \\[([0-9]+\\.[0-9]+\\.[0-9]+)].*") lines
+          );
+        in
+        builtins.head (builtins.head versions);
+      version = "${releasedVersion}+${self.shortRev or self.dirtyShortRev or "dirty"}";
 
       toolsFor =
         pkgs: with pkgs; [
@@ -43,6 +56,30 @@
         ];
     in
     {
+      overlays.default = final: _prev: {
+        logchef = final.callPackage ./nix/logchef.nix { inherit version; };
+        logchef-cli = final.callPackage ./nix/logchef-cli.nix { };
+      };
+
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          packages = self.overlays.default pkgs pkgs;
+        in
+        {
+          inherit (packages) logchef logchef-cli;
+          default = packages.logchef;
+        }
+      );
+
+      nixosModules.default =
+        { pkgs, lib, ... }:
+        {
+          imports = [ ./nix/module.nix ];
+          services.logchef.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.logchef;
+        };
+
       devShells = forAllSystems (
         system:
         let
@@ -65,6 +102,16 @@
           pkgs = pkgsFor system;
         in
         {
+          inherit (self.packages.${system}) logchef logchef-cli;
+        }
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          nixos-module = import ./nix/test.nix {
+            inherit pkgs;
+            module = self.nixosModules.default;
+            inherit (self.packages.${system}) logchef-cli;
+          };
+        }
+        // {
           ci-tool-versions =
             pkgs.runCommand "logchef-ci-tool-versions"
               {

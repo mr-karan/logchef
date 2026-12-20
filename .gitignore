@@ -68,6 +68,7 @@ docs/marketing/
 # Nix
 .direnv/
 result
+result-*
 
 /docs/public/playground-runtime/compiler.wasm
 /docs/public/playground-runtime/wasm_exec.js

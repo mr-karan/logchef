@@ -1,0 +1,84 @@
+name: Nix
+
+# Builds the flake's packages on every supported system and runs the NixOS
+# module VM test. Fixed-output hashes in nix/logchef.nix go stale when
+# frontend/bun.lock or go.sum changes; `just nix-hashes` updates them.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*", "cli-v*"]
+  pull_request:
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "nix/**"
+      - "go.mod"
+      - "go.sum"
+      - "frontend/package.json"
+      - "frontend/bun.lock"
+      - "cli/Cargo.toml"
+      - "cli/Cargo.lock"
+      - "CHANGELOG.md"
+      - ".github/workflows/nix.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            os: ubuntu-latest
+          - system: aarch64-linux
+            os: ubuntu-24.04-arm
+          - system: aarch64-darwin
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable KVM for the NixOS VM test
+        if: matrix.system == 'x86_64-linux'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+
+      - name: Use the Cachix cache
+        if: env.CACHIX_AUTH_TOKEN != ''
+        uses: cachix/cachix-action@v16
+        with:
+          name: logchef
+          authToken: ${{ env.CACHIX_AUTH_TOKEN }}
+          skipPush: ${{ github.event_name == 'pull_request' }}
+
+      - name: Build packages
+        run: |
+          set -o pipefail
+          if ! nix build -L .#logchef .#logchef-cli 2>&1 | tee build.log; then
+            if grep -q 'hash mismatch in fixed-output derivation' build.log; then
+              echo "::error file=nix/logchef.nix::A fixed-output hash is stale. Run 'just nix-hashes' and commit nix/logchef.nix."
+            fi
+            exit 1
+          fi
+
+      - name: Run flake checks
+        if: matrix.system == 'x86_64-linux'
+        run: nix flake check -L

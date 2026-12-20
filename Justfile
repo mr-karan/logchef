@@ -375,3 +375,25 @@ build-docker-arm:
 # Build the browser compiler and precompile examples for the docs site.
 build-playground:
     bash docs/scripts/build-playground.sh
+
+# Build the Nix packages (server and CLI)
+nix-build:
+    nix build .#logchef .#logchef-cli
+
+# Write new fixed-output hashes to nix/logchef.nix after bun.lock or go.sum changes
+nix-hashes:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    file=nix/logchef.nix
+    fake=sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+    for pair in bunDepsHash:logchef.bunDeps vendorHash:logchef.goModules; do
+        name=${pair%%:*} attr=${pair#*:}
+        sed -i -E "s|($name = )\"[^\"]*\";|\1\"$fake\";|" "$file"
+        got=$(nix build ".#$attr" --no-link 2>&1 | sed -nE 's/^ *got: *(sha256-[^ ]+).*/\1/p' | tail -1) || true
+        if [ -z "$got" ]; then
+            echo "nix build .#$attr reported no hash; run it to see the error" >&2
+            exit 1
+        fi
+        sed -i -E "s|($name = )\"[^\"]*\";|\1\"$got\";|" "$file"
+        echo "$name = $got"
+    done

@@ -13,6 +13,9 @@ and their failures say what to fix.
   code, so commit that diff with your query change.
 - Frontend, in `frontend/`: `bun run typecheck` and `bun run test`.
 - CLI: `just check-cli`.
+- Nix: `nix flake check` (packages, NixOS VM test). After a change to
+  `frontend/bun.lock`, `frontend/package.json` or `go.sum`, run
+  `just nix-hashes` and commit `nix/logchef.nix`.
 
 `just --list` shows every recipe. `dev/README.md` sets up the local stack.
 
