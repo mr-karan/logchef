@@ -1,8 +1,9 @@
 name: Nix
 
-# Builds the flake's packages on every supported system and runs the NixOS
-# module VM test. Fixed-output hashes in nix/logchef.nix go stale when
-# frontend/bun.lock or go.sum changes; `just nix-hashes` updates them.
+# Builds the flake's packages on every supported system, and runs the flake
+# checks, including the NixOS module VM test. Fixed-output hashes in
+# nix/logchef.nix go stale when frontend/bun.lock, frontend/package.json,
+# go.mod or go.sum changes; `just nix-hashes` updates them.
 
 on:
   push:
@@ -17,9 +18,11 @@ on:
       - "go.sum"
       - "frontend/package.json"
       - "frontend/bun.lock"
+      - "frontend/vite.config.ts"
       - "cli/Cargo.toml"
       - "cli/Cargo.lock"
       - "CHANGELOG.md"
+      - ".github/workflows/go-tests.yml"
       - ".github/workflows/nix.yml"
 
 concurrency:
@@ -48,22 +51,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Enable KVM for the NixOS VM test
-        if: matrix.system == 'x86_64-linux'
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+      - uses: cachix/install-nix-action@v32
 
-      - uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            system-features = nixos-test benchmark big-parallel kvm
-
+      # Pushes the packages from main and tags once the cache exists.
       - name: Use the Cachix cache
         if: env.CACHIX_AUTH_TOKEN != ''
-        uses: cachix/cachix-action@v16
+        uses: cachix/cachix-action@v18
         with:
           name: logchef
           authToken: ${{ env.CACHIX_AUTH_TOKEN }}
@@ -79,6 +72,17 @@ jobs:
             exit 1
           fi
 
+  # Separate from build, so the VM test's system closure never reaches the cache.
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # install-nix-action opens /dev/kvm; the VM test needs Nix to know it.
+      - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            extra-system-features = nixos-test kvm
+
       - name: Run flake checks
-        if: matrix.system == 'x86_64-linux'
         run: nix flake check -L

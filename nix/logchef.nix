@@ -2,98 +2,104 @@
   lib,
   stdenvNoCC,
   buildGoModule,
-  go_1_27,
   bun,
-  version,
+  # The last release in CHANGELOG.md plus "+nix". The build metadata keeps
+  # the update check off, and leaving out the commit means a commit that
+  # touches no server source reuses the build.
+  version ?
+    let
+      lines = lib.splitString "\n" (builtins.readFile ../CHANGELOG.md);
+      released = lib.findFirst (m: m != null) null (
+        map (builtins.match "## \\[([0-9]+\\.[0-9]+\\.[0-9]+)].*") lines
+      );
+    in
+    "${builtins.head released}+nix",
 }:
 let
   fs = lib.fileset;
+  inherit (stdenvNoCC.hostPlatform) system;
 
-  # Fixed-output hashes. After a change to frontend/bun.lock, frontend/package.json
-  # or go.sum, `just nix-hashes` writes the new values. The Nix workflow fails
-  # until they match.
-  bunDepsHash = "sha256-MJGK5yoYjqoRLOXtIXg+zccYl9l5VV+Q+NDqqedREr0=";
-  vendorHash = "sha256-ACrZpXx90neRMigHMZKslzSmQeGMwVpHo9z1VPDRTXA=";
-
-  # Every platform's optional packages, so one hash serves every system. The
-  # fixed-output names leave out the version, which carries the commit, so a
-  # new commit reuses the fetched dependencies.
-  bunDeps = stdenvNoCC.mkDerivation {
-    name = "logchef-ui-deps";
-    src = fs.toSource {
-      root = ../frontend;
-      fileset = fs.unions [
-        ../frontend/package.json
-        ../frontend/bun.lock
-      ];
+  # Fixed-output hashes. After a change to frontend/bun.lock,
+  # frontend/package.json, go.mod or go.sum, `just nix-hashes` writes new
+  # values. It computes every target's bun hash on one Linux machine.
+  vendorHash = "sha256-e/Vwv8Eb/NfPYRdNbxl0ymrhjH6mmiLyzErWxbSZGxQ=";
+  bunTargets = {
+    x86_64-linux = {
+      os = "linux";
+      cpu = "x64";
+      hash = "sha256-7UF0fCkn4DSOcp51wQJzheHKeEAniKIkve15PXU31pw=";
     };
-    nativeBuildInputs = [ bun ];
-    dontConfigure = true;
-    buildPhase = ''
-      runHook preBuild
-      export HOME=$TMPDIR
-      bun install --frozen-lockfile --ignore-scripts --no-progress \
-        --backend=copyfile --os='*' --cpu='*'
-      # Keep the native packages for linux-x64, linux-arm64 and darwin-arm64,
-      # and drop the linter and the native type checker, which the build skips.
-      drop='(^|[-/])(win32|freebsd|openbsd|netbsd|android|sunos|aix|openharmony|wasm32|wasi|ppc64|s390x|riscv64|loong64|ia32|musl|darwin-x64|linux-arm($|-gnueabihf|-musleabihf))|^@oxlint/|^oxlint$|^@typescript-native-bridge/'
-      while read -r modules; do
-        for dir in "$modules"/* "$modules"/@*/*; do
-          if [[ -d $dir && ''${dir#"$modules"/} =~ $drop ]]; then
-            rm -rf "$dir"
-          fi
-        done
-      done < <(find node_modules -depth -type d -name node_modules)
-      runHook postBuild
-    '';
-    installPhase = ''
-      runHook preInstall
-      cp -R node_modules $out
-      runHook postInstall
-    '';
-    dontFixup = true;
-    outputHashMode = "recursive";
-    outputHashAlgo = "sha256";
-    outputHash = bunDepsHash;
+    aarch64-linux = {
+      os = "linux";
+      cpu = "arm64";
+      hash = "sha256-n0tEp7MXbnjX28m9sRy8jyBSrzQ78nudCkIRJMmYiF4=";
+    };
+    aarch64-darwin = {
+      os = "darwin";
+      cpu = "arm64";
+      hash = "sha256-WheQgpqs4+5C3YTUW1Wa93R06BqyrngxswLsQyadL5M=";
+    };
   };
+
+  # The frontend's packages with one target's native binaries. The output
+  # depends only on the target, so any machine can build any target's.
+  bunDepsFor =
+    target:
+    stdenvNoCC.mkDerivation {
+      name = "logchef-ui-deps-${target.os}-${target.cpu}";
+      src = fs.toSource {
+        root = ../frontend;
+        fileset = fs.unions [
+          ../frontend/package.json
+          ../frontend/bun.lock
+        ];
+      };
+      nativeBuildInputs = [ bun ];
+      impureEnvVars = lib.fetchers.proxyImpureEnvVars;
+      dontConfigure = true;
+      buildPhase = ''
+        runHook preBuild
+        export HOME=$TMPDIR BUN_INSTALL_CACHE_DIR=$(mktemp -d)
+        bun install --frozen-lockfile --ignore-scripts --no-progress \
+          --linker=hoisted --backend=copyfile \
+          --os=${target.os} --cpu=${target.cpu}
+        runHook postBuild
+      '';
+      installPhase = ''
+        runHook preInstall
+        cp -R node_modules $out
+        runHook postInstall
+      '';
+      dontFixup = true;
+      outputHashMode = "recursive";
+      outputHashAlgo = "sha256";
+      outputHash = target.hash;
+    };
+  bunDeps = lib.mapAttrs (_: bunDepsFor) bunTargets;
 
   ui = stdenvNoCC.mkDerivation {
     name = "logchef-ui";
     src = fs.toSource {
-      root = ../.;
-      fileset = fs.unions [
-        ../frontend
-        ../cmd/server/ui
-      ];
+      root = ../frontend;
+      fileset = ../frontend;
     };
     nativeBuildInputs = [ bun ];
     dontConfigure = true;
     buildPhase = ''
       runHook preBuild
       export HOME=$TMPDIR
-      cd frontend
-      cp -R ${bunDeps} node_modules
+      cp -R --reflink=auto ${bunDeps.${system}} node_modules
       chmod -R u+w node_modules
-      # Vite writes to ../cmd/server/ui, where the Go build embeds it.
-      bun node_modules/vite/bin/vite.js build
+      bun node_modules/vite/bin/vite.js build --outDir "$out" --emptyOutDir
       runHook postBuild
     '';
-    installPhase = ''
-      runHook preInstall
-      cp -R ../cmd/server/ui $out
-      runHook postInstall
-    '';
+    dontInstall = true;
     dontFixup = true;
   };
 in
-(buildGoModule.override { go = go_1_27; }) {
+buildGoModule {
   pname = "logchef";
   inherit version vendorHash;
-  overrideModAttrs = _: {
-    name = "logchef-go-modules";
-    # Vendoring needs only go.mod and go.sum, not the UI.
-    preBuild = "";
-  };
 
   src = fs.toSource {
     root = ../.;
@@ -106,6 +112,19 @@ in
     ];
   };
 
+  # Download whole modules rather than vendor the imported packages, so the
+  # hash follows go.mod and go.sum alone, not the imports in .go files.
+  proxyVendor = true;
+  overrideModAttrs = _: {
+    src = fs.toSource {
+      root = ../.;
+      fileset = fs.unions [
+        ../go.mod
+        ../go.sum
+      ];
+    };
+  };
+
   subPackages = [ "cmd/server" ];
   env.CGO_ENABLED = 0;
   ldflags = [
@@ -115,7 +134,8 @@ in
     "-X main.versionString=v${version}"
   ];
 
-  preBuild = ''
+  # preConfigure, unlike preBuild, stays out of the module download.
+  preConfigure = ''
     cp -R ${ui}/. cmd/server/ui/
   '';
   postInstall = ''
@@ -132,6 +152,6 @@ in
     homepage = "https://logchef.app";
     license = lib.licenses.agpl3Only;
     mainProgram = "logchef";
-    platforms = lib.platforms.linux ++ lib.platforms.darwin;
+    platforms = lib.attrNames bunTargets;
   };
 }

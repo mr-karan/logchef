@@ -46,6 +46,13 @@ let
       [ ];
   secretsInSettings = map (lib.concatStringsSep ".") (findSecrets [ ] cfg.settings);
 
+  localBackends = [
+    "postgresql"
+    "clickhouse"
+    "victorialogs"
+    "loki"
+  ];
+
   inStore = path: lib.hasPrefix builtins.storeDir (toString path);
   credentialNames = lib.attrNames cfg.credentialFiles;
 
@@ -196,8 +203,10 @@ in
       after = [
         "network-online.target"
       ]
-      ++ lib.optional config.services.postgresql.enable "postgresql.service"
-      ++ lib.optional config.services.clickhouse.enable "clickhouse.service";
+      # Local backends, looked up by path so releases without a module still evaluate.
+      ++ lib.concatMap (
+        name: lib.optional (lib.attrByPath [ name "enable" ] false config.services) "${name}.service"
+      ) localBackends;
 
       serviceConfig = {
         ExecStart = start;
@@ -213,7 +222,8 @@ in
         UMask = "0077";
 
         AmbientCapabilities = lib.optional (cfg.settings.server.port < 1024) "CAP_NET_BIND_SERVICE";
-        CapabilityBoundingSet = lib.optional (cfg.settings.server.port < 1024) "CAP_NET_BIND_SERVICE";
+        # An empty list would drop the line and keep every capability.
+        CapabilityBoundingSet = if cfg.settings.server.port < 1024 then "CAP_NET_BIND_SERVICE" else "";
         DevicePolicy = "closed";
         LockPersonality = true;
         MemoryDenyWriteExecute = true;

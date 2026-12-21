@@ -56,11 +56,8 @@ Add the flake as an input and import the module:
 # flake.nix
 {
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    logchef = {
-      url = "github:mr-karan/logchef";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+    logchef.url = "github:mr-karan/logchef";
   };
 
   outputs = { nixpkgs, logchef, ... }: {
@@ -74,6 +71,8 @@ Add the flake as an input and import the module:
   };
 }
 ```
+
+Leave out `inputs.nixpkgs.follows` for the `logchef` input. The package builds with the Go and Bun versions pinned in Logchef's `flake.lock`, and the fixed-output hashes match only those. Following your own nixpkgs can fail on an older Go, or on a Bun that lays out `node_modules` differently, and it misses the binary cache. The module itself works on any recent NixOS release.
 
 Then configure the service:
 
@@ -134,7 +133,10 @@ The module refuses to build when `settings` holds a secret, so one can't leak in
 | `environmentFile` | `null` | A file of `LOGCHEF_*` variables for secrets. |
 | `openFirewall` | `false` | Open `settings.server.port`. |
 
-The service runs as a dynamic user with its state in `/var/lib/logchef`, a read-only system and no capabilities. It starts after `postgresql.service` and `clickhouse.service` when those services are enabled on the same machine.
+The service runs as a dynamic user with its state in `/var/lib/logchef`, a read-only system, no home directory and no capabilities (`CAP_NET_BIND_SERVICE` only when the port is below 1024). It starts after `postgresql.service`, `clickhouse.service`, `victorialogs.service` and `loki.service` when those services run on the same machine. Two consequences of the sandbox:
+
+- A `settings.sqlite.path` outside `/var/lib/logchef` needs `systemd.services.logchef.serviceConfig.ReadWritePaths`.
+- AI query generation through AWS Bedrock can't read `~/.aws`. Pass `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` with `credentialFiles`, or use an instance role.
 
 ### Provision teams and sources
 
@@ -222,7 +224,7 @@ The service runs as the user `logchef`, so peer authentication over the socket m
 
 ## Versions and upgrades
 
-A flake build reports its version as the last release in `CHANGELOG.md` plus the commit, for example `2.9.0+80bbe16`. The version carries a commit, so the update check never runs on it, whatever `check_updates` says.
+A Nix build reports its version as the last release in `CHANGELOG.md` plus `+nix`, for example `2.9.0+nix`. The version has build metadata, so the update check never runs on it, whatever `check_updates` says. The commit stays out of the version, so a new commit rebuilds the server only when it changes the server's source or dependencies.
 
 Pin a release by its tag:
 
@@ -236,14 +238,20 @@ Database migrations are forward-only. Back up `/var/lib/logchef` (or your Postgr
 
 ## Without flakes
 
-Use the overlay with your own nixpkgs, or build a package with `callPackage`:
+The overlay, the packages and the module are plain files under `nix/`:
 
 ```nix
 let
   src = builtins.fetchTarball "https://github.com/mr-karan/logchef/archive/main.tar.gz";
 in
-pkgs.callPackage "${src}/nix/logchef-cli.nix" { }
+{
+  nixpkgs.overlays = [ (import "${src}/nix/overlay.nix") ];
+  imports = [ "${src}/nix/module.nix" ];
+  services.logchef.enable = true;
+}
 ```
+
+The same caveat as `follows` applies: your nixpkgs must carry the Go version in `go.mod` and a Bun that matches the hashes. `pkgs.callPackage "${src}/nix/logchef-cli.nix" { }` builds only the CLI, which has no such hashes.
 
 ## Develop Logchef with Nix
 

@@ -14,7 +14,7 @@ and their failures say what to fix.
 - Frontend, in `frontend/`: `bun run typecheck` and `bun run test`.
 - CLI: `just check-cli`.
 - Nix: `nix flake check` (packages, NixOS VM test). After a change to
-  `frontend/bun.lock`, `frontend/package.json` or `go.sum`, run
+  `frontend/bun.lock`, `frontend/package.json`, `go.mod` or `go.sum`, run
   `just nix-hashes` and commit `nix/logchef.nix`.
 
 `just --list` shows every recipe. `dev/README.md` sets up the local stack.

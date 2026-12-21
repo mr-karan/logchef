@@ -32,18 +32,6 @@
           overlays = [ rust-overlay.overlays.default ];
         };
 
-      # The last released version in CHANGELOG.md plus the commit, so a flake
-      # build never claims to be a release. The update check skips it.
-      releasedVersion =
-        let
-          lines = lib.splitString "\n" (builtins.readFile ./CHANGELOG.md);
-          versions = lib.filter (m: m != null) (
-            map (builtins.match "## \\[([0-9]+\\.[0-9]+\\.[0-9]+)].*") lines
-          );
-        in
-        builtins.head (builtins.head versions);
-      version = "${releasedVersion}+${self.shortRev or self.dirtyShortRev or "dirty"}";
-
       toolsFor =
         pkgs: with pkgs; [
           go_1_27
@@ -56,10 +44,7 @@
         ];
     in
     {
-      overlays.default = final: _prev: {
-        logchef = final.callPackage ./nix/logchef.nix { inherit version; };
-        logchef-cli = final.callPackage ./nix/logchef-cli.nix { };
-      };
+      overlays.default = import ./nix/overlay.nix;
 
       packages = forAllSystems (
         system:
@@ -76,6 +61,8 @@
       nixosModules.default =
         { pkgs, lib, ... }:
         {
+          # Deduplicates the module when a configuration imports it twice.
+          key = "github:mr-karan/logchef#nixosModules.default";
           imports = [ ./nix/module.nix ];
           services.logchef.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.logchef;
         };
@@ -99,7 +86,7 @@
       checks = forAllSystems (
         system:
         let
-          pkgs = pkgsFor system;
+          pkgs = nixpkgs.legacyPackages.${system};
         in
         {
           inherit (self.packages.${system}) logchef logchef-cli;
@@ -148,6 +135,6 @@
         }
       );
 
-      formatter = forAllSystems (system: (pkgsFor system).nixfmt);
+      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };
 }

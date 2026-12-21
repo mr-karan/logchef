@@ -380,20 +380,32 @@ build-playground:
 nix-build:
     nix build .#logchef .#logchef-cli
 
-# Write new fixed-output hashes to nix/logchef.nix after bun.lock or go.sum changes
+# Write new fixed-output hashes to nix/logchef.nix after a lockfile change
 nix-hashes:
     #!/usr/bin/env bash
     set -euo pipefail
     file=nix/logchef.nix
     fake=sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-    for pair in bunDepsHash:logchef.bunDeps vendorHash:logchef.goModules; do
-        name=${pair%%:*} attr=${pair#*:}
-        sed -i -E "s|($name = )\"[^\"]*\";|\1\"$fake\";|" "$file"
+    cp "$file" "$file.orig"
+    trap '[ -f "$file.orig" ] && mv "$file.orig" "$file"' EXIT
+    # set_hash ATTRIBUTE-LINE-PATTERN RANGE-START VALUE: rewrite one hash line.
+    set_hash() {
+        sed -E "${2:+/$2/,/\};/ }s|($1 = )\"[^\"]*\"|\1\"$3\"|" "$file" > "$file.tmp"
+        mv "$file.tmp" "$file"
+    }
+    refresh() {
+        local name=$1 range=$2 attr=$3 got
+        set_hash "$name" "$range" "$fake"
         got=$(nix build ".#$attr" --no-link 2>&1 | sed -nE 's/^ *got: *(sha256-[^ ]+).*/\1/p' | tail -1) || true
         if [ -z "$got" ]; then
             echo "nix build .#$attr reported no hash; run it to see the error" >&2
             exit 1
         fi
-        sed -i -E "s|($name = )\"[^\"]*\";|\1\"$got\";|" "$file"
-        echo "$name = $got"
+        set_hash "$name" "$range" "$got"
+        echo "$attr: $got"
+    }
+    refresh vendorHash "" logchef.goModules
+    for system in x86_64-linux aarch64-linux aarch64-darwin; do
+        refresh hash "^    $system = \\{" "logchef.bunDeps.$system"
     done
+    rm "$file.orig"
