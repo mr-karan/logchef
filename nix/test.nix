@@ -1,5 +1,6 @@
 # Boots services.logchef twice: with SQLite, where it signs in, creates an API
-# token and runs the CLI, and with Postgres over the local socket.
+# token and runs the CLI, and with Postgres over the local socket. Secrets
+# arrive through environmentFile and credentialFiles.
 {
   pkgs,
   module,
@@ -23,11 +24,17 @@ let
         };
       }
       // extraSettings;
-      environmentFile = pkgs.writeText "logchef.env" ''
-        LOGCHEF_AUTH__API_TOKEN_SECRET=vm-test-secret-0123456789abcdef0123456789
-        LOGCHEF_AUTH__LOCAL__ADMIN_PASSWORD=${password}
-      '';
+      # One secret through each mechanism.
+      environmentFile = "/run/logchef-secrets/logchef.env";
+      credentialFiles.LOGCHEF_AUTH__LOCAL__ADMIN_PASSWORD = "/run/logchef-secrets/logchef-admin-password";
     };
+
+    # Written at boot, outside the Nix store, readable by root only.
+    systemd.tmpfiles.rules = [
+      "d /run/logchef-secrets 0750 root root -"
+      "f+ /run/logchef-secrets/logchef.env 0600 root root - LOGCHEF_AUTH__API_TOKEN_SECRET=vm-test-secret-0123456789abcdef0123456789"
+      "f+ /run/logchef-secrets/logchef-admin-password 0600 root root - ${password}"
+    ];
 
     environment.systemPackages = [
       logchef-cli

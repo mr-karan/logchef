@@ -90,9 +90,10 @@ Then configure the service:
         admin_email = "admin@example.com";
       };
     };
-    # LOGCHEF_AUTH__API_TOKEN_SECRET=...
-    # LOGCHEF_AUTH__LOCAL__ADMIN_PASSWORD=...
-    environmentFile = "/run/secrets/logchef.env";
+    credentialFiles = {
+      LOGCHEF_AUTH__API_TOKEN_SECRET = "/run/secrets/logchef-api-token-secret";
+      LOGCHEF_AUTH__LOCAL__ADMIN_PASSWORD = "/run/secrets/logchef-admin-password";
+    };
   };
 }
 ```
@@ -101,7 +102,14 @@ Then configure the service:
 
 ### Secrets
 
-The generated config file lands in the Nix store, which every user on the machine can read. Keep secrets out of `settings`. Put them in `environmentFile` as `LOGCHEF_*` variables: double underscores mark nesting, and a variable overrides the same key in `settings`. Any secret manager that writes a file at activation works, such as [agenix](https://github.com/ryantm/agenix) or [sops-nix](https://github.com/Mic92/sops-nix).
+The generated config file lands in the Nix store, which every user on the machine can read. Secrets go in as `LOGCHEF_*` environment variables instead: double underscores mark nesting, and a variable overrides the same key in `settings`. The module gives you two ways to set them:
+
+- `credentialFiles` maps a variable to a file that holds only its value. systemd loads each file with `LoadCredential`, so it can stay readable by root only.
+- `environmentFile` is one file of `VAR=value` lines, read by systemd.
+
+Both work with any secret manager that writes files at activation, such as [agenix](https://github.com/ryantm/agenix) or [sops-nix](https://github.com/Mic92/sops-nix). Neither may point into the Nix store.
+
+The module refuses to build when `settings` holds a secret, so one can't leak into the store by mistake. It checks for a non-empty `api_token_secret`, `admin_password`, `client_secret`, `api_key`, `provisioning_token`, `password` or `token` at any depth, provisioned sources included, and for a `postgres.dsn` that carries a password. For a provisioned source, name the variable with `secret_ref`.
 
 | Variable | Setting |
 | --- | --- |
@@ -122,6 +130,7 @@ The generated config file lands in the Nix store, which every user on the machin
 | `settings.server.check_updates` | `false` | The daily update check. Off, because Nix manages the version. |
 | `settings.database.driver` | `"sqlite"` | `"sqlite"` or `"postgres"`. |
 | `settings.sqlite.path` | `"/var/lib/logchef/logchef.db"` | The SQLite database. |
+| `credentialFiles` | `{ }` | `LOGCHEF_*` variables read from files with `LoadCredential`. |
 | `environmentFile` | `null` | A file of `LOGCHEF_*` variables for secrets. |
 | `openFirewall` | `false` | Open `settings.server.port`. |
 
@@ -161,7 +170,7 @@ services.logchef.settings.provisioning = {
 };
 ```
 
-Add `LOGCHEF_CH_PASSWORD=...` to the `environmentFile`.
+Set `LOGCHEF_CH_PASSWORD` with `credentialFiles` or the `environmentFile`.
 
 ### Behind nginx
 
@@ -197,6 +206,19 @@ services.logchef.settings = {
 ```
 
 The service runs as the user `logchef`, so peer authentication over the socket matches the `logchef` role and needs no password. For a Postgres server on another host, pass a DSN with a password in `environmentFile` as `LOGCHEF_POSTGRES__DSN`. See [Database backends](/operations/database-backends/) for when to choose Postgres.
+
+## Coming from oddship/logchef-nix
+
+[oddship/logchef-nix](https://github.com/oddship/logchef-nix), maintained by [@rhnvrm](https://github.com/rhnvrm), packaged Logchef for NixOS first. This module follows its design: a hardened dynamic user, secrets delivered through systemd credentials, and a refusal to build with secrets in the store. Both keep the SQLite database at `/var/lib/logchef/logchef.db`, so switching keeps your data. Back up `/var/lib/logchef` first all the same.
+
+| logchef-nix | This module |
+| --- | --- |
+| `listenAddress`, `port` | `settings.server.host`, `settings.server.port` |
+| `adminEmails` | `settings.auth.admin_emails` |
+| `localAuth.enable`, `localAuth.adminEmail` | `settings.auth.local.enabled`, `settings.auth.local.admin_email` |
+| `provisioningFile` | `settings.provisioning.file`, or inline `settings.provisioning` |
+| `credentialFiles`, `environmentFile` | The same names |
+| `credentialNames`, `provisioningCredentialFile` | Not supported. Use `credentialFiles`, and `secret_ref` in provisioning. |
 
 ## Versions and upgrades
 

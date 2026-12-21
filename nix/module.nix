@@ -9,6 +9,55 @@ let
   settingsFormat = pkgs.formats.toml { };
   configFile = settingsFormat.generate "logchef.toml" cfg.settings;
   stateDir = "/var/lib/logchef";
+
+  # Keys that hold a secret anywhere in the config, provisioned sources
+  # included. An empty value is a placeholder and passes.
+  secretKeys = [
+    "admin_password"
+    "api_key"
+    "api_token_secret"
+    "client_secret"
+    "password"
+    "provisioning_token"
+    "token"
+  ];
+  isSecret =
+    name: value:
+    (lib.elem name secretKeys && value != "" && value != null)
+    || (
+      name == "dsn"
+      && lib.isString value
+      && (
+        builtins.match ".*://[^/@]*:[^/@]*@.*" value != null || builtins.match ".*password=.*" value != null
+      )
+    );
+  findSecrets =
+    path: value:
+    if lib.isAttrs value then
+      lib.concatLists (
+        lib.mapAttrsToList (
+          name: child:
+          if isSecret name child then [ (path ++ [ name ]) ] else findSecrets (path ++ [ name ]) child
+        ) value
+      )
+    else if lib.isList value then
+      lib.concatLists (lib.imap0 (i: findSecrets (path ++ [ (toString i) ])) value)
+    else
+      [ ];
+  secretsInSettings = map (lib.concatStringsSep ".") (findSecrets [ ] cfg.settings);
+
+  inStore = path: lib.hasPrefix builtins.storeDir (toString path);
+  credentialNames = lib.attrNames cfg.credentialFiles;
+
+  # Reads each credential into its variable, then starts the server.
+  start = pkgs.writeShellScript "logchef-start" ''
+    set -euo pipefail
+    ${lib.concatMapStrings (name: ''
+      ${name}="$(< "$CREDENTIALS_DIRECTORY/${name}")"
+      export ${name}
+    '') credentialNames}
+    exec ${lib.getExe cfg.package} -config ${configFile}
+  '';
 in
 {
   options.services.logchef = {
@@ -22,9 +71,11 @@ in
         <https://logchef.app/getting-started/configuration/> for every key,
         including inline `provisioning` of teams and sources.
 
-        The file lands in the world-readable Nix store. Put secrets in
-        {option}`services.logchef.environmentFile` as `LOGCHEF_*` variables
-        instead, and reference source credentials with `secret_ref`.
+        The file lands in the world-readable Nix store, so the module rejects
+        secret values here, such as `auth.api_token_secret` or a source
+        `password`. Pass them in {option}`services.logchef.credentialFiles`
+        or {option}`services.logchef.environmentFile` as `LOGCHEF_*`
+        variables, and reference source credentials with `secret_ref`.
       '';
       default = { };
       example = lib.literalExpression ''
@@ -74,13 +125,29 @@ in
       };
     };
 
+    credentialFiles = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      example = {
+        LOGCHEF_AUTH__API_TOKEN_SECRET = "/run/secrets/logchef-api-token-secret";
+        LOGCHEF_AUTH__LOCAL__ADMIN_PASSWORD = "/run/secrets/logchef-admin-password";
+      };
+      description = ''
+        Files whose contents become `LOGCHEF_*` environment variables, keyed by
+        variable name. systemd loads each with `LoadCredential`, so the file
+        can stay readable by root only. A variable overrides the same key in
+        {option}`services.logchef.settings`.
+      '';
+    };
+
     environmentFile = lib.mkOption {
-      type = lib.types.nullOr lib.types.path;
+      type = lib.types.nullOr lib.types.str;
       default = null;
       example = "/run/secrets/logchef.env";
       description = ''
-        File of `LOGCHEF_*` environment variables, read by systemd. Use it for
-        secrets such as `LOGCHEF_AUTH__API_TOKEN_SECRET`,
+        File of `LOGCHEF_*` environment variables, read by systemd. It must
+        not be in the Nix store. Use it for secrets such as
+        `LOGCHEF_AUTH__API_TOKEN_SECRET`,
         `LOGCHEF_AUTH__LOCAL__ADMIN_PASSWORD`, `LOGCHEF_OIDC__CLIENT_SECRET`
         and the variables that provisioned sources name in `secret_ref`.
         A variable overrides the same key in {option}`services.logchef.settings`.
@@ -95,10 +162,35 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = secretsInSettings == [ ];
+        message = ''
+          services.logchef.settings holds secrets, which would land in the
+          world-readable Nix store: ${lib.concatStringsSep ", " secretsInSettings}.
+          Pass them in services.logchef.credentialFiles or environmentFile as
+          LOGCHEF_* variables, and use secret_ref for provisioned sources.
+        '';
+      }
+      {
+        assertion = cfg.environmentFile == null || !inStore cfg.environmentFile;
+        message = "services.logchef.environmentFile must not be in the Nix store.";
+      }
+      {
+        assertion = !lib.any inStore (lib.attrValues cfg.credentialFiles);
+        message = "services.logchef.credentialFiles must not point into the Nix store.";
+      }
+      {
+        assertion = lib.all (name: builtins.match "LOGCHEF_[A-Z0-9_]+" name != null) credentialNames;
+        message = "services.logchef.credentialFiles keys must be LOGCHEF_* variable names.";
+      }
+    ];
+
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.settings.server.port ];
 
     systemd.services.logchef = {
       description = "Logchef log analytics";
+      documentation = [ "https://logchef.app/getting-started/nix/" ];
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [
@@ -108,8 +200,9 @@ in
       ++ lib.optional config.services.clickhouse.enable "clickhouse.service";
 
       serviceConfig = {
-        ExecStart = "${lib.getExe cfg.package} -config ${configFile}";
+        ExecStart = start;
         EnvironmentFile = lib.optional (cfg.environmentFile != null) cfg.environmentFile;
+        LoadCredential = lib.mapAttrsToList (name: path: "${name}:${path}") cfg.credentialFiles;
         Restart = "on-failure";
         RestartSec = 5;
 

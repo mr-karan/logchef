@@ -105,6 +105,10 @@
           inherit (self.packages.${system}) logchef logchef-cli;
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          module-assertions = import ./nix/module-assertions.nix {
+            inherit pkgs nixpkgs;
+            module = self.nixosModules.default;
+          };
           nixos-module = import ./nix/test.nix {
             inherit pkgs;
             module = self.nixosModules.default;
