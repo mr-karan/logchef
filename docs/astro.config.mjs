@@ -175,6 +175,7 @@ Key areas of the docs:
           label: "Getting Started",
           items: [
             { label: "Quick Start", link: "/getting-started/quickstart/" },
+            { label: "Nix and NixOS", link: "/getting-started/nix/" },
             { label: "Configuration", link: "/getting-started/configuration/" },
             { label: "Architecture", link: "/core/architecture/" },
           ],

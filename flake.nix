@@ -1,5 +1,5 @@
 {
-  description = "Logchef development environment";
+  description = "Logchef: log analytics for ClickHouse, VictoriaLogs and Grafana Loki";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -23,7 +23,8 @@
         "aarch64-linux"
         "x86_64-linux"
       ];
-      forAllSystems = nixpkgs.lib.genAttrs systems;
+      inherit (nixpkgs) lib;
+      forAllSystems = lib.genAttrs systems;
       pkgsFor =
         system:
         import nixpkgs {
@@ -43,6 +44,29 @@
         ];
     in
     {
+      overlays.default = import ./nix/overlay.nix;
+
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          packages = self.overlays.default pkgs pkgs;
+        in
+        {
+          inherit (packages) logchef logchef-cli;
+          default = packages.logchef;
+        }
+      );
+
+      nixosModules.default =
+        { pkgs, lib, ... }:
+        {
+          # Deduplicates the module when a configuration imports it twice.
+          key = "github:mr-karan/logchef#nixosModules.default";
+          imports = [ ./nix/module.nix ];
+          services.logchef.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.logchef;
+        };
+
       devShells = forAllSystems (
         system:
         let
@@ -62,9 +86,23 @@
       checks = forAllSystems (
         system:
         let
-          pkgs = pkgsFor system;
+          pkgs = nixpkgs.legacyPackages.${system};
         in
         {
+          inherit (self.packages.${system}) logchef logchef-cli;
+        }
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          module-assertions = import ./nix/module-assertions.nix {
+            inherit pkgs nixpkgs;
+            module = self.nixosModules.default;
+          };
+          nixos-module = import ./nix/test.nix {
+            inherit pkgs;
+            module = self.nixosModules.default;
+            inherit (self.packages.${system}) logchef-cli;
+          };
+        }
+        // {
           ci-tool-versions =
             pkgs.runCommand "logchef-ci-tool-versions"
               {
@@ -97,6 +135,6 @@
         }
       );
 
-      formatter = forAllSystems (system: (pkgsFor system).nixfmt);
+      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };
 }

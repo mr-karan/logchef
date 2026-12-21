@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Nix flake packages and a NixOS module.** The flake builds the server
+  (`packages.<system>.logchef`, with the web UI embedded) and the CLI
+  (`packages.<system>.logchef-cli`, with shell completions) from source on
+  `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`, and adds an overlay.
+  `nixosModules.default` runs the server as a hardened systemd service:
+  `services.logchef.settings` writes the config file, `credentialFiles`
+  and `environmentFile` carry `LOGCHEF_*` secrets, the module refuses to
+  build with a secret in `settings`, and the SQLite database lives in
+  `/var/lib/logchef`. CI builds both packages on all three systems and boots
+  the module in a NixOS VM test. The module follows the design of
+  [oddship/logchef-nix](https://github.com/oddship/logchef-nix) by @rhnvrm.
+  See [Nix and NixOS](https://logchef.app/getting-started/nix/).
+
 ## [2.9.0] - 2026-12-17
 
 ### Breaking

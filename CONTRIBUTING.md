@@ -11,8 +11,14 @@ and golangci-lint versions that CI pins:
 
 ```bash
 nix develop          # or `direnv allow`
-nix flake check      # fails if the shell's sqlc or golangci-lint drift from CI
+nix flake check      # builds the packages, runs the NixOS VM test, and fails
+                     # if the shell's sqlc or golangci-lint drift from CI
 ```
+
+A change to `frontend/bun.lock`, `frontend/package.json`, `go.mod` or `go.sum`
+makes the fixed-output hashes in `nix/logchef.nix` stale. Run
+`just nix-hashes`, which computes every system's hashes on one machine, and
+commit the result; the Nix workflow fails until you do.
 
 [dev/README.md](./dev/README.md) starts the local stack. Docker runs the
 ClickHouse, VictoriaLogs, Loki and Dex services.

@@ -67,6 +67,16 @@ docker compose up -d
 
 Open `http://localhost:8125` and sign in with `LOGCHEF_ADMIN_EMAIL` (`admin@logchef.local`) and `LOGCHEF_ADMIN_PASSWORD` from `.env`. See [`deployment/docker/README.md`](deployment/docker/README.md) for sending OTLP, JSON, and syslog logs.
 
+### Nix and NixOS
+
+The repository is a flake with the server, the CLI and a `services.logchef` NixOS module:
+
+```shell
+nix run github:mr-karan/logchef#logchef-cli -- --help
+```
+
+See [Nix and NixOS](https://logchef.app/getting-started/nix/) for the module and its options.
+
 ### Helm
 
 A chart for Kubernetes (Logchef, Dex, and ClickHouse via the Altinity operator) lives in [`deployment/helm`](deployment/helm):
@@ -106,6 +116,8 @@ curl -LO $BASE/logchef-cli_${CLI_VERSION}_linux-aarch64-musl.tar.gz
 tar -xzf logchef-cli_*.tar.gz
 sudo mv logchef /usr/local/bin/
 ```
+
+With Nix: `nix profile install github:mr-karan/logchef#logchef-cli`.
 
 ### Usage
 

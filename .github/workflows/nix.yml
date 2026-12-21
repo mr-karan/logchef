@@ -1,0 +1,88 @@
+name: Nix
+
+# Builds the flake's packages on every supported system, and runs the flake
+# checks, including the NixOS module VM test. Fixed-output hashes in
+# nix/logchef.nix go stale when frontend/bun.lock, frontend/package.json,
+# go.mod or go.sum changes; `just nix-hashes` updates them.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*", "cli-v*"]
+  pull_request:
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "nix/**"
+      - "go.mod"
+      - "go.sum"
+      - "frontend/package.json"
+      - "frontend/bun.lock"
+      - "frontend/vite.config.ts"
+      - "cli/Cargo.toml"
+      - "cli/Cargo.lock"
+      - "CHANGELOG.md"
+      - ".github/workflows/go-tests.yml"
+      - ".github/workflows/nix.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            os: ubuntu-latest
+          - system: aarch64-linux
+            os: ubuntu-24.04-arm
+          - system: aarch64-darwin
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+
+      # Pushes the packages from main and tags once the cache exists.
+      - name: Use the Cachix cache
+        if: env.CACHIX_AUTH_TOKEN != ''
+        uses: cachix/cachix-action@v18
+        with:
+          name: logchef
+          authToken: ${{ env.CACHIX_AUTH_TOKEN }}
+          skipPush: ${{ github.event_name == 'pull_request' }}
+
+      - name: Build packages
+        run: |
+          set -o pipefail
+          if ! nix build -L .#logchef .#logchef-cli 2>&1 | tee build.log; then
+            if grep -q 'hash mismatch in fixed-output derivation' build.log; then
+              echo "::error file=nix/logchef.nix::A fixed-output hash is stale. Run 'just nix-hashes' and commit nix/logchef.nix."
+            fi
+            exit 1
+          fi
+
+  # Separate from build, so the VM test's system closure never reaches the cache.
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # install-nix-action opens /dev/kvm; the VM test needs Nix to know it.
+      - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            extra-system-features = nixos-test kvm
+
+      - name: Run flake checks
+        run: nix flake check -L
