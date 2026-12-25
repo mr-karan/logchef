@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dashboard auto-refresh pauses while the browser tab is hidden and refreshes
   once on return if an interval has passed. It no longer cancels a refresh that
   is still running.
+- Dashboard auto-refresh no longer requests a panel again while its cached result
+  is still current. The refresh button always requests every panel.
 - Explorer skips the histogram query while the chart is hidden, and loads it for
   the results on screen when you open the chart. Windowed VictoriaLogs searches
   still count while the chart is hidden.
