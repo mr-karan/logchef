@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A VictoriaLogs or Loki source that stays down logs one warning when it fails
   and one line when it recovers, not a warning every 30 seconds. Repeated
   failures are logged at debug level.
+- The CLI accepts gzip responses, so query results and `sql --stream` rows use
+  less bandwidth. CSV export downloads and live tail stay uncompressed.
 
 ## [2.9.0] - 2026-12-17
 
