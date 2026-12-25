@@ -211,6 +211,44 @@ fn explain_of_a_filter_translates_once() {
 }
 
 #[test]
+fn query_dry_run_translates_without_running_the_query() {
+    let server = FakeServer::start(false);
+    server.state().translate_responses = [
+        json!({"valid": true, "sql": "filter", "full_sql": "SELECT 1\nLIMIT 7"}),
+        json!({"valid": false, "error": {"code": "X", "message": "unexpected token"}}),
+    ]
+    .into();
+    let args = [
+        "query",
+        "level=error | count() by time",
+        "--dry-run",
+        "--limit",
+        "7",
+        "--interval",
+        "5m",
+    ];
+    let out = logchef(&server, "dry-run", &args);
+    assert_success(&out);
+    assert_eq!(stdout(&out), "SELECT 1\nLIMIT 7\n");
+    let request = server.state().translate_requests[0].clone();
+    assert_eq!(request["limit"], 7);
+    assert_eq!(request["interval"], "5m");
+    for key in ["start_time", "end_time", "timezone"] {
+        assert!(request[key].is_string(), "{key}: {request}");
+    }
+
+    let out = logchef(&server, "dry-run-invalid", &args);
+    assert!(!out.status.success());
+    assert_eq!(stdout(&out), "");
+    assert!(
+        stderr(&out).contains("unexpected token"),
+        "stderr: {}",
+        stderr(&out)
+    );
+    assert!(server.state().native_requests.is_empty());
+}
+
+#[test]
 fn explain_prints_the_translation_warnings() {
     let warning = "msg.latency_ms reads a JSON value inside the String column msg with \
                    JSONExtractString, which returns an empty string for a JSON number, so this \
