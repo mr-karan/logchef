@@ -8,7 +8,7 @@
 
 use std::cmp::Ordering;
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use logchef_core::Config;
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 const CACHE_FILE: &str = "update-check.json";
 const CACHE_TTL_SECS: u64 = 24 * 60 * 60; // 24h, mirroring cache.rs' TTL pattern.
+const FAILURE_TTL_SECS: u64 = 6 * 60 * 60;
 const HTTP_TIMEOUT: Duration = Duration::from_millis(1500);
 const RELEASES_API: &str = "https://api.github.com/repos/mr-karan/logchef/releases?per_page=30";
 const RELEASES_URL: &str = "https://github.com/mr-karan/logchef/releases";
@@ -27,7 +28,8 @@ const PURPLE: &str = "\x1b[38;2;139;92;246m";
 const DIM: &str = "\x1b[2m";
 const RESET: &str = "\x1b[0m";
 
-/// Disk cache of the latest-known release, stored in the config dir.
+/// Disk cache of the latest-known release, stored in the config dir. `latest`
+/// is empty when no check has succeeded yet.
 #[derive(Debug, Serialize, Deserialize)]
 struct UpdateCache {
     latest: String,
@@ -42,7 +44,8 @@ pub async fn check_and_notify(quiet: bool) {
     if !gate(quiet) {
         return;
     }
-    if let Some(latest) = latest_version().await
+    if let Some(path) = cache_path()
+        && let Some(latest) = latest_version(&path, fetch_latest_stable()).await
         && let Some(current) = Version::parse(env!("CARGO_PKG_VERSION"))
         && latest > current
     {
@@ -62,20 +65,35 @@ fn gate(quiet: bool) -> bool {
     Config::load().map(|c| c.check_updates).unwrap_or(true)
 }
 
-/// Returns the latest stable version, using the fresh cache when available or
-/// otherwise a time-boxed network fetch. Any failure yields `None` silently.
-async fn latest_version() -> Option<Version> {
-    let path = cache_path()?;
-
-    if let Some(cache) = load_cache(&path)
+/// Returns the latest stable version from the fresh cache, or from `fetch`,
+/// which is polled only when the cache is stale. A failed fetch keeps the last
+/// known version and is retried after `FAILURE_TTL_SECS`.
+async fn latest_version(
+    path: &Path,
+    fetch: impl Future<Output = Option<Version>>,
+) -> Option<Version> {
+    let cache = load_cache(path);
+    if let Some(cache) = &cache
         && !is_expired(cache.checked_at)
     {
         return Version::parse(&cache.latest);
     }
 
-    let latest = fetch_latest_stable().await?;
-    save_cache(&path, &latest.to_string());
-    Some(latest)
+    if let Some(latest) = fetch.await {
+        save_cache(path, latest.to_string(), now());
+        return Some(latest);
+    }
+
+    // Backdating `checked_at` shortens the TTL without changing the file
+    // format, so older CLIs sharing the file honor the retry period too.
+    let latest = cache.map(|c| c.latest).unwrap_or_default();
+    let known = Version::parse(&latest);
+    save_cache(
+        path,
+        latest,
+        now().saturating_sub(CACHE_TTL_SECS - FAILURE_TTL_SECS),
+    );
+    known
 }
 
 /// Time-boxed GitHub fetch. Returns the max stable `cli-v*` release, or `None`
@@ -121,16 +139,13 @@ fn cache_path() -> Option<PathBuf> {
     Config::config_dir().ok().map(|dir| dir.join(CACHE_FILE))
 }
 
-fn load_cache(path: &PathBuf) -> Option<UpdateCache> {
+fn load_cache(path: &Path) -> Option<UpdateCache> {
     let content = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&content).ok()
 }
 
-fn save_cache(path: &PathBuf, latest: &str) {
-    let cache = UpdateCache {
-        latest: latest.to_string(),
-        checked_at: now(),
-    };
+fn save_cache(path: &Path, latest: String, checked_at: u64) {
+    let cache = UpdateCache { latest, checked_at };
     if let (Some(parent), Ok(content)) = (path.parent(), serde_json::to_string_pretty(&cache)) {
         std::fs::create_dir_all(parent).ok();
         std::fs::write(path, content).ok();
@@ -308,6 +323,36 @@ mod tests {
         ];
         let latest = latest_stable_from_tags(tags.iter().copied()).unwrap();
         assert_eq!(latest.to_string(), "0.3.0");
+    }
+
+    #[tokio::test]
+    async fn failed_check_is_not_retried_until_the_retry_period_ends() {
+        let path =
+            std::env::temp_dir().join(format!("logchef-update-check-{}.json", std::process::id()));
+        let fetches = std::cell::Cell::new(0);
+        let failing_fetch = || async {
+            fetches.set(fetches.get() + 1);
+            None
+        };
+
+        for known in [None, Some(v("9.9.9"))] {
+            fetches.set(0);
+            std::fs::remove_file(&path).ok();
+            if let Some(known) = &known {
+                save_cache(&path, known.to_string(), now() - CACHE_TTL_SECS - 1);
+            }
+
+            for _ in 0..3 {
+                assert_eq!(latest_version(&path, failing_fetch()).await, known);
+            }
+            assert_eq!(fetches.get(), 1);
+
+            let cache = load_cache(&path).unwrap();
+            save_cache(&path, cache.latest, cache.checked_at - FAILURE_TTL_SECS - 1);
+            assert_eq!(latest_version(&path, failing_fetch()).await, known);
+            assert_eq!(fetches.get(), 2);
+        }
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]

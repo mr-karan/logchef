@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still count while the chart is hidden.
 - The web UI serves its Geist font itself and no longer contacts Google Fonts.
   Pages now load without delay on networks that block Google.
+- The CLI waits 6 hours before it retries a failed update check. On networks
+  that block GitHub, commands no longer pause for up to 1.5 seconds each time.
 
 ## [2.9.0] - 2026-12-17
 
