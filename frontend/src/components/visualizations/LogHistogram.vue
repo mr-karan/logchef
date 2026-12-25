@@ -337,6 +337,7 @@ const formatXAxisTick = computed(() => {
             :bar-padding="0.15"
             :bar-max-width="36"
             :bar-min-height1-px="true"
+            :bar-min-height-zero-value="0"
             cursor="pointer"
             :attributes="stackedBarAttributes"
             :events="stackedBarEvents"

@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP tools and AI query generation send JSON without indentation, so models
   read fewer tokens and Ask Chef fits more field values in one tool result.
 
+### Fixed
+
+- The Explorer histogram no longer draws a thin bar for a group that has no logs
+  in a time bucket.
+
 ## [2.9.0] - 2026-12-17
 
 ### Breaking
