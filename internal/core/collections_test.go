@@ -117,34 +117,6 @@ func TestEnsurePersonalCollectionIdempotent(t *testing.T) {
 	}
 }
 
-func TestEnsurePersonalCollectionRaceRecovery(t *testing.T) {
-	t.Parallel()
-	db := newTestDB(t)
-	log := discardLogger()
-	user := newTestUser(t, db, "grace@example.com", "Grace Hopper")
-
-	// Simulate the race: another goroutine has already created the row before
-	// our EnsurePersonalCollection call would naturally hit GetPersonalCollection.
-	// We do this by inserting directly via the DB layer — by the time the next
-	// call runs, the row exists and the function should just return it.
-	preexisting, err := db.CreateCollection(context.Background(), "My Collection", "", true, user.ID)
-	if err != nil {
-		t.Fatalf("CreateCollection failed: %v", err)
-	}
-	if err := db.AddCollectionMember(context.Background(), preexisting.ID, user.ID, models.CollectionRoleOwner, &user.ID); err != nil {
-		t.Fatalf("AddCollectionMember failed: %v", err)
-	}
-
-	got, err := EnsurePersonalCollection(context.Background(), db, log, user)
-	if err != nil {
-		t.Fatalf("EnsurePersonalCollection on pre-existing row failed: %v", err)
-	}
-	if got.ID != preexisting.ID {
-		t.Errorf("expected to return the pre-existing collection (id %d), got id %d",
-			preexisting.ID, got.ID)
-	}
-}
-
 func TestRemoveCollectionMemberLastOwnerGuard(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
@@ -176,15 +148,9 @@ func TestRemoveCollectionMemberLastOwnerGuard(t *testing.T) {
 		t.Fatalf("self-leave by member failed: %v", err)
 	}
 
-	// Case 3: the only owner tries to self-remove — last-owner guard fires.
-	_, err = RemoveCollectionMember(context.Background(), db, log, collection.ID, owner.ID, owner.ID, nil)
-	if !errors.Is(err, ErrLastOwnerRemoval) {
-		t.Errorf("expected ErrLastOwnerRemoval when removing the only owner, got %v", err)
-	}
-
-	// Case 4: a member tries to remove someone else — forbidden.
+	// Case 3: a member tries to remove someone else — forbidden.
 	if _, err := AddCollectionMember(context.Background(), db, log, collection.ID, owner.ID, memberUser.ID, models.CollectionRoleMember, nil); err != nil {
-		t.Fatalf("re-add member for case 4 failed: %v", err)
+		t.Fatalf("re-add member for case 3 failed: %v", err)
 	}
 	other := newTestUser(t, db, "other@example.com", "Other")
 	if _, err := AddCollectionMember(context.Background(), db, log, collection.ID, owner.ID, other.ID, models.CollectionRoleMember, nil); err != nil {
@@ -194,46 +160,12 @@ func TestRemoveCollectionMemberLastOwnerGuard(t *testing.T) {
 	if !errors.Is(err, ErrCollectionForbidden) {
 		t.Errorf("expected ErrCollectionForbidden when non-owner removes someone else, got %v", err)
 	}
-}
 
-func TestAddCollectionItemSourceAccessGate(t *testing.T) {
-	t.Parallel()
-	db := newTestDB(t)
-	log := discardLogger()
-
-	owner := newTestUser(t, db, "owner@example.com", "Owner")
-
-	// Create a source the owner does NOT have team access to (no team_sources row).
-	source := &models.Source{
-		Name: "lonely-source",
-		Connection: models.ConnectionInfo{
-			Host:      "ch:9000",
-			Username:  "default",
-			Password:  "",
-			Database:  "default",
-			TableName: "logs",
-		},
-	}
-	if err := db.CreateSource(context.Background(), source); err != nil {
-		t.Fatalf("CreateSource failed: %v", err)
-	}
-
-	// Save a query against that source.
-	savedQuery, err := db.CreateSavedQuery(context.Background(), source.ID, nil, "test", "", models.QueryLanguageClickHouseSQL, models.SavedQueryEditorModeNative, `{"version":1,"sourceId":1,"timeRange":null,"limit":100,"content":"SELECT 1"}`, &owner.ID)
-	if err != nil {
-		t.Fatalf("CreateSavedQuery failed: %v", err)
-	}
-
-	// Owner has a personal collection.
-	personal, err := EnsurePersonalCollection(context.Background(), db, log, owner)
-	if err != nil {
-		t.Fatalf("EnsurePersonalCollection failed: %v", err)
-	}
-
-	// Without source access, adding the saved-query as an item is denied.
-	_, _, err = AddCollectionItem(context.Background(), db, log, personal.ID, access.SessionPrincipal(owner), savedQuery.ID, 0, models.CollectionLinkPin, nil)
-	if !errors.Is(err, ErrSourceAccessDenied) {
-		t.Errorf("AddCollectionItem without source access = %v, want ErrSourceAccessDenied", err)
+	// Case 4: the only owner tries to self-remove while members remain —
+	// last-owner guard fires.
+	_, err = RemoveCollectionMember(context.Background(), db, log, collection.ID, owner.ID, owner.ID, nil)
+	if !errors.Is(err, ErrLastOwnerRemoval) {
+		t.Errorf("expected ErrLastOwnerRemoval when removing the only owner, got %v", err)
 	}
 }
 

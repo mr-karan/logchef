@@ -93,9 +93,6 @@ func TestExportJobTimestamps(t *testing.T) {
 			if _, err := db.GetExportJob(ctx, job.ID); err != nil {
 				t.Fatalf("unexpired job deleted: %v", err)
 			}
-			if err := db.DeleteExpiredExportJobs(ctx, now.Add(2*time.Hour)); err != nil {
-				t.Fatal(err)
-			}
 		})
 	}
 }

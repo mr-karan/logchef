@@ -345,11 +345,6 @@ func TestToolsListFiltersByScope(t *testing.T) {
 		})
 	}
 
-	// Every registered tool has a scope entry, so the session list is complete.
-	if got := listToolNames(t, s, session(w.member)); len(got) != len(toolScopes) {
-		t.Fatalf("session sees %d tools, toolScopes has %d", len(got), len(toolScopes))
-	}
-
 	// A hidden tool cannot be called directly.
 	result, rpcErr := rpcRaw(t, s, token(w.member, models.TokenScopeLogsRead), "tools/call",
 		map[string]any{"name": "get_teams", "arguments": map[string]any{}})

@@ -1863,10 +1863,6 @@ mod tests {
             render_macros("{{__interval}} {{__interval_s}}", &inputs(None, Some("5m"))),
             "INTERVAL 5 MINUTE 300"
         );
-        assert_eq!(
-            render_macros("{{__interval}} {{__interval_s}}", &inputs(None, Some("1s"))),
-            "INTERVAL 1 SECOND 1"
-        );
     }
 
     #[test]

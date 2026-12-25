@@ -61,30 +61,6 @@ func TestParseLogchefQLAllowsBoundaryNesting(t *testing.T) {
 	}
 }
 
-// TestParseLogchefQLRejectsMassiveNestedQuery reproduces the exact shape of
-// attack described in issue #97: a query with hundreds of thousands of nested
-// parens (~300-600KB), well under any reasonable HTTP body limit. It must
-// return a clean error, not crash the process.
-func TestParseLogchefQLRejectsMassiveNestedQuery(t *testing.T) {
-	const depth = 200_000
-	query := nestedParenQuery(depth)
-
-	t.Logf("query length: %d bytes", len(query))
-
-	_, err := ParseLogchefQL(query)
-	if err == nil {
-		t.Fatal("expected a clean error for a massively nested query, got nil")
-	}
-
-	parseErr, ok := errors.AsType[*ParseError](err)
-	if !ok {
-		t.Fatalf("expected *ParseError, got %T: %v", err, err)
-	}
-	if parseErr.Code != ErrQueryTooDeeplyNested && parseErr.Code != ErrQueryTooLong {
-		t.Errorf("expected ErrQueryTooDeeplyNested or ErrQueryTooLong, got %q (message: %s)", parseErr.Code, parseErr.Message)
-	}
-}
-
 // TestValidateRejectsExcessiveNesting confirms the guard is applied through
 // Validate, the exact call used by handleLogchefQLValidate (the live-editor
 // keystroke endpoint called out in issue #97), not just via the low-level

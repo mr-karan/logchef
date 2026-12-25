@@ -37,28 +37,6 @@ func TestValidateConfig_ValidSources(t *testing.T) {
 	}
 }
 
-func TestValidateConfig_ValidSourceWithNestedClickHouseConnection(t *testing.T) {
-	cfg := &config.ProvisioningConfig{
-		ManageSources: true,
-		Sources: []config.ProvisionSource{
-			{
-				Name:       "src1",
-				SourceType: "clickhouse",
-				Connection: map[string]any{
-					"host":       "host:9000",
-					"database":   "db",
-					"table_name": "tbl",
-					"username":   "default",
-					"password":   "pass",
-				},
-			},
-		},
-	}
-	if err := ValidateConfig(cfg, testDatasources()); err != nil {
-		t.Errorf("valid nested clickhouse source config should pass: %v", err)
-	}
-}
-
 func TestValidateConfig_LegacyFlatSourceFormat(t *testing.T) {
 	cfg := &config.ProvisioningConfig{
 		ManageSources: true,

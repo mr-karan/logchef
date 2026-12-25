@@ -356,6 +356,13 @@ func TestReconcileAuditsAdoptionAsAnUpdate(t *testing.T) {
 	if len(c) != 2 || c["managed"].From != false || c["managed"].To != true || c["description"].From != "old" || c["description"].To != "new" {
 		t.Errorf("adoption changes = %+v, want managed false to true and description old to new", c)
 	}
+	team, err := db.GetTeamByName(ctx, "team1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if managed, err := db.IsTeamManaged(ctx, team.ID); err != nil || !managed || team.Description != "new" {
+		t.Errorf("adopted team stored managed %v, description %q, %v; want true and new", managed, team.Description, err)
+	}
 }
 
 func savedViewEvents(t *testing.T, db *sqlite.DB, from int) []models.AuditEvent {

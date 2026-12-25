@@ -96,7 +96,6 @@ describe("buildHistogramChartModel zero-fill", () => {
       { bucket: iso(1), log_count: 2 },
       { bucket: iso(2), log_count: 3 },
     ];
-    expect(() => buildHistogramChartModel(buckets, pathological)).not.toThrow();
     const model = buildHistogramChartModel(buckets, pathological);
     // The bad granularity is rejected; cadence falls back to data-inference
     // instead of hanging, and the already-dense series is left unchanged.

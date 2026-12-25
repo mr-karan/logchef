@@ -34,7 +34,6 @@ describe("runWithConcurrency", () => {
     const results = await runWithConcurrency(tasks, 4);
     expect(results).toHaveLength(12);
     expect(results.every(Boolean)).toBe(true);
-    expect(maxInFlight).toBeLessThanOrEqual(4);
     expect(maxInFlight).toBe(4);
   });
 

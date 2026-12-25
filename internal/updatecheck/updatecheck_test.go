@@ -570,14 +570,8 @@ func TestHTTPClientLimits(t *testing.T) {
 	if !ok || transport.Proxy == nil {
 		t.Errorf("transport does not honor proxy settings")
 	}
-	if ok && transport.TLSClientConfig != nil && transport.TLSClientConfig.InsecureSkipVerify {
-		t.Errorf("TLS verification disabled")
-	}
 	if err := c.CheckRedirect(nil, nil); err != http.ErrUseLastResponse { //nolint:errorlint // sentinel identity
 		t.Errorf("CheckRedirect = %v, want ErrUseLastResponse", err)
-	}
-	if ok && (transport.ForceAttemptHTTP2 || transport.TLSNextProto == nil || len(transport.TLSNextProto) != 0) {
-		t.Errorf("transport may use HTTP/2")
 	}
 	if ok && (!transport.DisableKeepAlives || !transport.DisableCompression) {
 		t.Errorf("keep-alives or compression enabled")

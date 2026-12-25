@@ -33,6 +33,9 @@ func TestCompareAlertThreshold(t *testing.T) {
 	if !CompareAlertThreshold(10+1e-10, 10, models.AlertThresholdEqual) {
 		t.Error("equal comparison lost its tolerance")
 	}
+	if CompareAlertThreshold(10.5, 10, models.AlertThresholdEqual) {
+		t.Error("equal comparison ignored a fraction")
+	}
 	if CompareAlertThreshold(10+1e-10, 10, models.AlertThresholdNotEqual) {
 		t.Error("not-equal comparison lost its tolerance")
 	}

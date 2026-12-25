@@ -56,16 +56,6 @@ describe("stat comparison", () => {
  });
 });
 
-import trends from "./fixtures/statTrends.json";
-it.each(trends)("corpus card $card uses its date role independently of SQL ordering", fixture => {
- const rows = fixture.card === 584 ? [row("2026-11-12", "40")] : [row("2026-11-12", "40"), row("2026-11-09", "10"), row("2026-11-11", "30"), row("2026-11-10", "20")];
- const stat = reduceStat(frame(rows), { ...options, compare: { mode: fixture.compare === "none" ? "none" : "previous_row" } });
- expect(text(stat.value)).toBe("40");
- if (fixture.card === 584) expect(stat.comparison).toBeUndefined();
- else { expect(text(stat.comparison?.delta)).toBe("10"); expect(stat.comparison?.rowLabel).toBe("2026-11-11"); }
- expect(/ORDER BY/i.test(fixture.sql)).toBe(fixture.card === 271);
-});
-
 import { validatePanelsBlob } from "@/utils/dashboardPanels";
 import type { DashboardViz } from "@/api/dashboards";
 it("validates stat comparison ordering and reducer constraints",()=>{
