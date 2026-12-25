@@ -102,7 +102,7 @@ export function useExplorerNavigator() {
     return route.path === EXPLORE_PATH && status.value === 'ready' && isShown()
   }
 
-  /** Stops the running query or a Run still validating. A pending navigation, Share or Save goes on. */
+  /** Stops the running query. A pending navigation, Share or Save goes on. */
   function cancel() {
     runs.stop()
   }
@@ -385,12 +385,12 @@ export function useExplorerNavigator() {
       if (isHere()) void record('push', explore.queryParameters(ran))
       else unrecorded = ran
     }
-    showDefaultSql(runs.run(editorAsk(), { validate: true, onShown }))
+    showDefaultSql(runs.run(editorAsk(), { onShown }))
   }
 
-  /** Pages the windowed search on screen, unless a navigation loads or a Run validates. */
+  /** Pages the windowed search on screen, unless a navigation loads. */
   function page(action: Paging) {
-    if (status.value === 'ready' && runs.current?.status !== 'validating') void runs.page(action)
+    if (status.value === 'ready') void runs.page(action)
   }
 
   return { status, error, pending, selectTeam, selectSource, openSavedQuery, selectView, resetView, setWindow, setLimit, newQuery, run, cancel, page, recordAfter, retry: () => openRoute() }

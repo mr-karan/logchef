@@ -41,6 +41,8 @@ var ErrLogchefQLNotSupported = errors.New("LogchefQL is not supported for this s
 // safe to return to the caller.
 type QueryRequestError struct {
 	Message string
+	// LogchefQLSyntax is set when the LogchefQL text does not parse.
+	LogchefQLSyntax bool
 }
 
 func (e *QueryRequestError) Error() string { return e.Message }
@@ -310,7 +312,8 @@ func CompileLogchefQL(ctx context.Context, ds *datasource.Service, src access.Au
 		if compiled.Error != nil {
 			message = compiled.Error.Error()
 		}
-		return nil, &QueryRequestError{Message: message}
+		syntax := compiled.Error != nil && !logchefql.Validate(req.Query).Valid
+		return nil, &QueryRequestError{Message: message, LogchefQLSyntax: syntax}
 	}
 	if !compiled.Valid {
 		message := "invalid LogchefQL query"

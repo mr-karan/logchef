@@ -114,6 +114,7 @@ vi.mock("@/api/windowed", async (importOriginal) => ({
 }));
 
 import { buildTailUrl } from "@/api/explore";
+import { WindowedHTTPError } from "@/api/windowed";
 import { useExploreStore, type OpenedLocation, type ViewQueryDefaults } from "../explore";
 import { useExploreRuns } from "../exploreRuns";
 import { useAskChefStore } from "../askChef";
@@ -458,37 +459,29 @@ describe("explore store", () => {
     });
   });
 
-  describe("Run validation", () => {
-    async function validatedRun(code: string) {
+  describe("LogchefQL syntax errors", () => {
+    const refusal = { status: "error", message: "Expected a field value", error_type: "ValidationError" };
+
+    it("sends one request per Run and shows the query endpoint's syntax error as it is", async () => {
+      mocks.logchefqlQuery.mockRejectedValueOnce(refusal);
       const { runs } = exploreSource(VL_SOURCE);
-      runs.run({ mode: "logchefql", text: code }, { validate: true });
+      runs.run({ mode: "logchefql", text: "lvl=" });
       await settled(runs);
-      return runs;
-    }
 
-    it("accepts valid LogchefQL for a VictoriaLogs source without requiring a table name", async () => {
-      mocks.logchefqlValidate.mockResolvedValue(ok({ valid: true }));
-      const runs = await validatedRun('lvl="WARN"');
-
-      expect(mocks.logchefqlValidate).toHaveBeenCalledWith(1, 2, 'lvl="WARN"');
-      expect(requestsFor('lvl="WARN"')).toHaveLength(1);
-      expect(runs.error).toBeNull();
-    });
-
-    it("rejects LogchefQL that the server says is invalid and shows why", async () => {
-      mocks.logchefqlValidate.mockResolvedValue(ok({ valid: false, error: { code: "PARSE_ERROR", message: "Expected a field value" } }));
-      const runs = await validatedRun('lvl="WARN"');
-
+      expect(requestsFor("lvl=")).toHaveLength(1);
+      expect(mocks.logchefqlValidate).not.toHaveBeenCalled();
       expect(runs.error).toBe("Expected a field value");
-      expect(mocks.logchefqlQuery).not.toHaveBeenCalled();
     });
 
-    it("validates a quoted variable without doubling its quotes", async () => {
-      mocks.logchefqlValidate.mockResolvedValue(ok({ valid: true }));
-      await validatedRun('p.resp.FillNumber="{{ trade_id }}"|p.order_number');
+    it("shows a refused windowed search's error without an empty search panel", async () => {
+      mocks.windowedStream.mockRejectedValueOnce(new WindowedHTTPError(400, refusal));
+      const { runs } = exploreSource(makeSource({ id: 2, source_type: "victorialogs", connection: { base_url: "http://victorialogs:9428", optimizer: { enabled: true } } }));
+      runs.run({ mode: "logchefql", text: "lvl=" });
+      await settled(runs);
 
-      expect(mocks.logchefqlValidate).toHaveBeenCalledWith(1, 2, 'p.resp.FillNumber="__VAR_trade_id__"|p.order_number');
-      expect(requestsFor('p.resp.FillNumber="{{ trade_id }}"|p.order_number')).toHaveLength(1);
+      expect(mocks.logchefqlValidate).not.toHaveBeenCalled();
+      expect(runs.error).toBe("Expected a field value");
+      expect(runs.windowed ?? null).toBeNull();
     });
   });
 

@@ -142,6 +142,12 @@ func (s *Server) endQueryRun(c fiber.Ctx, run *queryRun, chainErr error, panicke
 		return
 	}
 	queryErr, _ := c.Locals(queryErrorKey{}).(error)
+	// LogchefQL text that does not parse ran no query, so it records nothing.
+	if reqErr, ok := errors.AsType[*core.QueryRequestError](queryErr); ok && reqErr.LogchefQLSyntax {
+		run.finished = true
+		s.queryRunFinished()
+		return
+	}
 	s.finishQueryRun(run, queryOutcome{err: queryErr, status: responseStatus(c, chainErr)})
 }
 
