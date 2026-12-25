@@ -100,7 +100,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable
+      LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable&synchronous_commit=off
     steps:
       - uses: actions/checkout@v7
       - &setup-go-for-tests
@@ -304,7 +304,7 @@ jobs:
       - name: Run the tests that need ClickHouse
         env:
           BACKEND: clickhouse
-          LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable
+          LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable&synchronous_commit=off
         run: *run-backend-tests
 
   lint:
