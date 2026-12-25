@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`logchef query --dry-run` no longer runs the query.** It asks the server
+  only to translate the LogchefQL. ClickHouse SQL now ends with the `LIMIT`
+  from `--limit`.
+
 ## [2.9.0] - 2026-12-17
 
 ### Breaking
