@@ -7,9 +7,11 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
@@ -230,6 +232,178 @@ func TestTailBoundaryOverflowRecoveredViaMarginAndDedup(t *testing.T) {
 	if len(seenMsgs) != 3 {
 		t.Fatalf("expected all 3 rows emitted across both polls, got %d: %v", len(seenMsgs), seenMsgs)
 	}
+}
+
+// tailTable is a fake log table on synctest's clock. A row is visible to polls
+// from its arrival. read counts the rows in the time ranges polls covered.
+type tailTable struct {
+	rows   []tailTableRow
+	read   int
+	failAt map[int]bool
+	polls  int
+}
+
+type tailTableRow struct {
+	ts, arrives time.Time
+	msg         string // empty for a row the filter does not match
+}
+
+func (tb *tailTable) poll(_ context.Context, from, to time.Time, offset int) (page []map[string]any, cut bool, err error) {
+	tb.polls++
+	if tb.failAt[tb.polls] {
+		return nil, false, errors.New("timeout")
+	}
+	var match []tailTableRow
+	for _, row := range tb.rows {
+		if row.ts.Before(from) || row.ts.After(to) || row.arrives.After(time.Now()) {
+			continue
+		}
+		tb.read++
+		if row.msg != "" {
+			match = append(match, row)
+		}
+	}
+	slices.SortFunc(match, func(a, b tailTableRow) int {
+		if c := a.ts.Compare(b.ts); c != 0 {
+			return c
+		}
+		return strings.Compare(a.msg, b.msg)
+	})
+	match = match[min(offset, len(match)):]
+	page = make([]map[string]any, len(match))
+	for i, row := range match {
+		page[i] = tsRow(row.ts, row.msg)
+	}
+	return page, false, nil
+}
+
+// tail runs a 14 minute session with the default 2 s polls and 5 s margin. It
+// returns how long after its arrival each row was emitted.
+func (tb *tailTable) tail(t *testing.T) map[string]time.Duration {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 14*time.Minute)
+	defer cancel()
+	arrived := map[string]time.Time{}
+	for _, row := range tb.rows {
+		arrived[row.msg] = row.arrives
+	}
+	delays := map[string]time.Duration{}
+	provider := NewClickHouseProvider(nil, slog.New(slog.DiscardHandler))
+	now := func(context.Context) time.Time { return time.Now() }
+	err := provider.pollTailLogs(ctx, &models.Source{MetaTSField: "timestamp"}, now, tb.poll, func(rows []map[string]any) error {
+		for _, row := range rows {
+			msg := row["_msg"].(string)
+			if _, ok := delays[msg]; ok {
+				t.Errorf("row %q emitted twice", msg)
+			}
+			delays[msg] = time.Since(arrived[msg])
+		}
+		return nil
+	}, defaultTailPollInterval, defaultTailLookbackMargin)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("tail ended with %v", err)
+	}
+	return delays
+}
+
+func TestTailWithoutMatchesDoesNotRereadSession(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const seconds = 14 * 60
+		start := time.Now()
+		table := &tailTable{}
+		for i := range seconds {
+			ts := start.Add(time.Duration(i) * time.Second)
+			table.rows = append(table.rows, tailTableRow{ts: ts, arrives: ts})
+		}
+		table.tail(t)
+		// Reading the whole session on every poll reads each row 210 times.
+		if perRow := table.read / seconds; perRow > 30 {
+			t.Fatalf("each row was read %d times on average", perRow)
+		}
+	})
+}
+
+func TestTailFindsLateRowsWhileIdle(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ late, maxDelay time.Duration }{
+		{time.Second, 2 * time.Second},
+		{5 * time.Second, 2 * time.Second},
+		{30 * time.Second, 4 * time.Second},
+		{2 * time.Minute, 32 * time.Second},
+		{8 * time.Minute, 128 * time.Second},
+	} {
+		t.Run(tc.late.String(), func(t *testing.T) {
+			t.Parallel()
+			// The delay depends on the poll the row arrives before, so try many.
+			for shift := range 40 {
+				synctest.Test(t, func(t *testing.T) {
+					arrives := time.Now().Add(9*time.Minute + time.Duration(shift)*2*time.Second + time.Second)
+					table := &tailTable{rows: []tailTableRow{{ts: arrives.Add(-tc.late), arrives: arrives, msg: "late"}}}
+					delay, ok := table.tail(t)["late"]
+					if !ok || delay > tc.maxDelay {
+						t.Fatalf("emitted %v after %v, want within %v", ok, delay, tc.maxDelay)
+					}
+				})
+			}
+		})
+	}
+}
+
+// TestTailMatchKeepsEarlierLateRow has a late row outside the recent part of
+// the window when a row that arrived on time moves the cursor past it.
+func TestTailMatchKeepsEarlierLateRow(t *testing.T) {
+	t.Parallel()
+	for shift := range 40 {
+		synctest.Test(t, func(t *testing.T) {
+			arrives := time.Now().Add(9*time.Minute + time.Duration(shift)*2*time.Second + time.Second)
+			table := &tailTable{rows: []tailTableRow{
+				{ts: arrives.Add(-4 * time.Minute), arrives: arrives, msg: "late"},
+				{ts: arrives, arrives: arrives, msg: "on time"},
+			}}
+			if delays := table.tail(t); len(delays) != 2 || delays["late"] > 2*time.Second {
+				t.Fatalf("emitted %v, want both rows in the next poll", delays)
+			}
+		})
+	}
+}
+
+// TestTailFollowsSteadilyLateSource covers a pipeline that delivers every row
+// a minute late, far behind the margin.
+func TestTailFollowsSteadilyLateSource(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		table := &tailTable{}
+		for i := range 40 {
+			ts := time.Now().Add(time.Duration(i)*15*time.Second + time.Second)
+			table.rows = append(table.rows, tailTableRow{ts: ts, arrives: ts.Add(time.Minute), msg: strconv.Itoa(i)})
+		}
+		delays := table.tail(t)
+		if len(delays) != len(table.rows) {
+			t.Fatalf("emitted %d of %d rows", len(delays), len(table.rows))
+		}
+		for msg, delay := range delays {
+			if msg != "0" && delay > 2*time.Second {
+				t.Errorf("row %s emitted %v after it arrived", msg, delay)
+			}
+		}
+	})
+}
+
+func TestTailRetriesFailedPoll(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		// Poll 257 follows 256 idle polls and is the next one to read far
+		// enough back. The row must not wait for the one after.
+		arrives := time.Now().Add(500 * time.Second)
+		table := &tailTable{
+			rows:   []tailTableRow{{ts: arrives.Add(-400 * time.Second), arrives: arrives, msg: "late"}},
+			failAt: map[int]bool{257: true, 258: true},
+		}
+		if delay, ok := table.tail(t)["late"]; !ok || delay > 16*time.Second {
+			t.Fatalf("emitted %v after %v", ok, delay)
+		}
+	})
 }
 
 func TestExtractRowTime(t *testing.T) {

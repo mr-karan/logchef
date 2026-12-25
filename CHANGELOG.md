@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failures are logged at debug level.
 - The CLI accepts gzip responses, so query results and `sql --stream` rows use
   less bandwidth. CSV export downloads and live tail stay uncompressed.
+- A ClickHouse live tail whose filter matches nothing no longer rereads its
+  whole session on every poll. While a tail is idle, a row that arrives much
+  later than usual can take a few more polls to appear: up to 4 seconds more for
+  a row 30 seconds late, up to 32 seconds for one 2 minutes late.
 
 ## [2.9.0] - 2026-12-17
 
