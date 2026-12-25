@@ -94,6 +94,8 @@ jobs:
           POSTGRES_USER: logchef
           POSTGRES_PASSWORD: logchef
           POSTGRES_DB: logchef
+          # Each test creates and drops a database, which waits on many file syncs.
+          POSTGRES_INITDB_ARGS: -c fsync=off
         ports:
           - 5432:5432
         options: >-
@@ -269,6 +271,8 @@ jobs:
           POSTGRES_USER: logchef
           POSTGRES_PASSWORD: logchef
           POSTGRES_DB: logchef
+          # Each test creates and drops a database, which waits on many file syncs.
+          POSTGRES_INITDB_ARGS: -c fsync=off
         ports:
           - 5432:5432
         options: >-

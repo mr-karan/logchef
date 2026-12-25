@@ -15,7 +15,7 @@ import (
 )
 
 func TestMigrationRecordingRollback(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
