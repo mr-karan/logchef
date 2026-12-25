@@ -84,7 +84,7 @@ func (t *tools) handleSavedQueryResource(ctx context.Context, request mcp.ReadRe
 }
 
 func jsonResource(uri string, value any) ([]mcp.ResourceContents, error) {
-	out, err := json.MarshalIndent(value, "", "  ")
+	out, err := json.Marshal(value)
 	if err != nil {
 		return nil, fmt.Errorf("encoding resource: %w", err)
 	}
