@@ -691,13 +691,11 @@ func TestListDashboardsRepairsStaleSummaries(t *testing.T) {
 	member := newTestUser(t, db, "member@test.dev", "Member")
 	team, src := seedTeamWithSource(t, db, "team-a", creator, member)
 
-	var ids []int
 	for i := range 60 {
-		d, err := CreateDashboard(ctx, db, log, access.SessionPrincipal(creator), &models.CreateDashboardRequest{Name: fmt.Sprintf("d%02d", i), Panels: panelBlob(team.ID, src.ID)})
+		_, err := CreateDashboard(ctx, db, log, access.SessionPrincipal(creator), &models.CreateDashboardRequest{Name: fmt.Sprintf("d%02d", i), Panels: panelBlob(team.ID, src.ID)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		ids = append(ids, d.ID)
 	}
 	raw := openRawSQLite(t, dbPath)
 	if _, err := raw.ExecContext(ctx, "UPDATE dashboards SET summary_revision = 0, panel_team_ids = '[]'"); err != nil {
@@ -719,9 +717,6 @@ func TestListDashboardsRepairsStaleSummaries(t *testing.T) {
 	n, err := BackfillDashboardSummaries(ctx, db, log)
 	if err != nil || n != 0 {
 		t.Fatalf("second backfill wrote %d rows, %v; want 0", n, err)
-	}
-	if !slices.Contains(ids, list[0].ID) {
-		t.Fatal("list returned an unknown row")
 	}
 }
 

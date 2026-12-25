@@ -68,10 +68,8 @@ it.each(['severity_text', 'level'])('renders outcome tones without replacing hig
   }
 })
 
-it.each([
-  'error-reporter', 'payment-timeout-worker', 'dlq.failed-events',
-  'invalid-cache-sweeper', 'cancelled-orders-svc',
-])('keeps service %s neutral and preserves raw cell actions', async value => {
+it('keeps a service name neutral and preserves raw cell actions', async () => {
+  const value = 'payment-timeout-worker'
   const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
   const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })

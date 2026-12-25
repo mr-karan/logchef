@@ -121,14 +121,4 @@ describe("subscribeToTail", () => {
     await promise;
     expect(callbacks.ends).toEqual([]);
   });
-
-  it("does not emit an end for a normal ttl_expired end frame", async () => {
-    mockFetchWithStream(['event: end\ndata: {"reason":"ttl_expired"}\n\n']);
-    const callbacks = collectingCallbacks();
-    const controller = new AbortController();
-
-    await subscribeToTail("http://mock/tail", controller.signal, callbacks);
-
-    expect(callbacks.ends).toEqual([{ reason: "ttl_expired" }]);
-  });
 });

@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
-
 	"github.com/mr-karan/logchef/internal/advisor"
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/core"
@@ -463,19 +461,14 @@ func TestSchemaFindingDismissals(t *testing.T) {
 }
 
 // TestSchemaFindingDismissalSnapshots dismisses one finding from 24
-// concurrent requests in three rounds, with nine audit inserts failing in
+// concurrent requests in two rounds, with nine audit inserts failing in
 // each. In the committed history each event's previous reason is the reason
 // of the event before it, and the last event's reason is the stored one.
 //
-// Round "old" runs the dismissal through the path it had before the event
-// moved into the write's transaction: the write commits, then the
-// middleware records on the root store. Nine failed root inserts there lose
-// nine events of 24 committed writes, the 24 writes and 15 events once seen
-// under load. Round "a" fails nine root inserts on the real route: no
-// success event goes through the root store any more, so all 24 writes
-// commit with 24 events. Round "b" fails nine inserts inside the
-// transaction: nine writes roll back with 503, and the 15 that commit have
-// exactly 15 events.
+// Round "a" fails nine root inserts: no success event goes through the root
+// store, so all 24 writes commit with 24 events. Round "b" fails nine inserts
+// inside the transaction: nine writes roll back with 503, and the 15 that
+// commit have exactly 15 events.
 func TestSchemaFindingDismissalSnapshots(t *testing.T) {
 	t.Parallel()
 	forEachBackend(t, func(t *testing.T, _ string, db store.Store, _ *sql.DB) {
@@ -486,30 +479,9 @@ func TestSchemaFindingDismissalSnapshots(t *testing.T) {
 		const writes, failures = 24, 9
 		action := string(audit.SchemaAdvisorDismissalCreate)
 
-		// The pre-M2 handler: commit, then stage for the middleware.
-		const oldPath = "/test/audit/old-dismissal"
-		e.s.app.Put(oldPath, e.s.requireAuth, func(c fiber.Ctx) error {
-			var req schemaFindingDismissalRequest
-			if err := c.Bind().Body(&req); err != nil {
-				return err
-			}
-			before, after, rule, err := core.DismissSchemaFinding(c.Context(), e.s.store, e.s.datasources, principalFromLocals(c), src.ID, advisorFinding, req.Reason, nil)
-			if err != nil {
-				return err
-			}
-			var beforeFields *audit.Fields
-			if before != nil {
-				beforeFields = audit.SchemaAdvisorDismissalFields(before)
-			}
-			auditSet(c, audit.SourceIDTarget(src.ID), beforeFields, audit.SchemaAdvisorDismissalFields(after))
-			auditDetail(c, "finding_id", after.FindingID)
-			auditDetail(c, "rule", rule)
-			return SendSuccess(c, fiber.StatusOK, after)
-		}).Name(action)
-
 		// round dismisses the finding with one reason per request and
 		// returns the reasons whose request succeeded.
-		round := func(path, prefix string, wantFailed int) []string {
+		round := func(prefix string, wantFailed int) []string {
 			t.Helper()
 			e.reset()
 			var (
@@ -612,20 +584,13 @@ func TestSchemaFindingDismissalSnapshots(t *testing.T) {
 		}
 
 		faults.arm(auditFault{root: true, action: action, n: failures})
-		committed := round(oldPath, "o", 0)
-		if got := len(successes()); len(committed) != writes || got != writes-failures {
-			t.Fatalf("old path: %d writes committed with %d events, want %d with %d", len(committed), got, writes, writes-failures)
-		}
-		previous := stored()
-
-		faults.arm(auditFault{root: true, action: action, n: failures})
-		previous = checkChain(round(path, "a", 0), previous)
+		previous := checkChain(round("a", 0), "<none>")
 		if n := faults.failed(); n != 0 {
 			t.Errorf("round a: %d root inserts of %s ran, want none", n, action)
 		}
 
 		faults.arm(auditFault{tx: true, action: action, n: failures})
-		checkChain(round(path, "b", failures), previous)
+		checkChain(round("b", failures), previous)
 		failureEvents := 0
 		for _, ev := range e.events() {
 			if ev.Action == action && ev.Outcome == models.AuditOutcomeFailure {

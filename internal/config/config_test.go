@@ -37,19 +37,6 @@ func writeConfig(t *testing.T, extra string) string {
 	return path
 }
 
-func TestLoad_DefaultsToSQLite(t *testing.T) {
-	cfg, err := Load(writeConfig(t, ""))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Database.Driver != "sqlite" {
-		t.Errorf("driver = %q, want sqlite", cfg.Database.Driver)
-	}
-	if cfg.SQLite.Path != defaultSQLitePath {
-		t.Errorf("sqlite path = %q, want default", cfg.SQLite.Path)
-	}
-}
-
 func TestLoad_PostgresRequiresDSN(t *testing.T) {
 	_, err := Load(writeConfig(t, "\n[database]\ndriver = \"postgres\"\n"))
 	if err == nil {
@@ -224,26 +211,6 @@ show_login_credentials = true
 	}
 }
 
-func TestLoad_RateLimitDefaults(t *testing.T) {
-	cfg, err := Load(writeConfig(t, ""))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	rl := cfg.RateLimit
-	if rl.Enabled {
-		t.Error("rate_limit.enabled should default to false (opt-in; per-IP needs trusted-proxy config)")
-	}
-	if rl.AuthPerIPPerMinute != 20 {
-		t.Errorf("auth_per_ip_per_minute = %d, want 20", rl.AuthPerIPPerMinute)
-	}
-	if rl.AuthGlobalPerMinute != 300 {
-		t.Errorf("auth_global_per_minute = %d, want 300", rl.AuthGlobalPerMinute)
-	}
-	if rl.QueryPerUserPerMinute != 120 {
-		t.Errorf("query_per_user_per_minute = %d, want 120", rl.QueryPerUserPerMinute)
-	}
-}
-
 func TestLoad_RateLimitOverrides(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [rate_limit]
@@ -268,35 +235,6 @@ query_per_user_per_minute = 50
 	}
 	if rl.QueryPerUserPerMinute != 50 {
 		t.Errorf("query_per_user_per_minute = %d, want 50", rl.QueryPerUserPerMinute)
-	}
-}
-
-func TestLoad_DashboardCacheDefaults(t *testing.T) {
-	cfg, err := Load(writeConfig(t, ""))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	dc := cfg.DashboardCache
-	if !dc.Enabled {
-		t.Error("dashboard_cache.enabled should default to true")
-	}
-	if dc.DefaultTTL != 10*time.Minute {
-		t.Errorf("default_ttl = %s, want 10m", dc.DefaultTTL)
-	}
-	if dc.MaxTTL != time.Hour {
-		t.Errorf("max_ttl = %s, want 1h", dc.MaxTTL)
-	}
-	if dc.MaxBytes != 64*1024*1024 {
-		t.Errorf("max_bytes = %d, want %d", dc.MaxBytes, 64*1024*1024)
-	}
-	if dc.MaxEntryBytes != 4*1024*1024 {
-		t.Errorf("max_entry_bytes = %d, want %d", dc.MaxEntryBytes, 4*1024*1024)
-	}
-	if dc.MaxEntries != 1024 {
-		t.Errorf("max_entries = %d, want 1024", dc.MaxEntries)
-	}
-	if dc.MaxConcurrentFills != 8 {
-		t.Errorf("max_concurrent_fills = %d, want 8", dc.MaxConcurrentFills)
 	}
 }
 

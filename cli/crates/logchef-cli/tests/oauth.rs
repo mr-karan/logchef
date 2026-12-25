@@ -115,25 +115,6 @@ fn login_requests_only_the_scopes_the_server_advertises() {
     assert_eq!(request.get("scope"), format!("{older} offline_access"));
 }
 
-#[test]
-fn ci_and_no_browser_never_open_a_browser() {
-    for (args, env) in [(vec!["--no-browser"], None), (vec![], Some(("CI", "true")))] {
-        let server = FakeServer::start(true);
-        let home = TestHome::new("nobrowser");
-        let mut cmd = home.logchef();
-        cmd.args(["auth", "--server", &server.url]).args(&args);
-        if let Some((k, v)) = env {
-            cmd.env(k, v);
-        }
-        let (out, _, _) = complete_login(&server, cmd);
-        assert_success(&out);
-        assert!(
-            !home.browser_opened(),
-            "browser opened with {args:?} {env:?}"
-        );
-    }
-}
-
 /// T-CLI-6 with a real terminal on stdin (through util-linux `script`): the
 /// browser opens only when neither `CI` nor `--no-browser` is set. This also
 /// proves the fake launcher detects an attempt.

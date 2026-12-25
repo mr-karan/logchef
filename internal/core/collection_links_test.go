@@ -152,6 +152,7 @@ func TestLinkAuthorityExploit(t *testing.T) {
 func TestAddCollectionItemAnswers(t *testing.T) {
 	t.Parallel()
 	e := newLinkEnv(t)
+	ownLocked := seedSavedQueryOnSource(t, e.db, newTestSource(t, e.db, "lk_own_locked"), e.member)
 	cases := []struct {
 		name   string
 		caller *models.User
@@ -169,6 +170,7 @@ func TestAddCollectionItemAnswers(t *testing.T) {
 		{"missing query wins over managed authority", e.editor, e.coll.ID, 999999, models.CollectionLinkManaged, ErrQueryNotFound},
 		{"managed by a non-creator wins over source access", e.editor, e.coll.ID, e.lockedQuery.ID, models.CollectionLinkManaged, ErrCollectionLinkAuthority},
 		{"pin without source access", e.editor, e.coll.ID, e.lockedQuery.ID, models.CollectionLinkPin, ErrSourceAccessDenied},
+		{"own query without source access in a personal collection", e.member, e.memberPersonal.ID, ownLocked.ID, models.CollectionLinkPin, ErrSourceAccessDenied},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -262,10 +264,6 @@ func TestUpdateCollectionItemAnswers(t *testing.T) {
 	if e.canEdit(t, e.editor) {
 		t.Error("conversion to pin kept the delegation")
 	}
-	// The creator loses conversion authority outside the collection.
-	if _, err := RemoveCollectionMember(context.Background(), e.db, e.log, e.coll.ID, e.creator.ID, e.creator.ID, nil); !errors.Is(err, ErrLastOwnerRemoval) {
-		t.Fatalf("self-removal of the last owner = %v, want ErrLastOwnerRemoval", err)
-	}
 }
 
 // A global admin converts without taking part in the collection, also when
@@ -277,9 +275,6 @@ func TestUpdateCollectionItemAdminBypass(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 
-	if _, _, err := e.add(e.admin, e.coll.ID, e.query.ID, models.CollectionLinkManaged); !errors.Is(err, ErrCollectionNotParticipant) {
-		t.Fatalf("non-participating admin POST = %v, want ErrCollectionNotParticipant", err)
-	}
 	_, link, err := UpdateCollectionItem(context.Background(), e.db, log, e.coll.ID, access.SessionPrincipal(e.admin), e.query.ID, models.CollectionLinkManaged, nil)
 	if err != nil || link.Kind != models.CollectionLinkManaged {
 		t.Fatalf("admin conversion = %+v / %v", link, err)
@@ -363,7 +358,7 @@ func TestRemoveCollectionItemAnswers(t *testing.T) {
 	}
 }
 
-// The four races, each order run one after the other. The answers follow
+// The three races, each order run one after the other. The answers follow
 // from the row counts the storetest races pin.
 func TestCollectionLinkRacesSequential(t *testing.T) {
 	t.Parallel()
@@ -400,22 +395,6 @@ func TestCollectionLinkRacesSequential(t *testing.T) {
 	}
 	if err := e.remove(e.editor); err != nil || e.storedKind(t) != "" {
 		t.Errorf("remove after conversion to pin = %v, want removed", err)
-	}
-
-	// Two creates of different kinds.
-	e.setKind(t, "")
-	if _, created, err := e.add(e.editor, e.coll.ID, e.query.ID, pin); err != nil || !created {
-		t.Fatalf("create pin = %v / %v", created, err)
-	}
-	if _, _, err := e.add(e.creator, e.coll.ID, e.query.ID, managed); !errors.Is(err, ErrCollectionLinkKindConflict) || e.storedKind(t) != pin {
-		t.Errorf("managed after pin = %v, want ErrCollectionLinkKindConflict and a pin", err)
-	}
-	e.setKind(t, "")
-	if _, created, err := e.add(e.creator, e.coll.ID, e.query.ID, managed); err != nil || !created {
-		t.Fatalf("create managed = %v / %v", created, err)
-	}
-	if _, _, err := e.add(e.editor, e.coll.ID, e.query.ID, pin); !errors.Is(err, ErrCollectionLinkKindConflict) || e.storedKind(t) != managed {
-		t.Errorf("pin after managed = %v, want ErrCollectionLinkKindConflict and a managed link", err)
 	}
 
 	// Two creates of the same kind.

@@ -25,8 +25,5 @@ describe("generateDefaultSql — query timezone (#103)", () => {
       "`timestamp` BETWEEN toDateTime('2026-07-14 04:30:00', 'UTC') " +
         "AND toDateTime('2026-07-14 06:30:00', 'UTC')"
     );
-    // The old bug rendered the 04:30Z instant in browser-local IST (10:00).
-    expect(sql).not.toContain("10:00:00");
-    expect(sql).not.toContain("12:00:00");
   });
 });

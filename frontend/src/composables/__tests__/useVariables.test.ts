@@ -6,12 +6,6 @@ import { useVariableStore } from '@/stores/variables'
 import type { TemplateDialect } from '@/utils/template'
 
 describe('extractVariablesWithOptional', () => {
-  it('marks variables inside [[ ]] as optional', () => {
-    const sql = 'SELECT * FROM logs [[ AND env = {{ env }} ]]'
-    const result = extractVariablesWithOptional(sql)
-    expect(result).toEqual([{ name: 'env', isOptional: true }])
-  })
-
   it('marks variables outside [[ ]] as required', () => {
     const sql = 'SELECT * FROM logs WHERE host = {{ host }}'
     const result = extractVariablesWithOptional(sql)

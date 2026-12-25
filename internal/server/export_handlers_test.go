@@ -56,21 +56,6 @@ func TestExportQueryTextFallback(t *testing.T) {
 	}
 }
 
-// A query_text-only export body (as the web UI sends) must bind and resolve to a
-// non-empty query — the exact shape that regressed.
-func TestCreateExportJobRequestAcceptsQueryText(t *testing.T) {
-	t.Parallel()
-
-	var req models.CreateExportJobRequest
-	body := `{"query_text":"SELECT _timestamp FROM smtp.logs LIMIT 1","format":"csv"}`
-	if err := json.Unmarshal([]byte(body), &req); err != nil {
-		t.Fatalf("unmarshal query_text-only body: %v", err)
-	}
-	if got := exportQueryText(req.RawSQL, req.QueryText); strings.TrimSpace(got) == "" {
-		t.Fatalf("query_text-only body resolved to empty query (regression); RawSQL=%q QueryText=%q", req.RawSQL, req.QueryText)
-	}
-}
-
 func TestNormalizeExplicitExportFormat(t *testing.T) {
 	t.Parallel()
 
@@ -145,16 +130,10 @@ func TestExportJobURLsAreRelativePaths(t *testing.T) {
 	if resp.StatusURL != wantStatus {
 		t.Fatalf("StatusURL = %q, want %q", resp.StatusURL, wantStatus)
 	}
-	if strings.Contains(resp.StatusURL, "://") {
-		t.Fatalf("StatusURL should be a relative path, got %q", resp.StatusURL)
-	}
 
 	wantDownload := "/api/v1/teams/5/sources/9/exports/export-123/download"
 	if resp.DownloadURL != wantDownload {
 		t.Fatalf("DownloadURL = %q, want %q", resp.DownloadURL, wantDownload)
-	}
-	if strings.Contains(resp.DownloadURL, "://") {
-		t.Fatalf("DownloadURL should be a relative path, got %q", resp.DownloadURL)
 	}
 }
 

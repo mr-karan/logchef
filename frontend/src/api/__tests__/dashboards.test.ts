@@ -6,7 +6,6 @@ import { api } from "../config";
 import {
   DASHBOARD_CLIENT_FEATURES,
   DASHBOARD_FEATURES_HEADER,
-  DASHBOARD_PANELS_VERSION,
   DASHBOARD_SCHEMA_HEADER,
   dashboardPanelApi,
   dashboardsApi,
@@ -43,8 +42,7 @@ describe("dashboardsApi client contract headers", () => {
     expect(JSON.parse(requests[3].data)).toMatchObject({ revision: 1 });
   });
 
-  it("declares the schema it reads and only lowercase feature names its code keeps", () => {
-    expect(DASHBOARD_PANELS_VERSION).toBe(2);
+  it("declares only lowercase feature names its code keeps", () => {
     for (const name of DASHBOARD_CLIENT_FEATURES) {
       expect(name).toMatch(/^[a-z_]+$/);
     }

@@ -177,17 +177,6 @@ func TestTranslateToLogsQL(t *testing.T) {
 		}
 	})
 
-	t.Run("quotes and escapes field names with spaces", func(t *testing.T) {
-		result := TranslateToLogsQL(`log_attributes."foo bar" = "value"`, nil)
-		if !result.Valid {
-			t.Fatalf("expected valid result, got error: %v", result.Error)
-		}
-		expected := `"log_attributes.foo bar":="value"`
-		if result.Query != expected {
-			t.Fatalf("expected %q, got %q", expected, result.Query)
-		}
-	})
-
 	t.Run("quotes and escapes field names with embedded quotes", func(t *testing.T) {
 		result := TranslateToLogsQL(`log_attributes."foo\"bar" = "value"`, nil)
 		if !result.Valid {

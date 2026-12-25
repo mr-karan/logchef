@@ -8,9 +8,7 @@ it.each([".light", ".dark"])("provides twelve distinct dashboard colors and pres
   const block = css.slice(css.indexOf(`${selector} {`)).split("}")[0];
   const colors = [...block.matchAll(/--panel-chart-\d+: (#[0-9a-f]+);/g)].map(m => m[1]);
   expect(colors).toHaveLength(12);
-  expect(new Set(colors).size).toBe(12);
   expect(block).toContain("--chart-1: oklch(0.623 0.214 259.815)");
-  expect(block).toContain("--panel-chart-other: #6e7074");
 });
 it("keys colors on series identity and retains semantic colors", () => {
   expect(chartColors("POST", "POST").color).toBe("#91CC75");

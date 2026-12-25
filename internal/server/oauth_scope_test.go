@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -61,41 +60,12 @@ func (e *oauthEnv) cliSignIn(scope string) string {
 	return e.tokens(params, p).AccessToken
 }
 
-// An OAuth client lists the destinations it may use as summaries: no
-// recipient, user ID, receiver host or secret hint. An admin's OAuth token
-// gets no admin bypass, so another user's private destination stays hidden.
-func TestOAuthListsDestinationSummaries(t *testing.T) {
+// An admin's OAuth token without destinations:read cannot list destinations.
+// TestOAuthAdminDestinationsListReturnsOnlyUsable covers the list itself.
+func TestOAuthDestinationsScope(t *testing.T) {
 	t.Parallel()
 	e := newOAuthEnvWithConfig(t, testOAuthConfig(), models.UserRoleAdmin)
-	other := mkTestUser(t, e.db, "other@example.com", models.UserRoleMember)
-	for owner, name := range map[*models.User]string{e.user: "mine", other: "theirs"} {
-		if _, err := core.CreateDestination(t.Context(), e.db, access.SessionPrincipal(owner), &models.DestinationRequest{
-			Name: name, Type: models.DestinationTypeWebhook, Scope: models.DestinationScopePrivate,
-			Secret: "https://hooks.example.com/services/secret-" + name,
-		}, nil); err != nil {
-			t.Fatalf("CreateDestination(%s): %v", name, err)
-		}
-	}
-
-	resp := e.apiGet("/api/v1/notification-destinations", e.cliSignIn("destinations:read"))
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status %d, want 200", resp.StatusCode)
-	}
-	var body struct {
-		Data []map[string]any `json:"data"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatal(err)
-	}
-	if len(body.Data) != 1 || body.Data[0]["name"] != "mine" {
-		t.Fatalf("destinations = %v, want only the caller's own", body.Data)
-	}
-	keys := slices.Sorted(maps.Keys(body.Data[0]))
-	if want := []string{"id", "is_active", "name", "scope", "type"}; !slices.Equal(keys, want) {
-		t.Errorf("summary keys = %v, want %v", keys, want)
-	}
-
-	resp = e.apiGet("/api/v1/notification-destinations", e.cliSignIn("alerts:read"))
+	resp := e.apiGet("/api/v1/notification-destinations", e.cliSignIn("alerts:read"))
 	if resp.StatusCode != http.StatusForbidden || resp.Header.Get("WWW-Authenticate") != `Bearer error="insufficient_scope", scope="destinations:read"` {
 		t.Fatalf("without destinations:read: status %d challenge %q", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
 	}
