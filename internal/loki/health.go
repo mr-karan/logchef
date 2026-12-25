@@ -2,7 +2,6 @@ package loki
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -16,11 +15,27 @@ func (p *Provider) CachedSourceConnectionStatus(sourceID models.SourceID) bool {
 	return p.health[sourceID]
 }
 
-func (p *Provider) recordHealth(sourceID models.SourceID, conn *cachedConnection, connected bool) {
+// recordHealth ignores results from removed or replaced connections, and warns
+// only when a connection goes down. SourceHealthCheck runs one probe at a time
+// per connection, so its log lines stay in order.
+func (p *Provider) recordHealth(sourceID models.SourceID, conn *cachedConnection, err error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.sources[sourceID] == conn && !p.closed {
-		p.health[sourceID] = connected
+	if p.sources[sourceID] != conn || p.closed {
+		p.mu.Unlock()
+		return
+	}
+	wasDown := conn.down
+	conn.down = err != nil
+	p.health[sourceID] = err == nil
+	p.mu.Unlock()
+
+	switch {
+	case err != nil && !wasDown:
+		p.log.Warn("loki health check failed", "source_id", sourceID, "error", err)
+	case err != nil:
+		p.log.Debug("loki health check still failing", "source_id", sourceID, "error", err)
+	case wasDown:
+		p.log.Info("loki source healthy", "source_id", sourceID)
 	}
 }
 
@@ -94,9 +109,9 @@ func (p *Provider) checkCachedHealth(ctx context.Context, id models.SourceID, co
 		if !registered {
 			return false
 		}
-		ok := p.checkHealth(probeCtx, id, conn.config) == nil
-		p.recordHealth(id, conn, ok)
-		return ok
+		err := p.checkHealth(probeCtx, conn.config)
+		p.recordHealth(id, conn, err)
+		return err == nil
 	})
 }
 
@@ -118,12 +133,9 @@ func (p *Provider) Close() error {
 
 // checkHealth reads the label names of the last five minutes. Unlike /ready,
 // which a gateway often hides, it proves the credentials and the tenant.
-func (p *Provider) checkHealth(ctx context.Context, sourceID models.SourceID, conn models.LokiConnectionInfo) error {
+func (p *Provider) checkHealth(ctx context.Context, conn models.LokiConnectionInfo) error {
 	ctx, cancel := context.WithTimeout(ctx, models.SourceHealthTimeout)
 	defer cancel()
 	_, err := p.get(ctx, conn, "/loki/api/v1/labels", lokiParams{"since": {validationProbeWindow}}, metadataMaxBytes)
-	if err != nil && !errors.Is(err, context.Canceled) {
-		p.log.Warn("loki health check failed", "source_id", sourceID, "error", err)
-	}
 	return err
 }

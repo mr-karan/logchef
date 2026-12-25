@@ -15,11 +15,27 @@ func (p *Provider) CachedSourceConnectionStatus(sourceID models.SourceID) bool {
 	return p.health[sourceID]
 }
 
-func (p *Provider) recordHealth(sourceID models.SourceID, conn *cachedConnection, connected bool) {
+// recordHealth ignores results from removed or replaced connections, and warns
+// only when a connection goes down. SourceHealthCheck runs one probe at a time
+// per connection, so its log lines stay in order.
+func (p *Provider) recordHealth(sourceID models.SourceID, conn *cachedConnection, err error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.sources[sourceID] == conn && !p.closed {
-		p.health[sourceID] = connected
+	if p.sources[sourceID] != conn || p.closed {
+		p.mu.Unlock()
+		return
+	}
+	wasDown := conn.down
+	conn.down = err != nil
+	p.health[sourceID] = err == nil
+	p.mu.Unlock()
+
+	switch {
+	case err != nil && !wasDown:
+		p.log.Warn("victorialogs health check failed", "source_id", sourceID, "error", err)
+	case err != nil:
+		p.log.Debug("victorialogs health check still failing", "source_id", sourceID, "error", err)
+	case wasDown:
+		p.log.Info("victorialogs source healthy", "source_id", sourceID)
 	}
 }
 
@@ -93,9 +109,9 @@ func (p *Provider) checkCachedHealth(ctx context.Context, id models.SourceID, co
 		if !registered {
 			return false
 		}
-		ok := p.checkHealth(probeCtx, id, conn.config) == nil
-		p.recordHealth(id, conn, ok)
-		return ok
+		err := p.checkHealth(probeCtx, conn.config)
+		p.recordHealth(id, conn, err)
+		return err == nil
 	})
 }
 
