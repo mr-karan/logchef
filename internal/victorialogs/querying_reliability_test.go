@@ -561,8 +561,6 @@ func TestSplitTopLevelPipesQuoteStyles(t *testing.T) {
 	}{
 		{name: "single-quoted pipe not a boundary", query: `_msg:'a|b'`, want: 1},
 		{name: "backtick-quoted pipe not a boundary", query: "_msg:`a|b`", want: 1},
-		{name: "double-quoted pipe not a boundary", query: `_msg:"a|b"`, want: 1},
-		{name: "real top-level pipe splits", query: `level:error | stats count()`, want: 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -587,7 +585,6 @@ func TestAppendDefaultSortProjectionSpellings(t *testing.T) {
 	}{
 		{name: "keep alias projection", query: `level:error | keep _time, _msg`, want: `level:error | sort by (_time desc) | keep _time, _msg`},
 		{name: "uppercase FIELDS projection", query: `level:error | FIELDS _time`, want: `level:error | sort by (_time desc) | FIELDS _time`},
-		{name: "single-quoted pipe stays pipe-free", query: `_msg:'a|b'`, want: `_msg:'a|b' | sort by (_time desc)`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

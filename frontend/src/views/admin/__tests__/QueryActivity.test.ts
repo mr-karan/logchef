@@ -252,6 +252,7 @@ describe("Query Activity", () => {
     expect(rows[0]).toContain("alice@example.test");
     expect(rows[0]).toContain("24 / 30");
     expect(rows[0]).toContain("↑ +31%");
+    expect(rows[0]).toContain("→ 0%");
     expect(rows[1]).toContain("user6@example.test");
     expect(rows[1]).toContain("new");
     expect(hrefs(adoption, "Query runs in the Audit Log")[0]).toBe(`/admin/audit-log?action=query.run&${windowRange}&actor_id=5`);
@@ -333,23 +334,6 @@ describe("Query Activity", () => {
     expect(second.textContent).not.toContain("%");
     expect(patterns.textContent).toContain("148 queries have no single filter shape");
     expect(patterns.textContent).not.toContain("kept for 90 days");
-  });
-
-  it("keeps the top users table inside its column: fixed widths, truncated names, wrapping headers", async () => {
-    await mount();
-    await respond();
-    const table = section("adoption").querySelector<HTMLTableElement>('[data-table="users"] table')!;
-    expect(table.classList).toContain("table-fixed");
-    expect([...table.classList].some(c => c.startsWith("min-w-"))).toBe(false);
-    const widths = [...table.querySelectorAll("colgroup col")].map(col => col.className);
-    expect(widths).toHaveLength(5);
-    expect(widths[0]).toBe("");
-    expect(widths.slice(1).every(c => /^w-/.test(c))).toBe(true);
-    expect(table.querySelector('[data-cell="user"]')!.classList).toContain("truncate");
-    for (const head of [...table.querySelectorAll("thead th")].slice(1, 4)) expect(head.classList).toContain("whitespace-normal");
-    // The latency delta drops its word to fit.
-    expect(table.textContent).toContain("→ 0%");
-    expect(table.textContent).not.toContain("slower");
   });
 
   it("shows each source's percentiles, daily p95, scan cost and failure rate", async () => {

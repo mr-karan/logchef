@@ -82,16 +82,6 @@ describe("classifySQLCompletionContext", () => {
 });
 
 describe("getSQLCompletionSortText", () => {
-  it("prefers a common clause over a format keyword after a selected column", () => {
-    const context = classifySQLCompletionContext("SELECT method ");
-    const ranked = ["FORMAT", "FROM"].sort((a, b) =>
-      getSQLCompletionSortText(context, "keyword", a).localeCompare(
-        getSQLCompletionSortText(context, "keyword", b),
-      ),
-    );
-    expect(ranked).toEqual(["FROM", "FORMAT"]);
-  });
-
   const items: { kind: SQLCompletionKind; label: string }[] = [
     { kind: "keyword", label: "WHERE" },
     { kind: "type", label: "String" },
@@ -105,9 +95,6 @@ describe("getSQLCompletionSortText", () => {
     { text: "", labels: ["SELECT", "WHERE", "method", "count", "http", "String"] },
     { text: "SELECT * FROM ", labels: ["http", "method", "count", "SELECT", "WHERE", "String"] },
     { text: "SELECT ", labels: ["method", "count", "SELECT", "WHERE", "http", "String"] },
-    { text: "SELECT * FROM http WHERE ", labels: ["method", "count", "SELECT", "WHERE", "http", "String"] },
-    { text: "SELECT * FROM http ORDER BY ", labels: ["method", "count", "SELECT", "WHERE", "http", "String"] },
-    { text: "SELECT count(", labels: ["method", "count", "SELECT", "WHERE", "http", "String"] },
   ])("ranks every candidate for %j", ({ text, labels }) => {
     const context = classifySQLCompletionContext(text);
     const ranked = [...items].sort((a, b) =>

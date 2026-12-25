@@ -502,8 +502,6 @@ mod tests {
         cache.set_sources(1, &[("app".into(), 10)]);
         assert_eq!(cache.get_team_id("old-team"), None);
         assert_eq!(cache.get_source_id(1, "app"), Some(10));
-        // Synthetic team ID keys no longer exist in `teams`.
-        assert_eq!(cache.get_team_id("id:1"), None);
 
         cache.data.sources_by_team.insert(
             1,

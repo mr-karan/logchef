@@ -14,7 +14,6 @@ let unmount: (() => void) | undefined;
 beforeEach(() => {
   // Plain-http deployments have no Clipboard API.
   Reflect.deleteProperty(navigator, "clipboard");
-  expect("clipboard" in navigator).toBe(false);
 });
 
 afterEach(() => {

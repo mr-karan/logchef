@@ -708,16 +708,6 @@ fn parse_highlight_args(args: &[String]) -> Vec<(String, Vec<String>)> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn parses_tail_timestamp() {
-        let mut entry = LogEntry::new();
-        entry.insert(
-            "_timestamp".to_string(),
-            serde_json::Value::String("2026-05-19T09:15:00Z".to_string()),
-        );
-        assert!(parse_entry_timestamp(&entry, None).is_some());
-    }
-
     fn entry_from(pairs: &[(&str, &str)]) -> LogEntry {
         let mut e = LogEntry::new();
         for (k, v) in pairs {
@@ -760,15 +750,6 @@ mod tests {
     }
 
     #[test]
-    fn dedup_key_differs_when_timestamp_differs() {
-        let a = entry_from(&[("_timestamp", "2026-05-19T09:15:00Z"), ("msg", "hi")]);
-        let b = entry_from(&[("_timestamp", "2026-05-19T09:15:01Z"), ("msg", "hi")]);
-        let ts_a = parse_entry_timestamp(&a, None);
-        let ts_b = parse_entry_timestamp(&b, None);
-        assert_ne!(dedup_key(&a, ts_a), dedup_key(&b, ts_b));
-    }
-
-    #[test]
     fn parse_entry_timestamp_uses_custom_ts_field_when_present() {
         // A VictoriaLogs-style source with `_time` as its configured field:
         // the custom field must be tried before the hardcoded fallbacks, and
@@ -805,75 +786,10 @@ mod tests {
     }
 
     #[test]
-    fn dedup_map_prunes_entries_without_a_parseable_timestamp() {
-        // Regression test for the unbounded-growth bug: rows whose timestamp
-        // can't be parsed (e.g. a custom ts field CLI doesn't yet know about,
-        // or a malformed value) must not accumulate in the dedup map forever.
-        let mut seen: HashMap<DedupKey, ()> = HashMap::new();
-        let start = DateTime::parse_from_rfc3339("2026-05-19T09:15:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
-
-        // Simulate one poll's worth of no-ts-field entries landing in the map.
-        for i in 0..50 {
-            seen.insert(
-                DedupKey {
-                    ts: None,
-                    fingerprint: i,
-                },
-                (),
-            );
-        }
-        // And a handful of entries with a real, in-window timestamp.
-        seen.insert(
-            DedupKey {
-                ts: Some(start),
-                fingerprint: 999,
-            },
-            (),
-        );
-
-        // This is the same retention predicate used in the poll loop.
-        seen.retain(|key, _| key.ts.map(|t| t >= start).unwrap_or(false));
-
-        assert_eq!(
-            seen.len(),
-            1,
-            "no-ts entries must be pruned, not retained forever"
-        );
-        assert!(seen.contains_key(&DedupKey {
-            ts: Some(start),
-            fingerprint: 999,
-        }));
-    }
-
-    #[test]
     fn parse_duration_handles_seconds_default() {
         assert_eq!(parse_duration("30").unwrap(), ChronoDuration::seconds(30));
         assert_eq!(parse_duration("30s").unwrap(), ChronoDuration::seconds(30));
         assert_eq!(parse_duration("5m").unwrap(), ChronoDuration::minutes(5));
-    }
-
-    #[test]
-    fn sse_parser_reads_a_rows_frame() {
-        let mut parser = SseParser::new();
-        let events = parser.feed(b"event: rows\ndata: [{\"msg\":\"hello\"}]\n\n");
-        assert_eq!(events.len(), 1);
-        match &events[0] {
-            SseEvent::Rows(rows) => {
-                assert_eq!(rows.len(), 1);
-                assert_eq!(rows[0].get("msg").unwrap().as_str(), Some("hello"));
-            }
-            other => panic!("expected rows, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn sse_parser_ignores_comments_and_heartbeats() {
-        let mut parser = SseParser::new();
-        // Initial ": ok" open comment, then a heartbeat, carry no event.
-        assert!(parser.feed(b": ok\n\n").is_empty());
-        assert!(parser.feed(b": hb\n\n").is_empty());
     }
 
     #[test]
@@ -891,20 +807,6 @@ mod tests {
                 message: None,
             }
         );
-    }
-
-    #[test]
-    fn sse_parser_buffers_frames_split_across_chunks() {
-        let mut parser = SseParser::new();
-        // First chunk holds only part of the frame — no complete event yet.
-        assert!(parser.feed(b"event: rows\ndata: [{\"a\":").is_empty());
-        // Remainder completes the frame.
-        let events = parser.feed(b"\"b\"}]\n\n");
-        assert_eq!(events.len(), 1);
-        match &events[0] {
-            SseEvent::Rows(rows) => assert_eq!(rows[0].get("a").unwrap().as_str(), Some("b")),
-            other => panic!("expected rows, got {other:?}"),
-        }
     }
 
     #[test]

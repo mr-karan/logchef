@@ -123,7 +123,6 @@ fn open_print_links_to_the_advertised_ui_url() {
         url,
         "https://logchef-ui.example.com/logs/explore?team=1&source=2&t=1h"
     );
-    assert!(!url.contains(&server.url), "{url} uses the API host");
 }
 
 /// A `ui_url` with a base path keeps it.

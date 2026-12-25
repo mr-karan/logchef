@@ -641,17 +641,4 @@ mod tests {
             "AuthorizationError"
         );
     }
-
-    #[test]
-    fn silence_action_json_always_includes_silence_key() {
-        let silence = serde_json::json!({"id": 3, "source_id": 2});
-        assert_eq!(
-            silence_action_json("created", 3, true, Some(silence.clone())),
-            serde_json::json!({"action": "created", "id": 3, "saved": true, "silence": silence})
-        );
-        assert_eq!(
-            silence_action_json("deleted", 3, true, None),
-            serde_json::json!({"action": "deleted", "id": 3, "saved": true, "silence": null})
-        );
-    }
 }

@@ -151,6 +151,15 @@ func assertPostgresLinkKinds(t *testing.T, ctx context.Context, conn *pgx.Conn) 
 	}
 }
 
+func readMigration(t *testing.T, name string) string {
+	t.Helper()
+	body, err := os.ReadFile("migrations/" + name)
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return string(body)
+}
+
 // upMigrationsBefore lists the up migration files with a version below v, in
 // order.
 func upMigrationsBefore(t *testing.T, v int) []string {
