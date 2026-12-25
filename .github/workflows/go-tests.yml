@@ -320,7 +320,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          # The default key is the same for every workflow, and the first job to
+          # finish fills it. Hashing this file too gives lint its own cache.
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/go-tests.yml
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -334,12 +338,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
       - name: Install sqlc
-        run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+        run: |
+          curl -fsSL -o /tmp/sqlc.tar.gz https://github.com/sqlc-dev/sqlc/releases/download/v1.31.1/sqlc_1.31.1_linux_amd64.tar.gz
+          echo "497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354  /tmp/sqlc.tar.gz" | sha256sum --check
+          sudo tar -xzf /tmp/sqlc.tar.gz -C /usr/local/bin sqlc
       - name: Verify generated code is in sync
         run: |
           sqlc generate
