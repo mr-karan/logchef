@@ -14,7 +14,7 @@ import (
 // that its down file drops only the OAuth tables, and that it re-applies. The
 // device table is dropped again by 000010, so the full chain ends with four.
 func TestOAuthMigrationUpDown(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	opener(dsn)(t)
 
 	ctx := context.Background()
@@ -46,7 +46,7 @@ func TestOAuthMigrationUpDown(t *testing.T) {
 // TestDropDeviceAuthorizationsMigration checks that 000010 removes the device
 // table and its index, and that its down file restores both.
 func TestDropDeviceAuthorizationsMigration(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	opener(dsn)(t)
 
 	ctx := context.Background()

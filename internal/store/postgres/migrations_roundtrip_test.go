@@ -19,7 +19,7 @@ import (
 // version on the way up, and the second climb must end at the first one's
 // schema. The store has no down runner; this runs the files directly.
 func TestMigrationsRoundTrip(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
