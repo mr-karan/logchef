@@ -371,6 +371,66 @@ describe("DashboardView tabs", () => {
     expect(cell?.style.gridRow).toBe("1 / span 8");
   });
 
+  it("auto-refresh skips a hidden browser tab, catches up once on return, and lets a running refresh finish", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const show = (visible: boolean) => {
+      hidden.mockReturnValue(!visible);
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    const pass = async (ms: number) => {
+      vi.advanceTimersByTime(ms);
+      await settle();
+    };
+    try {
+      await open("/dashboards/1");
+      const store = useDashboardsStore();
+      store.setRefreshInterval(60_000);
+      await settle();
+      await pass(60_000);
+      expect(tabs.queries).toHaveLength(2);
+
+      // A glance away that is shorter than the interval sends nothing.
+      show(false);
+      await pass(30_000);
+      show(true);
+      await settle();
+      expect(tabs.queries).toHaveLength(2);
+
+      show(false);
+      for (let i = 0; i < 10; i++) await pass(60_000);
+      expect(tabs.queries).toHaveLength(2);
+      show(true);
+      await settle();
+      expect(tabs.queries).toHaveLength(3);
+      // The next tick is a full interval after the catch-up, not on the old schedule.
+      await pass(59_000);
+      expect(tabs.queries).toHaveLength(3);
+
+      const signals: AbortSignal[] = [];
+      const finish: Array<() => void> = [];
+      api.post.mockImplementation((_url: string, _body: unknown, config: { signal: AbortSignal }) => new Promise((resolve) => {
+        signals.push(config.signal);
+        finish.push(() => resolve({ status: "success", data: { data: [], columns: [] } }));
+      }));
+      await pass(1_000);
+      await pass(60_000);
+      expect(signals.map((signal) => signal.aborted)).toEqual([false]);
+
+      // A manual refresh still restarts it.
+      void store.refreshAllPanels();
+      await settle();
+      expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+      finish.forEach((done) => done());
+      await settle();
+      await pass(60_000);
+      expect(signals).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+      hidden.mockRestore();
+    }
+  });
+
   it("puts the first tab in the URL when it names none or names a tab that is gone", async () => {
     await open("/dashboards/1");
     expect(shownTab()).toBe("today");
