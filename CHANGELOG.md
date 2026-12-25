@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--limit`.
 - The CLI accepts gzip responses, so query results and `sql --stream` rows use
   less bandwidth. CSV export downloads and live tail stay uncompressed.
+- Pressing Run in the Explorer sends one request for a LogchefQL query, not a
+  syntax check and then the query. Failed LogchefQL queries show their error
+  without the "LogchefQL query error:" prefix.
+- A LogchefQL query with a syntax error sent to the query API no longer writes a
+  `query.run` audit event or counts as a failed query. This also applies to the
+  CLI and API tokens. Every other failed query is still recorded.
 - MCP tools and AI query generation send JSON without indentation, so models
   read fewer tokens and Ask Chef fits more field values in one tool result.
 

@@ -8,7 +8,6 @@ import { WindowedHTTPError, type LogRow } from "@/api/windowed";
 import { useVariables } from "@/composables/useVariables";
 import { getNativeQueryLanguageForSource } from "@/lib/queryMetadata";
 import { generateDefaultSql } from "@/services/SqlManager";
-import { prepareLogchefQLTemplate } from "@/utils/logchefql/template";
 import { isAggregation } from "@/utils/logchefql/aggregation";
 import { toRfc3339, type ResolvedWindow, type TimeWindow } from "@/utils/timeWindow";
 import { useExploreStore, type RunQuery } from "./explore";
@@ -18,7 +17,7 @@ import { createWindowedSession, type WindowedSession, type Paging } from "./expl
 import { useSourcesStore } from "./sources";
 import { useTeamsStore } from "./teams";
 
-type RunStatus = "validating" | "running" | "succeeded" | "stopped" | "failed";
+type RunStatus = "running" | "succeeded" | "stopped" | "failed";
 
 export interface Results {
   rows: LogRow[];
@@ -128,7 +127,7 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
 
   const current = computed(() => here.value.current);
   const shown = computed(() => here.value.shown);
-  const isRunning = computed(() => current.value?.status === "validating" || current.value?.status === "running");
+  const isRunning = computed(() => current.value?.status === "running");
   // A windowed search shows its rows while it pages, so its overlay ends with the first page.
   const showsLoading = computed(() => isRunning.value && current.value !== shown.value);
   const isHistogramEligible = computed(() => histogramEligible(sources.currentSourceDetails, shown.value?.query.mode ?? explore.activeMode, !!shown.value?.results?.aggregation));
@@ -144,7 +143,7 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
   }
 
   /** Runs `asked` over the editor's window, limit and variables. Null when the source cannot run. */
-  function run(asked: RunQuery, { validate = false, onShown }: { validate?: boolean; onShown?: Execution["onShown"] } = {}): Execution | null {
+  function run(asked: RunQuery, { onShown }: { onShown?: Execution["onShown"] } = {}): Execution | null {
     const teamId = useTeamsStore().currentTeamId;
     const source = sources.currentSourceDetails;
     if (!teamId || !source?.is_connected || source.id !== explore.sourceId) return null;
@@ -165,7 +164,7 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
       streamFilters: explore.streamFilters,
       controller: new AbortController(),
       onShown,
-      status: validate && asked.mode === "logchefql" && asked.text.trim() ? "validating" : "running",
+      status: "running",
       error: null,
       results: null,
       search: null,
@@ -182,14 +181,14 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
     return query && run(query);
   }
 
-  /** Stops the running query or a Run still validating, and windowed paging and counting. */
+  /** Stops the running query, and windowed paging and counting. */
   function stop() {
     if (isRunning.value) halt(here.value.current);
     else (shown.value ?? current.value)?.search?.stop();
   }
 
   function halt(execution: Execution | null) {
-    if (execution?.status !== "validating" && execution?.status !== "running") return;
+    if (execution?.status !== "running") return;
     // Set first, so the run's own late completion changes nothing.
     execution.status = "stopped";
     execution.controller.abort();
@@ -198,12 +197,6 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
 
   async function execute(execution: Execution) {
     try {
-      if (execution.status === "validating") {
-        const invalid = await validationError(execution);
-        if (execution.status !== "validating") return;
-        if (invalid) return finish(execution, "failed", invalid);
-        execution.status = "running";
-      }
       // Windowed search pages log rows, and it rejects an aggregation outright.
       const optimizer = getVictoriaLogsOptimizer(execution.source);
       const aggregates = execution.query.mode === "logchefql" && isAggregation(execution.query.text);
@@ -220,28 +213,15 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
       publish(execution, found);
       finish(execution, "succeeded");
     } catch (err) {
-      const message = getErrorMessage(err);
-      finish(execution, "failed", execution.query.mode === "logchefql" ? `LogchefQL query error: ${message}` : message);
+      finish(execution, "failed", getErrorMessage(err));
     }
   }
 
   function finish(execution: Execution, status: "succeeded" | "failed", error: string | null = null) {
-    if (execution.status !== "validating" && execution.status !== "running") return;
+    if (execution.status !== "running") return;
     execution.status = status;
     execution.error = error;
     if (status === "failed" && !execution.results) execution.search?.stop();
-  }
-
-  async function validationError({ teamId, source, query }: Execution): Promise<string | null> {
-    try {
-      const response = await logchefqlApi.validate(teamId, source.id, prepareLogchefQLTemplate(query.text));
-      const valid = response.status !== "success" || response.data?.valid !== false;
-      return valid ? null : response.data?.error?.message || "Invalid LogchefQL syntax";
-    } catch (err) {
-      // The query request reports validation failures when this check is unavailable.
-      console.warn("LogchefQL validation API error:", err);
-      return null;
-    }
   }
 
   // Each page shows as it arrives. An error after rows shows in the search panel.
@@ -267,7 +247,10 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
         ? { sql: query.text }
         : { sql: "", compilation: { conditions: [], fieldsUsed } })),
     });
-    if (await search.start()) finish(execution, search.error ? "failed" : "succeeded", execution.results ? null : search.error);
+    if (!await search.start()) return;
+    finish(execution, search.error ? "failed" : "succeeded", execution.results ? null : search.error);
+    // A search refused before it had windows has nothing to page or retry.
+    if (search.error && search.coverage.length === 0) execution.search = null;
   }
 
   /** Pages the windowed search on screen. Its run is current and running until the page ends. */

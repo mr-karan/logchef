@@ -137,6 +137,8 @@ call that reads logs. The target is the source, with `team_id`, `source_id`
 and the source name as `target_label`. A failed query has `outcome`
 `failure` and a `reason` of `invalid_query`, `timeout`, `cancelled`,
 `rejected` (a concurrency limit), `upstream_error` or `internal_error`.
+The HTTP query routes record nothing for LogchefQL with a syntax error,
+because no query runs.
 
 | `detail` key | Meaning |
 |--------------|---------|
