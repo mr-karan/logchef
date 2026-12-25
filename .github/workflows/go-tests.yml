@@ -103,7 +103,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable
+      LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable&synchronous_commit=off
     steps:
       - uses: actions/checkout@v7
       - *setup-go-for-tests
@@ -306,7 +306,7 @@ jobs:
         run: go test -race ./internal/clickhouse ./internal/datasource ./internal/logchefql ./internal/advisor ./internal/core ./internal/template -count=1
       - name: Alert conditions against ClickHouse
         env:
-          LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable
+          LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable&synchronous_commit=off
         run: >-
           go test -race ./internal/alerts -count=1 -v
           -run '^(TestLogchefQLConditionClickHouse|TestManagerEvaluatesNumericTypesClickHouse|TestManagerStopCancelsClickHouseQuery|TestGroupedRuleClickHouse|TestLiveEvaluationCancellationHistory)$'
