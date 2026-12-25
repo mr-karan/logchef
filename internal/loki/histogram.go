@@ -103,10 +103,19 @@ func (p *Provider) Histogram(ctx context.Context, source *models.Source, req dat
 	}
 	h := histogramRun{p: p, conn: conn, plan: planHistogram(start, end, spec.widthMs)}
 
-	totals, err := h.count(ctx, spec.query, "")
-	if err != nil {
+	totalSeries := make([][]histogramSeries, len(h.plan))
+	requests := h.countRequests(spec.query, "", totalSeries)
+	var groups []string
+	if spec.groupBy != "" {
+		requests = append(requests, func(ctx context.Context) (err error) {
+			groups, err = h.topGroups(ctx, spec.query, spec.groupBy, start, end)
+			return err
+		})
+	}
+	if err := runTogether(ctx, requests); err != nil {
 		return nil, err
 	}
+	totals := h.mergeCounts(totalSeries, "")
 	result := &datasource.HistogramResult{Granularity: spec.window, Data: []datasource.HistogramBucket{}}
 	if spec.groupBy == "" {
 		for _, bucket := range sortedBuckets(totals) {
@@ -115,18 +124,15 @@ func (p *Provider) Histogram(ctx context.Context, source *models.Source, req dat
 		return result, nil
 	}
 
-	groups, err := h.topGroups(ctx, spec.query, spec.groupBy, start, end)
-	if err != nil {
-		return nil, err
-	}
 	if len(groups) == 0 {
 		return result, nil
 	}
-	counts, err := h.count(ctx, spec.query+"\n| "+spec.groupBy+`=~`+strconv.Quote(groupRegex(groups)), spec.groupBy)
-	if err != nil {
+	groupSeries := make([][]histogramSeries, len(h.plan))
+	groupQuery := spec.query + "\n| " + spec.groupBy + `=~` + strconv.Quote(groupRegex(groups))
+	if err := runTogether(ctx, h.countRequests(groupQuery, spec.groupBy, groupSeries)); err != nil {
 		return nil, err
 	}
-	data, other := groupedBuckets(totals, counts, groups)
+	data, other := groupedBuckets(totals, h.mergeCounts(groupSeries, spec.groupBy), groups)
 	result.Data = data
 	if other {
 		result.Notice = fmt.Sprintf("Showing top %d series by %q; the rest are aggregated into an \"Other\" bucket.", histogramGroupLimit, spec.groupBy)
@@ -252,23 +258,29 @@ type histogramRun struct {
 	plan []histogramQuery
 }
 
-// count runs the plan for one log query, grouped by the label groupBy when
-// it is set.
-func (h histogramRun) count(ctx context.Context, logQuery, groupBy string) (bucketCounts, error) {
-	counts := bucketCounts{}
-	for _, q := range h.plan {
+// countRequests returns the plan's requests for one log query, grouped by the
+// label groupBy when it is set. Request i stores its series in series[i].
+func (h histogramRun) countRequests(logQuery, groupBy string, series [][]histogramSeries) []lokiRequest {
+	requests := make([]lokiRequest, len(h.plan))
+	for i, q := range h.plan {
 		expr := countExpr(logQuery, groupBy, q.width)
-		var series []histogramSeries
-		var err error
-		if q.instant {
-			series, err = h.instant(ctx, expr, q.at)
-		} else {
-			series, err = h.rangeQuery(ctx, expr, q.start, q.end, q.width)
+		requests[i] = func(ctx context.Context) (err error) {
+			if q.instant {
+				series[i], err = h.instant(ctx, expr, q.at)
+			} else {
+				series[i], err = h.rangeQuery(ctx, expr, q.start, q.end, q.width)
+			}
+			return err
 		}
-		if err != nil {
-			return nil, err
-		}
-		for _, s := range series {
+	}
+	return requests
+}
+
+// mergeCounts adds up the series that countRequests stored.
+func (h histogramRun) mergeCounts(series [][]histogramSeries, groupBy string) bucketCounts {
+	counts := bucketCounts{}
+	for i, q := range h.plan {
+		for _, s := range series[i] {
 			group := ""
 			if groupBy != "" {
 				group = s.Metric[groupBy]
@@ -282,7 +294,7 @@ func (h histogramRun) count(ctx context.Context, logQuery, groupBy string) (buck
 			}
 		}
 	}
-	return counts, nil
+	return counts
 }
 
 // topGroups returns the values of groupBy with the most entries in

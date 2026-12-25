@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -167,6 +168,79 @@ func testSource(t *testing.T, conn models.LokiConnectionInfo) *models.Source {
 		t.Fatal(err)
 	}
 	return source
+}
+
+// slowLoki answers each request after a delay on the test's fake clock, so
+// the elapsed time of a call is its number of requests in series.
+type slowLoki struct {
+	delay func(url.Values) time.Duration
+	// fail returns the status and message of a failed request, or 0.
+	fail func(url.Values) (int, string)
+
+	mu                    sync.Mutex
+	sent, cancelled       int
+	inFlight, maxInFlight int
+}
+
+func (l *slowLoki) provider() *Provider {
+	p := testProvider()
+	p.client.Transport = l
+	return p
+}
+
+func (l *slowLoki) RoundTrip(r *http.Request) (*http.Response, error) {
+	q := r.URL.Query()
+	l.mu.Lock()
+	l.sent++
+	l.inFlight++
+	l.maxInFlight = max(l.maxInFlight, l.inFlight)
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		l.inFlight--
+		l.mu.Unlock()
+	}()
+	delay := time.Second
+	if l.delay != nil {
+		delay = l.delay(q)
+	}
+	select {
+	case <-time.After(delay):
+	case <-r.Context().Done():
+		l.mu.Lock()
+		l.cancelled++
+		l.mu.Unlock()
+		return nil, r.Context().Err()
+	}
+	w := httptest.NewRecorder()
+	if l.fail != nil {
+		if status, message := l.fail(q); status != 0 {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, message)
+			return w.Result(), nil
+		}
+	}
+	metric := map[string]string{}
+	if strings.Contains(q.Get("query"), "by (app)") {
+		metric["app"] = "api"
+	}
+	sample := func(nanos string) [2]any {
+		ns, _ := strconv.ParseInt(nanos, 10, 64)
+		return [2]any{float64(ns) / 1e9, "2"}
+	}
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/series"):
+		_, _ = w.Write([]byte(`{"data":[{"app":"api"}]}`))
+	case strings.HasSuffix(r.URL.Path, "/query"):
+		writeResult(w, "vector", []any{map[string]any{"metric": metric, "value": sample(q.Get("time"))}})
+	case q.Get("direction") != "":
+		start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
+		writeStreams(w, []fakeEntry{{ts: start, labels: map[string]string{"app": "api"}, line: q.Get("direction")}})
+	default:
+		writeResult(w, "matrix", []any{map[string]any{"metric": metric, "values": []any{sample(q.Get("start")), sample(q.Get("end"))}}})
+	}
+	return w.Result(), nil
 }
 
 func timeRange(from time.Time, d time.Duration) (start, end *time.Time) {

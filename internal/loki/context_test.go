@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mr-karan/logchef/internal/datasource"
@@ -39,6 +40,28 @@ func TestExactSelector(t *testing.T) {
 	if want := `{app="say \"hi\"", pod="a", extra="", zone=""}`; got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
+}
+
+func TestLogContextReadsBothSidesTogether(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		loki := &slowLoki{}
+		began := time.Now()
+		resp, err := loki.provider().GetLogContext(t.Context(), testSource(t, models.LokiConnectionInfo{BaseURL: "http://loki"}), datasource.LogContextRequest{
+			TargetTimestamp: 1_000_000, StreamLabels: map[string]string{"app": "api"}, BeforeLimit: 5, AfterLimit: 5,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(began); loki.sent != 3 || elapsed != 2*time.Second {
+			t.Errorf("%d requests in %v, want 3 in 2s", loki.sent, elapsed)
+		}
+		if len(resp.BeforeLogs) != 1 || resp.BeforeLogs[0]["_msg"] != "backward" || len(resp.AfterLogs) != 1 || resp.AfterLogs[0]["_msg"] != "forward" {
+			t.Errorf("before %v, after %v", resp.BeforeLogs, resp.AfterLogs)
+		}
+		if want := (models.QueryStats{ExecutionTimeMs: 4, RowsRead: 14, BytesRead: 140, RowsReturned: 2}); resp.Stats != want {
+			t.Errorf("stats %+v, want %+v", resp.Stats, want)
+		}
+	})
 }
 
 func TestIntegrationLogContext(t *testing.T) {

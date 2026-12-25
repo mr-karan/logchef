@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   less bandwidth. CSV export downloads and live tail stay uncompressed.
 - MCP tools and AI query generation send JSON without indentation, so models
   read fewer tokens and Ask Chef fits more field values in one tool result.
+- Histograms and row context on Loki sources send their independent requests at
+  the same time, at most 4 per chart. Grouped charts gain the most. A Loki with
+  low query limits may reject requests as too busy more often.
 
 ## [2.9.0] - 2026-12-17
 

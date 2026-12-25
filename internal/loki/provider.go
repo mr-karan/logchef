@@ -25,6 +25,9 @@ const (
 	dialTimeout           = 5 * time.Second
 	responseHeaderTimeout = 30 * time.Second
 	maxRedirects          = 3
+	// maxParallelRequests is the most requests one chart sends at once: a
+	// histogram plan has at most three, and the top groups run beside it.
+	maxParallelRequests = 4
 	// validationProbeWindow is how far back the validation probes read.
 	validationProbeWindow = "5m"
 )
@@ -57,6 +60,7 @@ func NewProvider(log *slog.Logger) *Provider {
 		KeepAlive: 30 * time.Second,
 	}).DialContext
 	transport.ResponseHeaderTimeout = responseHeaderTimeout
+	transport.MaxIdleConnsPerHost = maxParallelRequests
 
 	healthCtx, cancelHealth := context.WithCancel(context.Background())
 	return &Provider{

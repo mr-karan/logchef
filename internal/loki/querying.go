@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -83,6 +84,34 @@ func (p *Provider) get(ctx context.Context, conn models.LokiConnectionInfo, path
 		return nil, errBodyTooLarge
 	}
 	return body, nil
+}
+
+type lokiRequest func(ctx context.Context) error
+
+// runTogether runs the requests at the same time and returns the error that
+// running them in order would return. A failure cancels only the requests
+// after it, because an earlier one may still fail and its error comes first.
+func runTogether(ctx context.Context, requests []lokiRequest) error {
+	errs := make([]error, len(requests))
+	var wg sync.WaitGroup
+	for i, request := range requests {
+		requestCtx := ctx
+		next, cancel := context.WithCancel(ctx)
+		defer cancel()
+		ctx = next
+		wg.Go(func() {
+			if errs[i] = request(requestCtx); errs[i] != nil {
+				cancel()
+			}
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // statusError maps a Loki status to the error the routes answer with.

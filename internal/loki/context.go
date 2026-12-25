@@ -58,16 +58,25 @@ func (p *Provider) GetLogContext(ctx context.Context, source *models.Source, req
 	if req.ExcludeBoundary {
 		beforeEnd = target.UnixNano()
 	}
-	var stats models.QueryStats
-	before, err := p.contextEntries(ctx, conn, rangeRequest{query: query, start: from, step: step}, beforeEnd, req.BeforeOffset, req.BeforeLimit, &stats)
+	var before, after []logEntry
+	var stats, afterStats models.QueryStats
+	err = runTogether(ctx, []lokiRequest{
+		func(ctx context.Context) (err error) {
+			before, err = p.contextEntries(ctx, conn, rangeRequest{query: query, start: from, step: step}, beforeEnd, req.BeforeOffset, req.BeforeLimit, &stats)
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			after, err = p.contextEntries(ctx, conn, rangeRequest{query: query, start: target.Add(time.Nanosecond), step: step, forward: true}, to.UnixNano()+1, req.AfterOffset, req.AfterLimit, &afterStats)
+			return err
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
 	slices.Reverse(before)
-	after, err := p.contextEntries(ctx, conn, rangeRequest{query: query, start: target.Add(time.Nanosecond), step: step, forward: true}, to.UnixNano()+1, req.AfterOffset, req.AfterLimit, &stats)
-	if err != nil {
-		return nil, err
-	}
+	stats.ExecutionTimeMs += afterStats.ExecutionTimeMs
+	stats.RowsRead += afterStats.RowsRead
+	stats.BytesRead += afterStats.BytesRead
 
 	resp := &models.LogContextResponse{
 		TargetTimestamp: target.UnixMilli(),
