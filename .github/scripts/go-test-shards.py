@@ -33,7 +33,7 @@ def shard_packages(shard):
 BACKENDS = {
     "clickhouse": r"LOGCHEF_TEST_CLICKHOUSE_ADDR",
     "loki": r"LOGCHEF_TEST_LOKI_URL",
-    "postgres": r"LOGCHEF_TEST_POSTGRES_DSN|postgrestest\.DSN\(",
+    "postgres": r"LOGCHEF_TEST_POSTGRES_DSN|postgrestest\.",
     "victorialogs": r"LOGCHEF_TEST_VICTORIALOGS_URL",
 }
 
