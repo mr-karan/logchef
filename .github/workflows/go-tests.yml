@@ -36,6 +36,8 @@ env:
   # checkptr is off inside the pure-Go SQLite driver: it slows -race runs and
   # checks none of our code. Every job uses the same flags, so they share builds.
   RACE_GCFLAGS: modernc.org/...=-d=checkptr=0
+  # The lint job runs vet, and debug symbols only slow the linking of each test binary.
+  GOFLAGS: "-vet=off '-ldflags=-s -w'"
 
 jobs:
   go-build-cache:
@@ -137,7 +139,7 @@ jobs:
           [[ -n "$package_list" ]]
           mapfile -t packages <<< "$package_list"
           printf 'Testing %s\n' "${packages[@]}"
-          go test -p 2 -parallel 2 -count=1 -race -gcflags="$RACE_GCFLAGS" -timeout 20m "${packages[@]}"
+          go test -p 4 -parallel 2 -count=1 -race -gcflags="$RACE_GCFLAGS" -timeout 20m "${packages[@]}"
       - name: Run the tests that open Postgres
         if: matrix.shard == 'postgres'
         env:
@@ -146,7 +148,7 @@ jobs:
           args=$(python3 .github/scripts/go-test-shards.py backend "$BACKEND")
           mapfile -t args <<< "$args"
           printf '%s\n' "${args[@]}"
-          go test -p 2 -parallel 2 -count=1 -race -gcflags="$RACE_GCFLAGS" -timeout 20m "${args[@]}"
+          go test -p 4 -parallel 2 -count=1 -race -gcflags="$RACE_GCFLAGS" -timeout 20m "${args[@]}"
 
   # Dedicated job for the VictoriaLogs provider integration tests. Kept separate
   # from the main `test` job so VL image/startup flakiness can never slow or
