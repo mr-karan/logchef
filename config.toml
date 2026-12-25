@@ -217,6 +217,7 @@ poll_interval = "2s"
 [alerts]
 # Alert rules this replica evaluates at once. Each rule is a job with its own
 # frequency (at least 10 seconds), so any replica with jobs enabled may run it.
+# Rules slower than 2 seconds have as many slots of their own.
 max_concurrent_evaluations = 4
 
 [tail]

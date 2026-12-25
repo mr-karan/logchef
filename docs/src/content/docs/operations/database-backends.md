@@ -82,7 +82,8 @@ commit alert state or history.
 
 Set `[jobs] enabled = false` (`LOGCHEF_JOBS__ENABLED=false`) on a replica that
 should serve HTTP only. `[alerts] max_concurrent_evaluations` (default `4`)
-bounds the rules one replica evaluates at once.
+bounds the rules one replica evaluates at once; rules that take longer than 2
+seconds have as many slots of their own.
 
 An evaluation sends nothing itself. It writes its notifications as delivery
 rows in the same transaction as the rule's state, and the `notify.deliver` job

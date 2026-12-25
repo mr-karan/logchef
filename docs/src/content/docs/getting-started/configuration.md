@@ -769,6 +769,11 @@ poll_interval = "2s"  # how often the replica looks for due jobs
 max_concurrent_evaluations = 4  # alert rules this replica evaluates at once
 ```
 
+A rule whose evaluation takes longer than 2 seconds uses a second set of
+`max_concurrent_evaluations` slots, and starts there from its next run until it
+is quick again. Slow rules then wait only for each other. With the default, a
+replica runs at most 4 quick and 4 slow evaluations at once.
+
 These are static settings: they live in `config.toml` or `LOGCHEF_` variables,
 not in the Admin Settings UI.
 

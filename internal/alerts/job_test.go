@@ -63,7 +63,7 @@ func upsertEvaluationJob(t *testing.T, s store.Store, alert *models.Alert) {
 
 func claimEvaluation(t *testing.T, s store.Store, owner string, lease time.Duration) jobs.Job {
 	t.Helper()
-	claimed, err := s.ClaimJobs(context.Background(), string(EvaluateKind), owner, lease, 1)
+	claimed, err := s.ClaimJobs(context.Background(), string(EvaluateKind), owner, lease, 1, 0)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claim by %s = %v, %v; want one job", owner, claimed, err)
 	}

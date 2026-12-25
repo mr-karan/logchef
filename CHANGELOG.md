@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failures are logged at debug level.
 - The CLI accepts gzip responses, so query results and `sql --stream` rows use
   less bandwidth. CSV export downloads and live tail stay uncompressed.
+- Slow alert rules no longer delay the others. A rule whose evaluation takes
+  longer than 2 seconds runs in slots of its own, as many as
+  `[alerts] max_concurrent_evaluations`, so a replica can run up to twice that
+  many evaluations at once while rules are slow.
 
 ## [2.9.0] - 2026-12-17
 

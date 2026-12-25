@@ -112,7 +112,7 @@ func waitUntil(t *testing.T, cond func() bool) {
 // that ends after lease, and returns the claim the handler receives.
 func (e *reportEnv) claimJob(ctx context.Context, id models.ReportID, at time.Time, lease time.Duration) jobs.Job {
 	e.t.Helper()
-	claimed, err := e.db.ClaimJobs(ctx, string(reports.JobKind), "replica", lease, 1)
+	claimed, err := e.db.ClaimJobs(ctx, string(reports.JobKind), "replica", lease, 1, 0)
 	if err != nil || len(claimed) != 1 || claimed[0].Key != strconv.FormatInt(int64(id), 10) {
 		e.t.Fatalf("ClaimJobs = %v, %v", claimed, err)
 	}

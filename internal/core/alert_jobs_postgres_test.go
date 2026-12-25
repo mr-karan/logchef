@@ -39,7 +39,7 @@ func TestAlertEditWaitsForEvaluationCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := db.ClaimJobs(ctx, string(alerts.EvaluateKind), "replica-a", time.Minute, 1)
+	claimed, err := db.ClaimJobs(ctx, string(alerts.EvaluateKind), "replica-a", time.Minute, 1, 0)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claim = %v, %v", claimed, err)
 	}

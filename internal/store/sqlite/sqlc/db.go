@@ -60,6 +60,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.claimReportStmt, err = db.PrepareContext(ctx, claimReport); err != nil {
 		return nil, fmt.Errorf("error preparing query ClaimReport: %w", err)
 	}
+	if q.claimSlowJobsStmt, err = db.PrepareContext(ctx, claimSlowJobs); err != nil {
+		return nil, fmt.Errorf("error preparing query ClaimSlowJobs: %w", err)
+	}
 	if q.clearOAuthGrantWritesForUserStmt, err = db.PrepareContext(ctx, clearOAuthGrantWritesForUser); err != nil {
 		return nil, fmt.Errorf("error preparing query ClearOAuthGrantWritesForUser: %w", err)
 	}
@@ -957,6 +960,11 @@ func (q *Queries) Close() error {
 	if q.claimReportStmt != nil {
 		if cerr := q.claimReportStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing claimReportStmt: %w", cerr)
+		}
+	}
+	if q.claimSlowJobsStmt != nil {
+		if cerr := q.claimSlowJobsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing claimSlowJobsStmt: %w", cerr)
 		}
 	}
 	if q.clearOAuthGrantWritesForUserStmt != nil {
@@ -2400,6 +2408,7 @@ type Queries struct {
 	claimJobsStmt                            *sql.Stmt
 	claimOAuthAuthRequestDecisionStmt        *sql.Stmt
 	claimReportStmt                          *sql.Stmt
+	claimSlowJobsStmt                        *sql.Stmt
 	clearOAuthGrantWritesForUserStmt         *sql.Stmt
 	clearSavedViewScopeDefaultStmt           *sql.Stmt
 	completeExportJobStmt                    *sql.Stmt
@@ -2696,6 +2705,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		claimJobsStmt:                            q.claimJobsStmt,
 		claimOAuthAuthRequestDecisionStmt:        q.claimOAuthAuthRequestDecisionStmt,
 		claimReportStmt:                          q.claimReportStmt,
+		claimSlowJobsStmt:                        q.claimSlowJobsStmt,
 		clearOAuthGrantWritesForUserStmt:         q.clearOAuthGrantWritesForUserStmt,
 		clearSavedViewScopeDefaultStmt:           q.clearSavedViewScopeDefaultStmt,
 		completeExportJobStmt:                    q.completeExportJobStmt,

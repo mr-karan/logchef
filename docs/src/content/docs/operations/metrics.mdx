@@ -202,7 +202,7 @@ notification drain), `report` or `schema_advisor.refresh`.
 
 | Metric | Description | Type | Labels |
 |--------|-------------|------|--------|
-| `logchef_jobs_runs_total` | Claimed job runs by `result`: `ok`, `error` (the handler failed, or the runner could not record the run), `skipped` (the tick was older than its grace period), `lost` (another replica took the job over before this run finished) or `deferred` (the search for the due tick hit its cap, so the run waits for the next poll) | Counter | `kind`, `result` |
+| `logchef_jobs_runs_total` | Claimed job runs by `result`: `ok`, `error` (the handler failed, or the runner could not record the run), `skipped` (the tick was older than its grace period), `lost` (another replica took the job over before this run finished) or `deferred` (the tick stays due and runs later: the search for it hit its cap, or a slow alert rule was stopped after 2 seconds to start over in the slots for slow rules) | Counter | `kind`, `result` |
 | `logchef_jobs_run_duration_seconds` | How long each handler ran | Histogram | `kind` |
 | `logchef_jobs_schedule_lag_seconds` | Time from a job's due time to its claim | Histogram | `kind` |
 

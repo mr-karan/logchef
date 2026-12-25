@@ -249,8 +249,9 @@ WHERE id IN (
       AND j.kind = ?3
       AND j.next_run_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       AND (j.lease_expires_at IS NULL OR j.lease_expires_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      AND (j.last_finished_at >= strftime('%Y-%m-%dT%H:%M:%fZ', j.last_started_at, CAST(?4 AS TEXT))) IS NOT TRUE
     ORDER BY j.next_run_at
-    LIMIT ?4
+    LIMIT ?5
 )
 RETURNING id, kind, "key", schedule_kind, schedule_expr, timezone, misfire, grace_seconds, enabled, next_run_at, lease_owner, lease_token, lease_expires_at, last_started_at, last_finished_at, last_status, last_error, created_at, updated_at
 `
@@ -259,16 +260,20 @@ type ClaimJobsParams struct {
 	Owner         sql.NullString `json:"owner"`
 	LeaseModifier string         `json:"lease_modifier"`
 	Kind          string         `json:"kind"`
+	SlowAfter     sql.NullString `json:"slow_after"`
 	MaxJobs       int64          `json:"max_jobs"`
 }
 
 // SQLite has one writer, so this statement needs no row locks.
 // last_started_at is the database clock at the claim.
+// A job whose last run took at least slow_after is left to ClaimSlowJobs; a NULL
+// slow_after claims every job.
 func (q *Queries) ClaimJobs(ctx context.Context, arg ClaimJobsParams) ([]Job, error) {
 	rows, err := q.query(ctx, q.claimJobsStmt, claimJobs,
 		arg.Owner,
 		arg.LeaseModifier,
 		arg.Kind,
+		arg.SlowAfter,
 		arg.MaxJobs,
 	)
 	if err != nil {
@@ -383,6 +388,88 @@ func (q *Queries) ClaimReport(ctx context.Context, arg ClaimReportParams) (int64
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const claimSlowJobs = `-- name: ClaimSlowJobs :many
+UPDATE jobs
+SET lease_owner = ?1,
+    lease_token = lease_token + 1,
+    lease_expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', CAST(?2 AS TEXT)),
+    last_started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE id IN (
+    SELECT j.id FROM jobs j
+    WHERE j.enabled = 1
+      AND j.kind = ?3
+      AND j.next_run_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      AND (j.lease_expires_at IS NULL OR j.lease_expires_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      AND j.last_finished_at >= strftime('%Y-%m-%dT%H:%M:%fZ', j.last_started_at, CAST(?4 AS TEXT))
+    ORDER BY julianday(j.next_run_at) + 60 * (julianday(j.last_finished_at) - julianday(j.last_started_at))
+        + CASE j.last_status WHEN 'lost' THEN 1 ELSE 0 END / 24.0
+    LIMIT ?5
+)
+RETURNING id, kind, "key", schedule_kind, schedule_expr, timezone, misfire, grace_seconds, enabled, next_run_at, lease_owner, lease_token, lease_expires_at, last_started_at, last_finished_at, last_status, last_error, created_at, updated_at
+`
+
+type ClaimSlowJobsParams struct {
+	Owner         sql.NullString `json:"owner"`
+	LeaseModifier string         `json:"lease_modifier"`
+	Kind          string         `json:"kind"`
+	SlowAfter     string         `json:"slow_after"`
+	MaxJobs       int64          `json:"max_jobs"`
+}
+
+// ClaimJobs for the jobs whose last run took at least slow_after. Each second
+// of that run lets others go ahead that are due up to a minute later: a job
+// slowed once by a hiccup then does not queue behind jobs that hang, and those
+// still get their turn. A lost run was stopped early, so it counts for more.
+func (q *Queries) ClaimSlowJobs(ctx context.Context, arg ClaimSlowJobsParams) ([]Job, error) {
+	rows, err := q.query(ctx, q.claimSlowJobsStmt, claimSlowJobs,
+		arg.Owner,
+		arg.LeaseModifier,
+		arg.Kind,
+		arg.SlowAfter,
+		arg.MaxJobs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Job{}
+	for rows.Next() {
+		var i Job
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Key,
+			&i.ScheduleKind,
+			&i.ScheduleExpr,
+			&i.Timezone,
+			&i.Misfire,
+			&i.GraceSeconds,
+			&i.Enabled,
+			&i.NextRunAt,
+			&i.LeaseOwner,
+			&i.LeaseToken,
+			&i.LeaseExpiresAt,
+			&i.LastStartedAt,
+			&i.LastFinishedAt,
+			&i.LastStatus,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const clearOAuthGrantWritesForUser = `-- name: ClearOAuthGrantWritesForUser :one
