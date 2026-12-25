@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"math/bits"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,11 +52,14 @@ const (
 // bounded dedup set suppresses overlap while event keys remain retained.
 // The margin window never
 // reaches before the session's start time, so it cannot re-scan history from
-// before the tail began. A poll returning a full batch triggers a forward drain
-// from the same lower bound using OFFSET, instead of re-fetching the same first
-// page. The drain yields to the ticker after a bounded burst while retaining
-// its page offset and frozen upper bound. req.Query is a ClickHouse SQL
-// WHERE-fragment (conditions only), which is composed into the poll query.
+// before the tail began. The cursor follows matching rows, so a filter that
+// matches nothing leaves it behind and the window grows; see tailScanStart for
+// how idle polls avoid reading all of it. A poll returning a full batch triggers
+// a forward drain from the same lower bound using OFFSET, instead of re-fetching
+// the same first page. The drain yields to the ticker after a bounded burst
+// while retaining its page offset and frozen upper bound. req.Query is a
+// ClickHouse SQL WHERE-fragment (conditions only), which is composed into the
+// poll query.
 func (p *ClickHouseProvider) TailLogs(ctx context.Context, source *models.Source, req TailRequest, emit TailEmitter) error {
 	if source == nil {
 		return fmt.Errorf("source is required")
@@ -84,22 +88,38 @@ func (p *ClickHouseProvider) TailLogs(ctx context.Context, source *models.Source
 	if margin <= 0 {
 		margin = defaultTailLookbackMargin
 	}
-	return p.pollTailLogs(ctx, client, source, req, emit, interval, margin)
+	filter := strings.TrimSpace(req.Query)
+	now := func(ctx context.Context) time.Time {
+		ts, err := p.now64(ctx, client)
+		if err != nil {
+			p.log.Warn("tail: SELECT now64() failed, falling back to app clock",
+				"source_id", source.ID, "error", err)
+			return time.Now().UTC()
+		}
+		return ts
+	}
+	poll := func(ctx context.Context, from, to time.Time, offset int) ([]map[string]any, bool, error) {
+		return p.pollTail(ctx, client, source, source.MetaTSField, filter, from, to, offset)
+	}
+	return p.pollTailLogs(ctx, source, now, poll, emit, interval, margin)
 }
 
-func (p *ClickHouseProvider) pollTailLogs(ctx context.Context, client *clickhouse.Client, source *models.Source, req TailRequest, emit TailEmitter, interval, margin time.Duration) error {
+// tailPollFunc reads one page of matching rows in [from, to], oldest first,
+// after skipping offset rows. cut reports that more rows may follow.
+type tailPollFunc func(ctx context.Context, from, to time.Time, offset int) (rows []map[string]any, cut bool, err error)
+
+func (p *ClickHouseProvider) pollTailLogs(ctx context.Context, source *models.Source, now func(context.Context) time.Time, poll tailPollFunc, emit TailEmitter, interval, margin time.Duration) error {
 	tsField := source.MetaTSField
-	filter := strings.TrimSpace(req.Query)
 	dedup := newTailDedup()
 
-	sessionStart, err := p.now64(ctx, client)
-	if err != nil {
-		p.log.Warn("tail: SELECT now64() failed, falling back to app clock for initial cursor",
-			"source_id", source.ID, "error", err)
-		sessionStart = time.Now().UTC()
-	}
+	sessionStart := now(ctx)
 	cursor := sessionStart
 	scanUpperBound := sessionStart
+	// matchedAt is the upper bound of the last poll that found new rows, and
+	// idlePolls counts the polls since. The cursor's lag behind matchedAt is the
+	// usual lag of the filter's rows.
+	matchedAt := sessionStart
+	idlePolls := 0
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -107,29 +127,27 @@ func (p *ClickHouseProvider) pollTailLogs(ctx context.Context, client *clickhous
 	consecutiveFailures := 0
 	consecutiveDrains := 0
 	draining := false
-	drainWindowStart := time.Time{}
-	drainOffset := 0
+	// While draining, from stays fixed. Advancing it to the newest timestamp
+	// would return the same first page when many rows fit inside the overlap
+	// window. OFFSET also makes a batch of rows with identical timestamps
+	// progress without requiring a universal tie-break column.
+	from := time.Time{}
+	offset := 0
 	for {
-		if !draining {
-			scanUpperBound, err = p.now64(ctx, client)
-			if err != nil {
-				p.log.Warn("tail: SELECT now64() failed, falling back to app clock for scan upper bound",
-					"source_id", source.ID, "error", err)
-				scanUpperBound = time.Now().UTC()
-			}
-		}
 		windowStart := tailPollWindowStart(sessionStart, cursor, margin)
-		offset := 0
-		if draining {
-			// Keep the lower bound fixed while draining. Advancing it to the
-			// newest timestamp would return the same first page when many rows
-			// fit inside the overlap window. OFFSET also makes a batch of rows
-			// with identical timestamps progress without requiring a universal
-			// tie-break column.
-			windowStart = drainWindowStart
-			offset = drainOffset
+		if !draining {
+			scanUpperBound = now(ctx)
+			usualEnd := scanUpperBound.Add(cursor.Sub(matchedAt))
+			from = tailScanStart(windowStart, usualEnd, margin, interval, idlePolls)
+			offset = 0
 		}
-		rows, cut, err := p.pollTail(ctx, client, source, tsField, filter, windowStart, scanUpperBound, offset)
+		rows, cut, err := poll(ctx, from, scanUpperBound, offset)
+		if err == nil && !draining && len(rows) > 0 && from.After(windowStart) {
+			// A match moves the cursor, and rows behind the new window are never
+			// read again. Read the whole window before that happens.
+			from = windowStart
+			rows, cut, err = poll(ctx, from, scanUpperBound, 0)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -144,24 +162,23 @@ func (p *ClickHouseProvider) pollTailLogs(ctx context.Context, client *clickhous
 			}
 		} else {
 			consecutiveFailures = 0
-			if !draining {
-				drainWindowStart = windowStart
-				drainOffset = 0
-			}
 			fresh, newest := dedup.process(rows, tsField)
 			if !newest.IsZero() && newest.After(cursor) {
 				cursor = newest
 			}
 			dedup.evictBefore(tailPollWindowStart(sessionStart, cursor, margin))
 			if len(fresh) > 0 {
+				matchedAt, idlePolls = scanUpperBound, 0
 				if err := emit(fresh); err != nil {
 					return err
 				}
+			} else {
+				idlePolls++
 			}
 
 			if cut {
 				draining = true
-				drainOffset += len(rows)
+				offset += len(rows)
 				consecutiveDrains++
 				if consecutiveDrains >= tailMaxConsecutiveDrains {
 					// Yield to the ticker, but keep draining and the offset. The next
@@ -179,7 +196,6 @@ func (p *ClickHouseProvider) pollTailLogs(ctx context.Context, client *clickhous
 				}
 			} else {
 				draining = false
-				drainOffset = 0
 				consecutiveDrains = 0
 			}
 		}
@@ -201,6 +217,25 @@ func tailPollWindowStart(sessionStart, cursor time.Time, margin time.Duration) t
 		return sessionStart
 	}
 	return windowStart
+}
+
+// tailScanStart shortens the window of a poll that follows idlePolls polls
+// without a new row. usualEnd is where the filter's newest row would be now, at
+// its usual lag. The window's recent part is read every poll and older parts
+// less often: every 2nd poll reads back about twice as far, every 4th four
+// times. So a session that matches nothing does not reread itself every poll,
+// and a row that arrives later than usual is still found, after a delay in
+// proportion to how late it is.
+func tailScanStart(windowStart, usualEnd time.Time, margin, interval time.Duration, idlePolls int) time.Time {
+	if idlePolls == 0 {
+		return windowStart
+	}
+	extra := (margin + 5*interval) << bits.TrailingZeros(uint(idlePolls))
+	start := usualEnd.Add(-margin - extra)
+	if start.Before(windowStart) {
+		return windowStart
+	}
+	return start
 }
 
 // now64 asks ClickHouse for its own current wall-clock time, used to seed the
