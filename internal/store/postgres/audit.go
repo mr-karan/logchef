@@ -116,7 +116,9 @@ func (s *Store) PruneAuditEvents(ctx context.Context, before time.Time, keepRows
 	}
 	args := sqlc.PruneAuditEventsParams{BatchSize: int64(batch)}
 	if !before.IsZero() {
-		args.Before = ts(before)
+		// Postgres stores microseconds, so compare the bounds at that
+		// precision. The empty ID sorts before every event at before.
+		args.CutAt = ts(before.Truncate(time.Microsecond))
 	}
 	if keepRows > 0 {
 		bound, err := s.q.GetAuditPruneBoundary(ctx, int64(keepRows))
@@ -124,11 +126,11 @@ func (s *Store) PruneAuditEvents(ctx context.Context, before time.Time, keepRows
 		case notFound(err):
 		case err != nil:
 			return 0, fmt.Errorf("error finding audit prune boundary: %w", err)
-		default:
-			args.BoundAt, args.BoundID = bound.OccurredAt, bound.ID
+		case !bound.OccurredAt.Time.Before(args.CutAt.Time):
+			args.CutAt, args.CutID = bound.OccurredAt, bound.ID
 		}
 	}
-	if !args.Before.Valid && !args.BoundAt.Valid {
+	if !args.CutAt.Valid {
 		return 0, nil
 	}
 	n, err := s.q.PruneAuditEvents(ctx, args)
