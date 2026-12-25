@@ -118,6 +118,9 @@ func (s *Service) ProviderForSource(source *models.Source) (Provider, error) {
 	return s.ProviderForSourceType(source.SourceType)
 }
 
+// InitializeSource installs the source's connection without probing its
+// backend, so a dead backend cannot delay the server start. The provider's
+// background health checks report and log whether it answers.
 func (s *Service) InitializeSource(ctx context.Context, source *models.Source) error {
 	provider, err := s.ProviderForSource(source)
 	if err != nil {
@@ -126,14 +129,8 @@ func (s *Service) InitializeSource(ctx context.Context, source *models.Source) e
 	if _, ok := provider.(connectionCacher); !ok {
 		return provider.InitializeSource(ctx, source)
 	}
-	current, err := s.syncSourceConnection(ctx, source, provider)
-	if err != nil {
-		return err
-	}
-	if _, checksHealth := provider.(CandidateChecker); checksHealth && !provider.CheckSourceConnectionStatus(ctx, current) {
-		return fmt.Errorf("source %d failed its health check", current.ID)
-	}
-	return nil
+	_, err = s.syncSourceConnection(ctx, source, provider)
+	return err
 }
 
 // CreateSource stores the source from req and adds it to its provider. The
