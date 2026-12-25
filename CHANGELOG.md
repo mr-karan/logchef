@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Explorer skips the histogram query while the chart is hidden, and loads it for
   the results on screen when you open the chart. Windowed VictoriaLogs searches
   still count while the chart is hidden.
+- The web UI serves its Geist font itself and no longer contacts Google Fonts.
+  Pages now load without delay on networks that block Google.
 
 ## [2.9.0] - 2026-12-17
 

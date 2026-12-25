@@ -17,6 +17,12 @@ const entryFiles = new Set(
 const editorFiles = [...entryFiles].filter((file) => /assets\/(monaco|editor)[.-]/.test(file));
 assert.deepEqual(editorFiles, [], 'Pages without an editor must not load Monaco JavaScript or CSS.');
 
+for (const file of assets.filter((name) => name.endsWith('.css'))) {
+  const css = await readFile(resolve(outputDirectory, 'assets', file), 'utf8');
+  const remote = css.match(/(?:url\(|@import)\s*["']?(?:https?:)?\/\/[^"')\s]+/);
+  assert.equal(remote, null, `${file} loads ${remote?.[0]}. Bundle styles and fonts instead.`);
+}
+
 const entryScripts = [...entryFiles].filter((file) => file.endsWith('.js'));
 const sizes = await Promise.all(
   entryScripts.map(async (file) => (await stat(resolve(outputDirectory, file))).size),
