@@ -31,6 +31,7 @@ import ErrorAlert from "@/components/ui/ErrorAlert.vue";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import {
   EmptyState,
+  ListPager,
   LoadingState,
   PageHeader,
   RowActionsMenu,
@@ -71,7 +72,7 @@ const {
 
 const { alerts } = storeToRefs(alertsStore);
 
-const { search, rows: sortedAlerts, sortKey, sortDir, toggleSort } = useTableSearchSort(alerts, {
+const { search, rows: sortedAlerts, page, pageRows, sortKey, sortDir, toggleSort } = useTableSearchSort(alerts, {
   searchKeys: ["name", "description"],
   sortAccessors: {
     active: (a) => (a.is_active ? 1 : 0),
@@ -81,6 +82,7 @@ const { search, rows: sortedAlerts, sortKey, sortDir, toggleSort } = useTableSea
   },
   initialSort: { key: "name", dir: "asc" },
   persistKey: "alerts",
+  resetPageOn: [() => contextStore.sourceId],
 });
 
 const showDeleteDialog = ref(false);
@@ -353,7 +355,7 @@ onMounted(async () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              <TableRow v-for="alert in sortedAlerts" :key="alert.id" :class="{ 'opacity-50': !alert.is_active }" class="group">
+              <TableRow v-for="alert in pageRows" :key="alert.id" :class="{ 'opacity-50': !alert.is_active }" class="group">
                 <!-- Active Toggle -->
                 <TableCell class="py-3">
                   <Switch 
@@ -432,6 +434,7 @@ onMounted(async () => {
               </TableRow>
             </TableBody>
           </Table>
+          <ListPager v-model:page="page" class="bg-card" :total="sortedAlerts.length" />
         </div>
       </CardContent>
     </Card>

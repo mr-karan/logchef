@@ -23,9 +23,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { SearchInput } from "@/components/layout";
+import { ListPager, SearchInput } from "@/components/layout";
 import type { TeamMember } from "@/api/teams";
 import type { TeamRole } from "@/composables/useTeamRoles";
+import { useTableSearchSort } from "@/composables/useTableSearchSort";
 import { useTeamsStore } from "@/stores/teams";
 import { useUsersStore } from "@/stores/users";
 
@@ -43,7 +44,6 @@ const teamsStore = useTeamsStore();
 const open = ref(false);
 const role = ref<TeamRole>("member");
 const accountType = ref<"human" | "service">("human");
-const search = ref("");
 const selectedUserIds = ref<number[]>([]);
 
 const isAdding = computed(() => teamsStore.isLoadingOperation(`addTeamMember-${props.teamId}`));
@@ -55,16 +55,10 @@ const availableUsers = computed(() => {
     .sort((a, b) => (a.full_name || a.email).localeCompare(b.full_name || b.email));
 });
 
-const pickerUsers = computed(() => {
-  const q = search.value.trim().toLowerCase();
-  return availableUsers.value.filter(
-    (u) =>
-      (u.account_type ?? "human") === accountType.value &&
-      (!q ||
-        (u.full_name || "").toLowerCase().includes(q) ||
-        (u.email || "").toLowerCase().includes(q)),
-  );
-});
+const { search, rows: pickerUsers, page, pageRows } = useTableSearchSort(
+  () => availableUsers.value.filter((u) => (u.account_type ?? "human") === accountType.value),
+  { searchKeys: ["full_name", "email"], resetPageOn: [open, accountType] },
+);
 
 const selectedUsers = computed(() => {
   const selected = new Set(selectedUserIds.value);
@@ -210,7 +204,7 @@ async function addMembers() {
               }}
             </div>
             <button
-              v-for="candidate in pickerUsers"
+              v-for="candidate in pageRows"
               :key="candidate.id"
               type="button"
               role="option"
@@ -240,6 +234,7 @@ async function addMembers() {
               </span>
             </button>
           </div>
+          <ListPager v-model:page="page" :total="pickerUsers.length" />
         </div>
 
         <div class="space-y-2">

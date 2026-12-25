@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest"
 import { ref, nextTick } from "vue"
-import { useTableSearchSort } from "../useTableSearchSort"
+import { LIST_PAGE_SIZE, useTableSearchSort } from "../useTableSearchSort"
 
 type Row = { name: string; updated: number; triggered: string | null }
 
@@ -66,6 +66,65 @@ describe("useTableSearchSort", () => {
     expect(names(s.rows.value)).toEqual(["beta", "gamma", "Alpha"])
     s.search.value = "alp"
     expect(names(s.rows.value)).toEqual(["Alpha"])
+  })
+
+  describe("pages", () => {
+    const people = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({ name: `user ${i}`, team: i % 2 ? "odd" : "even" }))
+
+    it("keeps a list of up to one page whole", () => {
+      const s = useTableSearchSort(ref(people(LIST_PAGE_SIZE)), { searchKeys: ["name"] })
+      expect(s.pageRows.value).toEqual(s.rows.value)
+    })
+
+    it("splits the searched and sorted list into pages without losing or repeating a row", () => {
+      const s = useTableSearchSort(ref(people(2 * LIST_PAGE_SIZE + 50)), {
+        searchKeys: ["name"],
+        sortAccessors: { name: (r) => r.name },
+        initialSort: { key: "name", dir: "desc" },
+      })
+      const pages = [0, 1, 2].map((page) => {
+        s.page.value = page
+        return s.pageRows.value
+      })
+      expect(pages.map((p) => p.length)).toEqual([LIST_PAGE_SIZE, LIST_PAGE_SIZE, 50])
+      expect(pages.flat()).toEqual(s.rows.value)
+    })
+
+    it("returns to the first page after a search, a sort or a filter change", async () => {
+      const team = ref("all")
+      const all = people(1000)
+      const s = useTableSearchSort(() => all.filter((r) => team.value === "all" || r.team === team.value), {
+        searchKeys: ["name"],
+        sortAccessors: { name: (r) => r.name },
+        resetPageOn: [team],
+      })
+      for (const change of [
+        () => { s.search.value = "user" },
+        () => { s.toggleSort("name") },
+        () => { team.value = "odd" },
+      ]) {
+        s.page.value = 3
+        expect(s.page.value).toBe(3)
+        change()
+        await nextTick()
+        expect(s.page.value).toBe(0)
+      }
+    })
+
+    it("stays on the page when the data reloads, and on the last page when it shrinks", async () => {
+      const source = ref(people(3 * LIST_PAGE_SIZE))
+      const s = useTableSearchSort(source, { searchKeys: ["name"] })
+      s.page.value = 2
+      source.value = people(3 * LIST_PAGE_SIZE)
+      await nextTick()
+      expect(s.page.value).toBe(2)
+      source.value = people(2 * LIST_PAGE_SIZE)
+      expect(s.page.value).toBe(1)
+      expect(s.pageRows.value).toHaveLength(LIST_PAGE_SIZE)
+      source.value = []
+      expect(s.page.value).toBe(0)
+    })
   })
 
   describe("persistKey", () => {

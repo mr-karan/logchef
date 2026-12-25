@@ -41,6 +41,7 @@ import {
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import {
   EmptyState,
+  ListPager,
   LoadingState,
   PageHeader,
   RowActionsMenu,
@@ -78,7 +79,7 @@ function ownerName(d: DashboardSummary): string {
   return d.created_by_name || d.created_by_email || t("common.unknown");
 }
 
-const { search, rows: filteredDashboards, sortKey, sortDir, toggleSort } = useTableSearchSort(dashboards, {
+const { search, rows: filteredDashboards, page, pageRows, sortKey, sortDir, toggleSort } = useTableSearchSort(dashboards, {
   searchKeys: ["name", "description"],
   sortAccessors: {
     name: (d) => d.name.toLowerCase(),
@@ -346,7 +347,7 @@ function deleteAction(d: DashboardSummary) {
     <!-- Grid -->
     <div v-else-if="viewMode === 'grid'" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <div
-        v-for="d in filteredDashboards"
+        v-for="d in pageRows"
         :key="d.id"
         class="group relative flex cursor-pointer flex-col rounded-lg border bg-card p-4 transition-all hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-md"
         @click="openDashboard(d.id)"
@@ -404,7 +405,7 @@ function deleteAction(d: DashboardSummary) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          <TableRow v-for="d in filteredDashboards" :key="d.id">
+          <TableRow v-for="d in pageRows" :key="d.id">
             <TableCell class="max-w-0 py-3">
               <RouterLink :to="`/dashboards/${d.id}`" class="block truncate font-medium hover:underline">
                 {{ d.name }}
@@ -432,6 +433,8 @@ function deleteAction(d: DashboardSummary) {
         </TableBody>
       </Table>
     </div>
+
+    <ListPager v-model:page="page" :total="filteredDashboards.length" />
 
     <!-- Create / duplicate dialog -->
     <Dialog v-model:open="createOpen">

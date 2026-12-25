@@ -10,6 +10,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import {
   EmptyState,
+  ListPager,
   LoadingState,
   PageHeader,
   RowActionsMenu,
@@ -119,6 +120,8 @@ const dropdownFilteredUsers = computed(() =>
 const {
   search: searchQuery,
   rows: filteredUsers,
+  page,
+  pageRows,
   sortKey,
   sortDir,
   toggleSort,
@@ -136,6 +139,7 @@ const {
   },
   initialSort: { key: "name", dir: "asc" },
   persistKey: "users",
+  resetPageOn: [roleFilter, teamFilter, statusFilter],
 });
 
 const hasActiveFilters = computed(
@@ -398,7 +402,7 @@ onMounted(async () => {
           </TableHeader>
           <TableBody>
             <TableRow
-              v-for="user in filteredUsers"
+              v-for="user in pageRows"
               :key="user.id"
               class="cursor-pointer"
               :class="{ 'bg-accent/50': drawerOpen && String(selectedUserId) === String(user.id) }"
@@ -506,6 +510,7 @@ onMounted(async () => {
             </TableRow>
           </TableBody>
         </Table>
+        <ListPager v-model:page="page" :total="filteredUsers.length" />
       </div>
     </div>
 

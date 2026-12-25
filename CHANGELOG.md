@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failures are logged at debug level.
 - The CLI accepts gzip responses, so query results and `sql --stream` rows use
   less bandwidth. CSV export downloads and live tail stay uncompressed.
+- Users, alert rules, dashboards, and all saved queries in Library show 100 rows
+  per page, as do the add-members and add-query dialogs. Installs with thousands
+  of rows no longer freeze the browser. Search and sort still cover the whole
+  list; the browser's own find (Ctrl+F) covers only the page on screen.
 
 ## [2.9.0] - 2026-12-17
 

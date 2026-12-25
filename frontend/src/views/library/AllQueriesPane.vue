@@ -4,7 +4,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { Lock, Search, Database, FileSearch, Shield, ShieldCheck } from "lucide-vue-next";
 import { formatDate } from "@/utils/format";
-import { PageHeader, PageSection, EmptyState, LoadingState, SortHeader, SearchInput, RowActionsMenu } from "@/components/layout";
+import { PageHeader, PageSection, EmptyState, ListPager, LoadingState, SortHeader, SearchInput, RowActionsMenu } from "@/components/layout";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -39,7 +39,7 @@ const isLoading = computed(() =>
   store.isLoadingOperation(isAdmin.value ? "listAllSavedQueries" : "listSavedQueries"),
 );
 
-const { search, rows: filtered, sortKey, sortDir, toggleSort } = useTableSearchSort(rows, {
+const { search, rows: filtered, page, pageRows, sortKey, sortDir, toggleSort } = useTableSearchSort(rows, {
   searchKeys: ["name", (r) => r.source_name],
   sortAccessors: {
     name: (r) => r.name.toLowerCase(),
@@ -82,7 +82,10 @@ async function doDelete() {
 // Pins in shared collections, for admins. Right after the link-kind upgrade
 // these are exactly the links that lost delegation; converting one delegates
 // edit on the query to the collection's owners and editors.
-const linkReport = computed(() => collectionsStore.data.linkReport);
+const { rows: linkReport, page: linkReportPage, pageRows: linkReportRows } = useTableSearchSort(
+  () => collectionsStore.data.linkReport,
+  { searchKeys: [] },
+);
 const isLoadingReport = computed(() => collectionsStore.isLoadingOperation("linkReport"));
 
 function reportEditors(row: CollectionLinkReportRow): string {
@@ -145,7 +148,7 @@ onMounted(() => {
         </TableHeader>
         <TableBody>
           <TableRow
-            v-for="q in filtered"
+            v-for="q in pageRows"
             :key="q.id"
             :class="!runnable(q) && 'opacity-60'"
           >
@@ -187,6 +190,7 @@ onMounted(() => {
           </TableRow>
         </TableBody>
       </Table>
+      <ListPager v-if="!isLoading" v-model:page="page" class="bg-card" :total="filtered.length" />
     </PageSection>
 
     <PageSection
@@ -215,7 +219,7 @@ onMounted(() => {
           </TableRow>
         </TableHeader>
         <TableBody>
-          <TableRow v-for="row in linkReport" :key="`${row.collection_id}-${row.saved_query_id}`">
+          <TableRow v-for="row in linkReportRows" :key="`${row.collection_id}-${row.saved_query_id}`">
             <TableCell class="px-4 py-3 font-medium">{{ row.collection_name }}</TableCell>
             <TableCell class="px-4 py-3">{{ row.saved_query_name }}</TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground">{{ row.query_creator_email || t('library.linkReportNoCreator') }}</TableCell>
@@ -231,6 +235,7 @@ onMounted(() => {
           </TableRow>
         </TableBody>
       </Table>
+      <ListPager v-if="!isLoadingReport" v-model:page="linkReportPage" class="bg-card" :total="linkReport.length" />
     </PageSection>
 
     <ConfirmDialog

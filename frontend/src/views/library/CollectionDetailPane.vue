@@ -26,6 +26,7 @@ import {
   PageHeader,
   PageSection,
   EmptyState,
+  ListPager,
   LoadingState,
   SortHeader,
   SearchInput,
@@ -400,8 +401,9 @@ const pinnedIds = computed(() => new Set(items.value.map((i) => i.query.id)));
 const unpinnedQueries = computed(() =>
   (savedQueriesStore.queries ?? []).filter((sq) => !pinnedIds.value.has(sq.id))
 );
-const { search: addQuerySearch, rows: addableQueries } = useTableSearchSort(unpinnedQueries, {
+const { search: addQuerySearch, rows: addableQueries, page: addQueryPage, pageRows: addQueryRows } = useTableSearchSort(unpinnedQueries, {
   searchKeys: ["name", (sq) => sq.source_name],
+  resetPageOn: [showAddQuery],
 });
 
 watch(showAddQuery, async (isOpen) => {
@@ -917,7 +919,7 @@ async function handleDeleteCollection() {
             :description="addQuerySearch ? t('library.noQueriesMatch') : t('library.noQueriesAvailable')"
           />
           <ul v-else class="min-h-0 max-h-72 overflow-y-auto divide-y rounded-md border">
-            <li v-for="sq in addableQueries" :key="sq.id" class="flex items-center gap-3 px-3 py-2">
+            <li v-for="sq in addQueryRows" :key="sq.id" class="flex items-center gap-3 px-3 py-2">
               <div class="min-w-0 flex-1">
                 <p class="truncate text-sm font-medium">{{ sq.name }}</p>
                 <p class="truncate text-xs text-muted-foreground">
@@ -927,6 +929,7 @@ async function handleDeleteCollection() {
               <Button size="sm" variant="outline" @click="handleAddQuery(sq)">{{ t('ui.add') }}</Button>
             </li>
           </ul>
+          <ListPager v-if="!savedQueriesStore.isLoading" v-model:page="addQueryPage" :total="addableQueries.length" />
         </div>
         <DialogFooter class="shrink-0 border-t px-6 py-3.5">
           <Button type="button" variant="outline" @click="showAddQuery = false">{{ t('library.done') }}</Button>

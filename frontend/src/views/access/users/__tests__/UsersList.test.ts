@@ -228,6 +228,7 @@ describe("People (UsersList + UserDetailDrawer)", () => {
   });
 
   it("lists human users only with their team chips from one bulk memberships call", () => {
+    expect(host.querySelector("[role=status]")).toBeNull();
     expect(host.textContent).toContain("Alice Admin");
     expect(host.textContent).toContain("Bob Member");
     expect(host.textContent).not.toContain("CI Bot");
@@ -238,6 +239,67 @@ describe("People (UsersList + UserDetailDrawer)", () => {
 
     const membershipCalls = server.calls.filter((c) => c.url === "/admin/team-memberships");
     expect(membershipCalls).toHaveLength(1);
+  });
+
+  describe("with more users than one page", () => {
+    beforeEach(async () => {
+      await router.push("/");
+      const template = server.users[1];
+      server.users = [server.users[0], ...Array.from({ length: 249 }, (_, i) => ({
+        ...template,
+        id: String(1001 + i),
+        email: `u${1001 + i}@example.com`,
+        full_name: `User ${1001 + i}`,
+      }))];
+      server.memberships = [];
+      await router.push("/admin/users");
+      await settle();
+    });
+
+    const shownRows = () => host.querySelectorAll('[data-testid^="people-row-"]').length;
+    const pager = (label: string) => {
+      const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+      if (!button) throw new Error(`no pager button ${label}`);
+      return button;
+    };
+
+    it("renders one page, reports the full count and reaches every row", async () => {
+      expect(shownRows()).toBe(100);
+      expect(host.querySelector("[role=status]")?.textContent).toContain("1–100 of 250");
+
+      const scrolledTo: Element[] = [];
+      Element.prototype.scrollIntoView = function (this: Element) { scrolledTo.push(this); };
+      pager("Go to last page").focus();
+      pager("Go to last page").click();
+      await settle();
+      expect(shownRows()).toBe(50);
+      expect(host.querySelector('[data-testid="people-row-1249"]')).not.toBeNull();
+      expect(scrolledTo).toEqual([host.querySelector("thead")]);
+
+      // On the last page the button stays focusable and does nothing.
+      expect(document.activeElement).toBe(pager("Go to last page"));
+      expect(pager("Go to last page").getAttribute("aria-disabled")).toBe("true");
+      pager("Go to next page").click();
+      await settle();
+      expect(shownRows()).toBe(50);
+    });
+
+    it("searches the users on every page", async () => {
+      const search = host.querySelector<HTMLInputElement>("input");
+      if (!search) throw new Error("no search input");
+      search.value = "u1249@";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      await settle();
+      expect(shownRows()).toBe(1);
+      expect(host.querySelector('[data-testid="people-row-1249"]')).not.toBeNull();
+      expect(host.querySelector('button[aria-label="Go to next page"]')).toBeNull();
+    });
+
+    it("opens a ?user= link to someone on another page", async () => {
+      await router.push("/admin/users?user=1249");
+      await settle();
+      expect(document.querySelector('[data-testid="user-detail-drawer"]')?.textContent).toContain("User 1249");
+    });
   });
 
   it("opens the right-side drawer showing teams and managed chip, and saves an unmanaged team role change right away", async () => {

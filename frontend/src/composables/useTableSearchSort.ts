@@ -1,6 +1,9 @@
-import { ref, computed, unref, watch, type Ref } from "vue"
+import { ref, computed, unref, watch, type Ref, type WatchSource } from "vue"
 
 export type SortDir = "asc" | "desc"
+
+// Lists up to this length render whole; longer ones render one page at a time.
+export const LIST_PAGE_SIZE = 100
 
 type SearchKey<T> = keyof T | ((row: T) => string | number | null | undefined)
 type SortValue = string | number | Date
@@ -21,6 +24,10 @@ type SortValue = string | number | Date
  * With `persistKey`, the chosen sort is saved in localStorage under
  * `logchef_list_sort_<persistKey>` and restored on the next visit. A stored key
  * that no longer names a sort accessor is ignored.
+ *
+ * `rows` is the whole result. A list that can grow long renders `pageRows` and
+ * puts a ListPager after it. Search and sort go back to the first page, and so
+ * does a change of any source in `resetPageOn`.
  */
 export function useTableSearchSort<T>(
   source: Ref<T[]> | (() => T[]),
@@ -29,6 +36,7 @@ export function useTableSearchSort<T>(
     sortAccessors?: Record<string, (row: T) => SortValue>
     initialSort?: { key: string; dir: SortDir }
     persistKey?: string
+    resetPageOn?: WatchSource[]
   },
 ) {
   const getRows = typeof source === "function" ? source : () => unref(source)
@@ -93,7 +101,17 @@ export function useTableSearchSort<T>(
     }
   }
 
-  return { search, sortKey, sortDir, rows, toggleSort }
+  const requestedPage = ref(0)
+  const page = computed({
+    get: () => Math.min(requestedPage.value, Math.max(0, Math.ceil(rows.value.length / LIST_PAGE_SIZE) - 1)),
+    set: (value) => { requestedPage.value = value },
+  })
+  const pageRows = computed<T[]>(() =>
+    rows.value.slice(page.value * LIST_PAGE_SIZE, (page.value + 1) * LIST_PAGE_SIZE),
+  )
+  watch([search, sortKey, sortDir, ...(opts.resetPageOn ?? [])], () => { requestedPage.value = 0 })
+
+  return { search, sortKey, sortDir, rows, page, pageRows, toggleSort }
 }
 
 function readStoredSort(
