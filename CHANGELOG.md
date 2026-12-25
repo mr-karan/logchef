@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Dashboard auto-refresh pauses while the browser tab is hidden and refreshes
+  once on return if an interval has passed. It no longer cancels a refresh that
+  is still running.
+
 ## [2.9.0] - 2026-12-17
 
 ### Breaking
