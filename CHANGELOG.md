@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Pages now load without delay on networks that block Google.
 - The CLI waits 6 hours before it retries a failed update check. On networks
   that block GitHub, commands no longer pause for up to 1.5 seconds each time.
+- Opening a link or reloading a page downloads the page's code while the session
+  check runs, instead of after it.
 
 ## [2.9.0] - 2026-12-17
 

@@ -7,6 +7,7 @@ import { setUnauthorizedHandler, setForbiddenHandler } from "@/api/config";
 import { createSessionExpirationHandler } from "@/api/session";
 import App from "./App.vue";
 import router from "./router";
+import { preloadInitialRoute } from "./router/preload";
 import { useAuthStore } from "@/stores/auth";
 import { usePreferencesStore } from "@/stores/preferences";
 import { i18n, setLocale } from "@/i18n";
@@ -34,7 +35,9 @@ async function initializeApp() {
     const authStore = useAuthStore(pinia);
     setUnauthorizedHandler(createSessionExpirationHandler({ clearState: authStore.clearState, router }));
     setForbiddenHandler(() => { void router.push({ name: "Forbidden" }); });
-    await authStore.initialize();
+    const sessionCheck = authStore.initialize();
+    preloadInitialRoute(router);
+    await sessionCheck;
 
     app.use(i18n);
     // The first navigation loads its route while preferences load. Mounting still waits for them.
