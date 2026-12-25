@@ -393,11 +393,17 @@ type JobStore interface {
 	// job does not exist.
 	KickJob(ctx context.Context, kind, key string) error
 	// ClaimJobs leases to owner up to limit enabled jobs of kind that are
-	// due and not leased, oldest due first. Each claim raises the job's lease
-	// token and sets LastStartedAt to the claim time. On Postgres concurrent
-	// claims receive disjoint jobs and skip a job whose row a transaction
-	// holds through HoldJob.
-	ClaimJobs(ctx context.Context, kind, owner string, lease time.Duration, limit int) ([]*models.ScheduledJob, error)
+	// due and not leased, oldest due first. A slowAfter above zero passes
+	// over the jobs that ClaimSlowJobs claims. Each claim raises the job's
+	// lease token and sets LastStartedAt to the claim time. On Postgres
+	// concurrent claims receive disjoint jobs and skip a job whose row a
+	// transaction holds through HoldJob.
+	ClaimJobs(ctx context.Context, kind, owner string, lease time.Duration, limit int, slowAfter time.Duration) ([]*models.ScheduledJob, error)
+	// ClaimSlowJobs is ClaimJobs for the jobs whose last finished run took at
+	// least slowAfter. A job goes ahead of one that is due earlier by up to 60
+	// times the difference between their last runs, where a "lost" run counts
+	// as a minute longer than it took.
+	ClaimSlowJobs(ctx context.Context, kind, owner string, lease time.Duration, limit int, slowAfter time.Duration) ([]*models.ScheduledJob, error)
 	// HoldJob reports whether token is current. Inside WithTx a true result
 	// keeps the job row locked until the transaction ends, so no claim can
 	// raise the token before the transaction commits.

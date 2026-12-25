@@ -706,7 +706,9 @@ evaluate rules and deliver notifications. At startup, a stored
 `alerts.enabled` setting takes precedence over the configuration file and
 environment. For email, [configure SMTP](#email) in Administration.
 `[alerts] max_concurrent_evaluations`
-(default 4) bounds the rules one replica evaluates at once. See
+(default 4) bounds the rules one replica evaluates at once. Rules that take
+longer than 2 seconds have as many slots of their own, so a slow or silent
+source does not delay the others. See
 [Configuration](/getting-started/configuration/#background-jobs).
 
 ## Upgrading from 2.7

@@ -1909,6 +1909,8 @@ WHERE kind = sqlc.arg(kind) AND key = sqlc.arg(key);
 -- also passes over a job whose handler holds its row through jobs.Hold, so
 -- the token cannot rise before that handler commits.
 -- last_started_at is the database clock at the claim.
+-- A job whose last run took at least slow_after is left to ClaimSlowJobs; a NULL
+-- slow_after claims every job.
 UPDATE jobs
 SET lease_owner = sqlc.arg(owner),
     lease_token = lease_token + 1,
@@ -1921,7 +1923,33 @@ WHERE id IN (
       AND j.kind = sqlc.arg(kind)
       AND j.next_run_at <= now()
       AND (j.lease_expires_at IS NULL OR j.lease_expires_at < now())
+      AND (j.last_finished_at >= j.last_started_at + make_interval(secs => sqlc.narg(slow_after)::double precision)) IS NOT TRUE
     ORDER BY j.next_run_at
+    LIMIT sqlc.arg(max_jobs)
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING *;
+
+-- name: ClaimSlowJobs :many
+-- ClaimJobs for the jobs whose last run took at least slow_after. Each second
+-- of that run lets others go ahead that are due up to a minute later: a job
+-- slowed once by a hiccup then does not queue behind jobs that hang, and those
+-- still get their turn. A lost run was stopped early, so it counts for more.
+UPDATE jobs
+SET lease_owner = sqlc.arg(owner),
+    lease_token = lease_token + 1,
+    lease_expires_at = now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision),
+    last_started_at = now(),
+    updated_at = now()
+WHERE id IN (
+    SELECT j.id FROM jobs j
+    WHERE j.enabled
+      AND j.kind = sqlc.arg(kind)
+      AND j.next_run_at <= now()
+      AND (j.lease_expires_at IS NULL OR j.lease_expires_at < now())
+      AND j.last_finished_at >= j.last_started_at + make_interval(secs => sqlc.arg(slow_after)::double precision)
+    ORDER BY j.next_run_at + 60 * (j.last_finished_at - j.last_started_at)
+        + CASE j.last_status WHEN 'lost' THEN 1 ELSE 0 END * interval '1 hour'
     LIMIT sqlc.arg(max_jobs)
     FOR UPDATE SKIP LOCKED
 )

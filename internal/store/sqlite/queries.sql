@@ -1888,6 +1888,8 @@ WHERE kind = sqlc.arg(kind) AND key = sqlc.arg(key);
 -- name: ClaimJobs :many
 -- SQLite has one writer, so this statement needs no row locks.
 -- last_started_at is the database clock at the claim.
+-- A job whose last run took at least slow_after is left to ClaimSlowJobs; a NULL
+-- slow_after claims every job.
 UPDATE jobs
 SET lease_owner = sqlc.arg(owner),
     lease_token = lease_token + 1,
@@ -1900,7 +1902,32 @@ WHERE id IN (
       AND j.kind = sqlc.arg(kind)
       AND j.next_run_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       AND (j.lease_expires_at IS NULL OR j.lease_expires_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      AND (j.last_finished_at >= strftime('%Y-%m-%dT%H:%M:%fZ', j.last_started_at, CAST(sqlc.narg(slow_after) AS TEXT))) IS NOT TRUE
     ORDER BY j.next_run_at
+    LIMIT sqlc.arg(max_jobs)
+)
+RETURNING *;
+
+-- name: ClaimSlowJobs :many
+-- ClaimJobs for the jobs whose last run took at least slow_after. Each second
+-- of that run lets others go ahead that are due up to a minute later: a job
+-- slowed once by a hiccup then does not queue behind jobs that hang, and those
+-- still get their turn. A lost run was stopped early, so it counts for more.
+UPDATE jobs
+SET lease_owner = sqlc.arg(owner),
+    lease_token = lease_token + 1,
+    lease_expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', CAST(sqlc.arg(lease_modifier) AS TEXT)),
+    last_started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE id IN (
+    SELECT j.id FROM jobs j
+    WHERE j.enabled = 1
+      AND j.kind = sqlc.arg(kind)
+      AND j.next_run_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      AND (j.lease_expires_at IS NULL OR j.lease_expires_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      AND j.last_finished_at >= strftime('%Y-%m-%dT%H:%M:%fZ', j.last_started_at, CAST(sqlc.arg(slow_after) AS TEXT))
+    ORDER BY julianday(j.next_run_at) + 60 * (julianday(j.last_finished_at) - julianday(j.last_started_at))
+        + CASE j.last_status WHEN 'lost' THEN 1 ELSE 0 END / 24.0
     LIMIT sqlc.arg(max_jobs)
 )
 RETURNING *;

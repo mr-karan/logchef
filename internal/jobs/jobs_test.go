@@ -496,6 +496,147 @@ func TestKickWhileSlotIsBusyRunsAfterTheSlotFrees(t *testing.T) {
 	waitFor(t, func() bool { return rec.count() == 2 })
 }
 
+// TestSlowRunsDoNotHoldUpQuickOnes runs more hanging jobs than both lanes
+// hold. The quick jobs, due after them, still all run while the lanes hang,
+// and every hanging job later runs to its end.
+func TestSlowRunsDoNotHoldUpQuickOnes(t *testing.T) {
+	db, raw := openSQLite(t)
+	ctx := context.Background()
+	const lane, slow, quick = 2, 7, 20
+	for i := range slow {
+		key := "slow-" + strconv.Itoa(i)
+		upsert(t, db, Spec{Kind: "mixed", Key: key, Schedule: Every(time.Hour), Misfire: RunOnce, Enabled: true})
+		backdate(t, raw, "mixed", key, 2*time.Minute)
+	}
+	for i := range quick {
+		key := "quick-" + strconv.Itoa(i)
+		upsert(t, db, Spec{Kind: "mixed", Key: key, Schedule: Every(time.Hour), Misfire: RunOnce, Enabled: true})
+		backdate(t, raw, "mixed", key, time.Minute)
+	}
+
+	var mu sync.Mutex
+	running, done, peak := map[string]bool{}, map[string]int{}, 0
+	unhang := make(chan struct{})
+	r := newRunner(db)
+	r.Register(KindSpec{Kind: "mixed", Timeout: time.Minute, Concurrency: lane, SlowAfter: 20 * time.Millisecond, Handler: func(ctx context.Context, job Job) error {
+		mu.Lock()
+		if running[job.Key] {
+			t.Errorf("%s runs twice at once", job.Key)
+		}
+		running[job.Key] = true
+		peak = max(peak, len(running))
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			defer mu.Unlock()
+			delete(running, job.Key)
+		}()
+		if strings.HasPrefix(job.Key, "slow-") {
+			select {
+			case <-unhang:
+			case <-ctx.Done():
+				// An HTTP client returns the cause.
+				return fmt.Errorf("query failed: %w", context.Cause(ctx))
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		done[job.Key]++
+		return nil
+	}})
+	count := func() int { mu.Lock(); defer mu.Unlock(); return len(done) }
+
+	r.Start(ctx)
+	defer stop(t, r)
+	waitFor(t, func() bool { return count() == quick })
+	close(unhang)
+	waitFor(t, func() bool { return count() == quick+slow })
+	mu.Lock()
+	defer mu.Unlock()
+	for key, n := range done {
+		if n != 1 {
+			t.Errorf("%s finished %d times", key, n)
+		}
+	}
+	if peak > 2*lane {
+		t.Errorf("%d runs at once, want at most %d", peak, 2*lane)
+	}
+}
+
+// A run cancelled for want of a slow slot leaves its tick due, and the next
+// claim takes it to the slow lane.
+func TestRunThatOutranItsSlotStartsOver(t *testing.T) {
+	db, _ := openSQLite(t)
+	ctx := context.Background()
+	upsert(t, db, Spec{Kind: "outran", Key: "a", Schedule: Every(time.Hour), Misfire: RunOnce, Enabled: true})
+	before := getJob(t, db, "outran", "a")
+
+	const slowAfter = 20 * time.Millisecond
+	first := true
+	ats := make(chan time.Time, 2)
+	r := newRunner(db)
+	spec := KindSpec{Kind: "outran", Timeout: time.Minute, Concurrency: 1, SlowAfter: slowAfter, Handler: func(ctx context.Context, job Job) error {
+		ats <- job.At
+		if first {
+			first = false
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return errors.New("boom")
+	}}
+	r.Register(spec)
+	occupant := &activeRun{slow: true, started: time.Now()}
+	r.kinds[0].begin(occupant)
+	r.Start(ctx)
+	defer stop(t, r)
+	waitFor(t, func() bool { return leaseCleared(t, db, "outran", "a") })
+	got := getJob(t, db, "outran", "a")
+	if !got.NextRunAt.Equal(before.NextRunAt) || got.LastStatus != "lost" || got.LeaseToken != 1 {
+		t.Errorf("handed-back job: next_run_at %v (was %v), status %q, token %d", got.NextRunAt, before.NextRunAt, got.LastStatus, got.LeaseToken)
+	}
+	if quick, err := db.ClaimJobs(ctx, "outran", "other", time.Minute, 1, slowAfter); err != nil || len(quick) != 0 {
+		t.Errorf("the quick lane claimed %v, %v; want nothing", quick, err)
+	}
+
+	r.kinds[0].end(occupant)
+	r.signal()
+	waitFor(t, func() bool { return getJob(t, db, "outran", "a").LastStatus == "error" })
+	if a, b := <-ats, <-ats; !a.Equal(b) {
+		t.Errorf("the second run stands for %v, the first for %v", b, a)
+	}
+}
+
+// Quick runs add no claim of the slow lane: only polls look for slow jobs
+// when none are known to be due.
+func TestQuickRunsDoNotClaimTheSlowLane(t *testing.T) {
+	db, _ := openSQLite(t)
+	const jobs = 30
+	for i := range jobs {
+		upsert(t, db, Spec{Kind: "quick", Key: strconv.Itoa(i), Schedule: Every(time.Hour), Misfire: RunOnce, Enabled: true})
+	}
+	rec := &recorder{}
+	counted := &countClaims{JobStore: db}
+	r := newRunner(counted)
+	r.Register(KindSpec{Kind: "quick", Handler: rec.handle, Timeout: time.Minute, Concurrency: 2, SlowAfter: time.Minute})
+	r.Start(context.Background())
+	waitFor(t, func() bool { return rec.count() == jobs })
+	stop(t, r)
+	if counted.slow != 1 {
+		t.Errorf("%d slow claims for one poll, want 1", counted.slow)
+	}
+}
+
+// countClaims counts the claims of the slow lane.
+type countClaims struct {
+	store.JobStore
+	slow int
+}
+
+func (c *countClaims) ClaimSlowJobs(ctx context.Context, kind, owner string, lease time.Duration, limit int, slowAfter time.Duration) ([]*models.ScheduledJob, error) {
+	c.slow++
+	return c.JobStore.ClaimSlowJobs(ctx, kind, owner, lease, limit, slowAfter)
+}
+
 // kickAfterFinish runs kick once, right after the first FinishJob commits,
 // while the finishing run still holds its slot.
 type kickAfterFinish struct {

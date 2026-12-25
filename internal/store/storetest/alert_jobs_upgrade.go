@@ -64,7 +64,7 @@ func CheckAlertJobsUpgrade(t *testing.T, s store.Store) {
 
 	// The backfilled jobs are due in the store's own time comparison; the
 	// paused rule is not claimed.
-	claimed, err := s.ClaimJobs(ctx, string(alerts.EvaluateKind), "upgrade-check", time.Minute, 10)
+	claimed, err := s.ClaimJobs(ctx, string(alerts.EvaluateKind), "upgrade-check", time.Minute, 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

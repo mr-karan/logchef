@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -46,6 +47,79 @@ func RunJobs(t *testing.T, open Opener, rowLocks bool, hooks LeaseHooks) {
 	t.Run("TakeoverWhileHoldIsOpen", func(t *testing.T) { testTakeoverHoldFirst(t, open(t), open(t), rowLocks, hooks) })
 	t.Run("ScheduleChangeDuringRun", func(t *testing.T) { testScheduleChangeDuringRun(t, open(t)) })
 	t.Run("CronFirstRun", func(t *testing.T) { testCronFirstRun(t, open(t)) })
+	t.Run("ClaimSlowJobs", func(t *testing.T) { testClaimSlowJobs(t, open(t), open(t)) })
+}
+
+// testClaimSlowJobs checks that a claim by any replica sorts a job by how long
+// its last finished run took, and the order of the slow ones.
+func testClaimSlowJobs(t *testing.T, a, b store.Store) {
+	ctx := context.Background()
+	add := func(key string) {
+		upsertJob(t, a, jobs.Spec{Kind: "lanes", Key: key, Schedule: jobs.Every(time.Hour), Misfire: jobs.RunOnce, Enabled: true})
+	}
+	// try claims one job of the lane, or returns nil.
+	try := func(claim func(context.Context, string, string, time.Duration, int, time.Duration) ([]*models.ScheduledJob, error), slowAfter time.Duration) *models.ScheduledJob {
+		t.Helper()
+		got, err := claim(ctx, "lanes", "owner-b", heldLease, 1, slowAfter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) == 0 {
+			return nil
+		}
+		return got[0]
+	}
+	// finish ends the run and leaves the job due since its last due time.
+	finish := func(job *models.ScheduledJob, status string) {
+		t.Helper()
+		if done, err := a.FinishJob(ctx, job.ID, job.LeaseToken, models.JobRunResult{ScheduleKind: job.ScheduleKind, ScheduleExpr: job.ScheduleExpr, Timezone: job.Timezone, NextRunAt: job.NextRunAt, Status: status}); err != nil || !done {
+			t.Fatalf("FinishJob = %v, %v", done, err)
+		}
+	}
+	const slowAfter = 20 * time.Millisecond
+
+	add("stopped")
+	stopped := try(b.ClaimJobs, slowAfter)
+	add("hangs")
+	if try(b.ClaimSlowJobs, slowAfter) != nil {
+		t.Error("a job that never ran counts as slow")
+	}
+	hangs := try(b.ClaimJobs, slowAfter)
+	if hangs == nil {
+		t.Fatal("neither claim takes a job that never ran")
+	}
+	time.Sleep(300 * time.Millisecond)
+	add("hiccup") // due 300 ms later, its run 270 ms shorter
+	hiccup := try(b.ClaimJobs, slowAfter)
+	time.Sleep(30 * time.Millisecond)
+	finish(hiccup, "ok")
+	finish(stopped, "lost")
+	finish(hangs, "ok")
+
+	if job := try(b.ClaimJobs, slowAfter); job != nil {
+		t.Errorf("ClaimJobs took %s, whose last run was slow", job.Key)
+	}
+	if job := try(b.ClaimSlowJobs, time.Hour); job != nil {
+		t.Errorf("ClaimSlowJobs took %s, whose last run was shorter than slowAfter", job.Key)
+	}
+	var order []string
+	for range 3 {
+		job := try(b.ClaimSlowJobs, slowAfter)
+		if job == nil {
+			t.Fatalf("slow claims = %v, then nothing; want three", order)
+		}
+		order = append(order, job.Key)
+		if job.Key == "hiccup" {
+			hiccup = job
+		}
+	}
+	if want := []string{"hiccup", "hangs", "stopped"}; !slices.Equal(order, want) {
+		t.Errorf("slow claims = %v, want %v", order, want)
+	}
+	finish(hiccup, "ok")
+	if job := try(b.ClaimJobs, time.Hour); job == nil || job.Key != "hiccup" {
+		t.Errorf("ClaimJobs = %v, want hiccup back after a quick run", job)
+	}
 }
 
 // testCronFirstRun checks that a cron job, new or with a changed schedule,
@@ -64,7 +138,7 @@ func testCronFirstRun(t *testing.T, s store.Store) {
 	if created.ScheduleKind != "cron" || created.ScheduleExpr != "30 9 * * *" || created.Timezone != "Asia/Kolkata" {
 		t.Errorf("stored schedule = %q %q %q", created.ScheduleKind, created.ScheduleExpr, created.Timezone)
 	}
-	if got, err := s.ClaimJobs(ctx, "cron-first", "owner-a", time.Minute, 10); err != nil || len(got) != 0 {
+	if got, err := s.ClaimJobs(ctx, "cron-first", "owner-a", time.Minute, 10, 0); err != nil || len(got) != 0 {
 		t.Errorf("claimed a cron job before its first occurrence: %v, %v", got, err)
 	}
 
@@ -119,7 +193,7 @@ func testJobDefinitions(t *testing.T, s store.Store) {
 	if kept.JobDefinition != def || !kept.NextRunAt.Equal(later) || kept.ID != created.ID || kept.LeaseToken != 1 {
 		t.Errorf("an update without a schedule change = %+v, want the definition and next_run_at %v kept", kept, later)
 	}
-	if got, err := s.ClaimJobs(ctx, "defs", "owner-a", time.Minute, 10); err != nil || len(got) != 0 {
+	if got, err := s.ClaimJobs(ctx, "defs", "owner-a", time.Minute, 10, 0); err != nil || len(got) != 0 {
 		t.Errorf("claimed a disabled job: %v, %v", got, err)
 	}
 
@@ -230,7 +304,7 @@ func testTakeoverClaimFirst(t *testing.T, a, b store.Store, hooks LeaseHooks) {
 	ctx := context.Background()
 	upsertJob(t, a, jobs.Spec{Kind: "takeover-1", Key: "k", Schedule: jobs.Every(time.Minute), Misfire: jobs.RunOnce, Enabled: true})
 	runA := claimOne(t, a, "takeover-1", "owner-a", heldLease)
-	if got, err := b.ClaimJobs(ctx, "takeover-1", "owner-b", time.Minute, 10); err != nil || len(got) != 0 {
+	if got, err := b.ClaimJobs(ctx, "takeover-1", "owner-b", time.Minute, 10, 0); err != nil || len(got) != 0 {
 		t.Fatalf("B claimed %v (error %v) inside A's lease", got, err)
 	}
 	expireJobLease(t, hooks, runA.ID)
@@ -273,7 +347,7 @@ func testTakeoverHoldFirst(t *testing.T, a, b store.Store, rowLocks bool, hooks 
 			return err
 		}
 		go func() {
-			got, err := b.ClaimJobs(ctx, "takeover-2", "owner-b", time.Minute, 2)
+			got, err := b.ClaimJobs(ctx, "takeover-2", "owner-b", time.Minute, 2, 0)
 			claimed <- claimResult{got, err}
 		}()
 		if err := claimDuringHold(claimed, rowLocks); err != nil {
@@ -393,7 +467,7 @@ func mustGetJob(t *testing.T, s store.JobStore, kind, key string) *models.Schedu
 
 func claimOne(t *testing.T, s store.JobStore, kind, owner string, lease time.Duration) *models.ScheduledJob {
 	t.Helper()
-	got, err := s.ClaimJobs(context.Background(), kind, owner, lease, 10)
+	got, err := s.ClaimJobs(context.Background(), kind, owner, lease, 10, 0)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("ClaimJobs(%s, %s) = %v, %v; want one job", kind, owner, got, err)
 	}
