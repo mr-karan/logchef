@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A VictoriaLogs or Loki source that stays down logs one warning when it fails
   and one line when it recovers, not a warning every 30 seconds. Repeated
   failures are logged at debug level.
+- `logchef query --dry-run` no longer runs the query. It asks the server only to
+  translate the LogchefQL. ClickHouse SQL now ends with the `LIMIT` from
+  `--limit`.
 - The CLI accepts gzip responses, so query results and `sql --stream` rows use
   less bandwidth. CSV export downloads and live tail stay uncompressed.
 - MCP tools and AI query generation send JSON without indentation, so models
