@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The server starts without waiting for VictoriaLogs and Loki sources. Before,
   each source that did not answer delayed the UI, API, alerts and health
   endpoint by 5 seconds. A source shows as disconnected until its first health
-  check, which runs right after the start.
+  check, which runs right after the start. Sources that provisioning creates are
+  still checked once before the server starts.
 
 ## [2.9.0] - 2026-12-17
 
