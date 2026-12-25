@@ -17,7 +17,8 @@ def shard_packages(shard):
     )
     module = output("go", "list", "-m")[0]
     server = f"{module}/internal/server"
-    core = {f"{module}/internal/{name}" for name in ("core", "provisioning")}
+    # The slowest packages outside the other shards, to even out the two package jobs.
+    core = {f"{module}/internal/{name}" for name in ("core", "provisioning", "store/storetest", "victorialogs")}
     stores = {f"{module}/internal/store/{name}" for name in ("sqlite", "postgres")}
     remaining = packages.keys() - {server} - core - stores
 
