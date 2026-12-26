@@ -250,11 +250,11 @@ func TestUpdateTeamNameConflict(t *testing.T) {
 		t.Fatalf("CreateTeam(beta): %v", err)
 	}
 
-	if _, _, err := UpdateTeam(ctx, db, log, teamA.ID, models.Team{Name: "team-beta"}, nil); !errors.Is(err, ErrTeamAlreadyExists) {
+	if _, _, err := UpdateTeam(ctx, db, log, teamA.ID, TeamUpdate{Name: new("team-beta")}, nil); !errors.Is(err, ErrTeamAlreadyExists) {
 		t.Errorf("UpdateTeam(rename to existing) err = %v, want ErrTeamAlreadyExists", err)
 	}
 
-	if _, _, err := UpdateTeam(ctx, db, log, teamA.ID, models.Team{Name: "team-alpha-renamed"}, nil); err != nil {
+	if _, _, err := UpdateTeam(ctx, db, log, teamA.ID, TeamUpdate{Name: new("team-alpha-renamed")}, nil); err != nil {
 		t.Errorf("UpdateTeam(rename to free name): %v", err)
 	}
 	updated, err := GetTeam(ctx, db, teamA.ID)
@@ -262,7 +262,7 @@ func TestUpdateTeamNameConflict(t *testing.T) {
 		t.Errorf("GetTeam after rename = %+v / %v", updated, err)
 	}
 
-	if _, _, err := UpdateTeam(ctx, db, log, models.TeamID(999999), models.Team{Name: "whatever"}, nil); !errors.Is(err, ErrTeamNotFound) {
+	if _, _, err := UpdateTeam(ctx, db, log, models.TeamID(999999), TeamUpdate{Name: new("whatever")}, nil); !errors.Is(err, ErrTeamNotFound) {
 		t.Errorf("UpdateTeam(missing team) err = %v, want ErrTeamNotFound", err)
 	}
 }
