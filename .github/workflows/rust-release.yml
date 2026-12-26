@@ -226,6 +226,17 @@ jobs:
           version="${tag#cli-v}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
+      # A stable tag without its "### CLI X.Y.Z" part in the changelog stops here.
+      - name: Take the release notes from CHANGELOG.md
+        id: notes
+        run: |
+          notes="$RUNNER_TEMP/release-notes.md"
+          if python3 .github/scripts/release-notes.py "$GITHUB_REF_NAME" > "$notes"; then
+            echo "path=$notes" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_REF_NAME#cli-v}" != *-* ]]; then
+            exit 1
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -233,7 +244,8 @@ jobs:
           prerelease: ${{ steps.prerelease.outputs.is_prerelease }}
           # "Latest" belongs to the server release; the docs point users at it.
           make_latest: false
-          generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.path }}
+          generate_release_notes: ${{ steps.notes.outputs.path == '' }}
           files: |
             dist/*.tar.gz
             dist/*.zip

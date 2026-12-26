@@ -829,11 +829,47 @@ const unreleasedShots = [
       <p>What's new in Logchef.</p>
     </header>
 
+    <article class="version" id="v2.10.0">
+      <div class="version-header">
+        <a class="version-tag" href="#v2.10.0">v2.10.0</a>
+        <span class="version-date">Dec 26, 2026</span>
+        <span class="version-badge">Latest</span>
+        <a href="https://github.com/mr-karan/logchef/releases/tag/v2.10.0" class="version-link" target="_blank" rel="noopener">Release notes &rarr;</a>
+      </div>
+
+      <p class="release-intro">
+        This release has no database migration, so you can go back to v2.9.0 on the same metadata database. After you upgrade, look for alert rules with a threshold of 0 that nobody meant to set: saving a rule with an empty threshold used to store 0. The <a href="https://github.com/mr-karan/logchef/releases/tag/v2.10.0">release notes</a> list small changes that scripts may notice.
+      </p>
+
+      <div class="change-section">
+        <div class="change-type changed">Changed</div>
+        <ul class="change-list">
+          <li>Dashboards refresh only panels whose cached result has expired, and pause while the browser tab is hidden.</li>
+          <li>Explorer sends one request per Run, and skips the histogram query while the chart is hidden.</li>
+          <li>Leaving Explorer during a download stops the query on the server.</li>
+          <li>The web UI serves its own font and no longer contacts Google Fonts.</li>
+          <li>Renaming a team through the API with only <code>name</code> keeps its description.</li>
+        </ul>
+      </div>
+
+      <div class="change-section">
+        <div class="change-type fixed">Fixed</div>
+        <ul class="change-list">
+          <li>Saving an alert with an empty threshold asks for a value and no longer stores 0.</li>
+          <li>Clicking a long number or a value such as <code>0123</code> in the Explorer sidebar filters on that exact value.</li>
+          <li>Copy buttons work when Logchef is opened over plain HTTP, and a new token stays on screen until you close it.</li>
+          <li>The Sources, Teams, People, Service Tokens, Dashboards and Alerts pages show an error with a Retry button when their list fails to load.</li>
+          <li>CSV downloads and report attachments write large decimal numbers in full.</li>
+          <li>On Postgres, collection items show who created the query.</li>
+          <li><a href="https://github.com/mr-karan/logchef/releases/tag/cli-v0.7.0">CLI 0.7.0</a> uses the team, source or collection you pick, searches the window that <code>find --since</code> names, and ends quietly when its output is piped into <code>head</code>.</li>
+        </ul>
+      </div>
+    </article>
+
     <article class="version" id="v2.9.0">
       <div class="version-header">
         <a class="version-tag" href="#v2.9.0">v2.9.0</a>
         <span class="version-date">Dec 17, 2026</span>
-        <span class="version-badge">Latest</span>
         <a href="https://github.com/mr-karan/logchef/releases/tag/v2.9.0" class="version-link" target="_blank" rel="noopener">Release notes &rarr;</a>
       </div>
 
