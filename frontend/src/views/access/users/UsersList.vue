@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
+import ErrorAlert from "@/components/ui/ErrorAlert.vue";
 import {
   EmptyState,
   LoadingState,
@@ -32,7 +33,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { teamsApi, type TeamMembershipSummary } from "@/api/teams";
-import { isSuccessResponse } from "@/api/types";
+import { getErrorMessage, isSuccessResponse } from "@/api/types";
 import type { User } from "@/types";
 import { useAuthStore } from "@/stores/auth";
 import { useMetaStore } from "@/stores/meta";
@@ -57,6 +58,7 @@ const teamsStore = useTeamsStore();
 const { isLoading } = storeToRefs(usersStore);
 const { roleLabel } = useTeamRoles();
 
+const loadError = ref<string | null>(null);
 const allMemberships = ref<TeamMembershipSummary[]>([]);
 // Until memberships load, every user would look teamless: views that depend
 // on them show this status instead of an empty list.
@@ -218,6 +220,11 @@ async function confirmDelete() {
   }
 }
 
+async function loadUsers() {
+  const result = await usersStore.loadUsers(true);
+  loadError.value = result.success ? null : getErrorMessage(result.error);
+}
+
 async function loadMemberships() {
   try {
     const response = await teamsApi.listAllMemberships();
@@ -255,7 +262,7 @@ watch(
 
 onMounted(async () => {
   await Promise.all([
-    usersStore.loadUsers(true),
+    loadUsers(),
     teamsStore.loadAdminTeams(true),
     loadMemberships(),
   ]);
@@ -272,6 +279,14 @@ onMounted(async () => {
     </PageHeader>
 
     <LoadingState v-if="isLoading && humanUsers.length === 0" :label="t('access.loadingUsers')" />
+
+    <ErrorAlert
+      v-else-if="loadError && humanUsers.length === 0"
+      :error="loadError"
+      :title="t('ui.failedToLoad')"
+      :retry-label="t('ui.retry')"
+      @retry="loadUsers"
+    />
 
     <EmptyState
       v-else-if="humanUsers.length === 0"
