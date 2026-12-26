@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `teams`, `sources`, `collections`, `saved-queries`, `history` and
   `config list` tables no longer crash on long names or descriptions with
   non-English letters. Shortened text now ends in `…`.
+- CLI commands piped into a reader that stops early, such as
+  `logchef query … | head -1`, end quietly instead of with a panic message.
+  The exit status is 141, as for other command-line tools.
 
 ## [2.9.0] - 2026-12-17
 

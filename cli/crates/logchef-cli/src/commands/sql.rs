@@ -361,7 +361,7 @@ pub async fn run(args: SqlArgs, global: GlobalArgs) -> Result<()> {
                         .await
                         .context("Failed to download CSV export")?;
 
-                    let mut stdout = std::io::stdout().lock();
+                    let mut stdout = crate::output::stdout();
                     loop {
                         match response.chunk().await {
                             Ok(Some(chunk)) => {
@@ -448,7 +448,7 @@ pub async fn run(args: SqlArgs, global: GlobalArgs) -> Result<()> {
             .await
             .context("SQL stream failed")?;
 
-        let mut stdout = std::io::stdout().lock();
+        let mut stdout = crate::output::stdout();
         loop {
             match response.chunk().await {
                 Ok(Some(chunk)) => {
