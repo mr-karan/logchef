@@ -346,6 +346,10 @@ func (d *Drainer) attempt(ctx context.Context, log *slog.Logger, dest *models.No
 			return errReservationLost
 		}
 	}
+	// The run can end during the checks above.
+	if ctx.Err() != nil {
+		return errNotStarted
+	}
 	if dest.Type == models.DestinationTypeEmail {
 		var marked bool
 		var err error
