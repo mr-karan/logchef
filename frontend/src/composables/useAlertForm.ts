@@ -421,13 +421,15 @@ WHERE ${timeFilter}`,
 
   const isDisabled = computed(() => !props.teamId || !props.sourceId || isSubmitting.value);
 
+  // v-model.number leaves an empty string in a cleared input.
+  const thresholdError = computed(() => (Number.isFinite(form.threshold_value) ? null : t("alerts.thresholdRequired")));
+
   const isValid = computed(() => {
     const hasName = !!form.name.trim();
-    const hasThreshold = form.threshold_value !== undefined;
     const hasFrequency = form.frequency_seconds > 0;
     const hasLookback = form.lookback_seconds > 0;
 
-    return hasName && !!ruleQuery.value && hasThreshold && hasFrequency && hasLookback;
+    return hasName && !!ruleQuery.value && !thresholdError.value && hasFrequency && hasLookback;
   });
 
   function addLabel() {
@@ -529,9 +531,9 @@ WHERE ${timeFilter}`,
     return conditionQuery(condition, form.aggregate_function, field, groupBy.value);
   });
 
-  // The rule as the test and backtest routes run it; null until it has a query.
+  // The rule as the test and backtest routes run it; null until it has a query and a threshold.
   const testRequest = computed<TestAlertQueryRequest | null>(() => {
-    if (!props.teamId || !props.sourceId || !ruleQuery.value) {
+    if (!props.teamId || !props.sourceId || !ruleQuery.value || thresholdError.value) {
       return null;
     }
     return {
@@ -675,6 +677,7 @@ WHERE ${timeFilter}`,
     conditionTemplates,
     queryTemplates,
     lookbackWarning,
+    thresholdError,
     applyConditionTemplate,
     applyTemplate,
     teamMembers,

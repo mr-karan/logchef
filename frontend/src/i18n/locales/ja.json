@@ -1117,6 +1117,7 @@
   "alerts.wholeResult": "結果全体",
   "alerts.groupsFiring": "{count} 件発火中",
   "alerts.stateNoData": "データなし",
+  "alerts.thresholdRequired": "しきい値を入力してください。",
   "alerts.noDataPolicy": "クエリが行を返さない場合",
   "alerts.noDataPolicyZero": "0 をしきい値と比較",
   "alerts.noDataPolicyNoData": "データなしとして報告",

@@ -1117,6 +1117,7 @@
   "alerts.wholeResult": "Résultat entier",
   "alerts.groupsFiring": "{count} déclenchés",
   "alerts.stateNoData": "Aucune donnée",
+  "alerts.thresholdRequired": "Saisissez une valeur de seuil.",
   "alerts.noDataPolicy": "Quand la requête ne renvoie aucune ligne",
   "alerts.noDataPolicyZero": "Comparer 0 au seuil",
   "alerts.noDataPolicyNoData": "Signaler l'absence de données",

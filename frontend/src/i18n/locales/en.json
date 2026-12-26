@@ -1937,6 +1937,7 @@
   "alerts.wholeResult": "Whole result",
   "alerts.groupsFiring": "{count} firing",
   "alerts.stateNoData": "No data",
+  "alerts.thresholdRequired": "Enter a threshold value.",
   "alerts.noDataPolicy": "When the query returns no rows",
   "alerts.noDataPolicyZero": "Compare 0 with the threshold",
   "alerts.noDataPolicyNoData": "Report no data",
