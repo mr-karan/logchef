@@ -20,6 +20,7 @@ import { Loader2, Plus, Trash2, Copy, Key, Calendar, Clock, Shield, AlertTriangl
 import { formatDate } from '@/utils/format'
 import { formatScopes, READ_ONLY_SCOPES, type TokenScope } from '@/lib/tokenScopes'
 import { getExpiryStatus, isTokenExpired } from '@/lib/tokenExpiry'
+import { copyText } from '@/utils/clipboard'
 
 const { t } = useI18n();
 
@@ -92,6 +93,7 @@ const handleSubmit = async () => {
 }
 
 const handleCreateToken = async () => {
+    if (isCreatingToken.value) return
     if (!newTokenName.value.trim()) {
         toast({
             get title() { return t('ui.error'); },
@@ -138,7 +140,7 @@ const confirmDeleteToken = async () => {
 
 const copyToClipboard = async (text: string) => {
     try {
-        await navigator.clipboard.writeText(text)
+        await copyText(text)
     } catch (err) {
         toast({
             get title() { return t('ui.error'); },
@@ -339,7 +341,7 @@ const closeTokenDisplay = () => {
 
         <!-- Token Display Dialog -->
         <Dialog v-model:open="showTokenDisplay">
-            <DialogContent class="sm:max-w-[500px]">
+            <DialogContent class="sm:max-w-[500px]" @interact-outside.prevent @escape-key-down.prevent>
                 <DialogHeader>
                     <DialogTitle class="flex items-center gap-2">
                         <Key class="h-5 w-5" />

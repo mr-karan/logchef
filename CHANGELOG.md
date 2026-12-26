@@ -83,6 +83,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing exists yet.
 - Renaming a team through the API with only `name` keeps its description. It used
   to be erased. Send an empty `description` to clear it.
+- Every copy button works when Logchef is opened over plain HTTP, including the
+  one for a new service or API token.
+- A new token stays on screen until you close it with a button. Clicking outside
+  the dialog or pressing Escape no longer hides a secret that is shown only once.
+- Pressing Enter twice, or double-clicking Create, no longer makes a second token
+  or service account.
 
 ## [2.9.0] - 2026-12-17
 

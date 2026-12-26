@@ -16,6 +16,7 @@ import TokenScopePicker from "@/components/tokens/TokenScopePicker.vue";
 import { useServiceAccountsStore } from "@/stores/serviceAccounts";
 import { useTeamsStore } from "@/stores/teams";
 import { useToast } from "@/composables/useToast";
+import { copyText } from "@/utils/clipboard";
 import { formatDate } from "@/utils/format";
 import { formatScopes, READ_ONLY_SCOPES, type TokenScope } from "@/lib/tokenScopes";
 import { getExpiryStatus, isTokenExpired } from "@/lib/tokenExpiry";
@@ -86,6 +87,10 @@ const expiryOptions = [
 ];
 
 const accounts = computed(() => serviceAccountsStore.accounts);
+const isCreatingAccount = computed(() => serviceAccountsStore.isLoadingOperation("createServiceAccount"));
+const isCreatingToken = computed(() =>
+  selectedAccount.value !== null && serviceAccountsStore.isLoadingOperation(`createServiceAccountToken-${selectedAccount.value.id}`)
+);
 
 onMounted(async () => {
   await loadAccountsAndTokens();
@@ -165,6 +170,7 @@ function openTokenDialog(account: User) {
 }
 
 async function createAccount() {
+  if (isCreatingAccount.value) return;
   const name = newAccountName.value.trim();
   if (!name) {
     toast({ title: t('ui.error'), description: t('access.enterServiceAccountName'), variant: "destructive" });
@@ -179,7 +185,7 @@ async function createAccount() {
 }
 
 async function createToken() {
-  if (!selectedAccount.value) return;
+  if (!selectedAccount.value || isCreatingToken.value) return;
   if (!newTokenName.value.trim()) {
     toast({ title: t('ui.error'), description: t('access.enterTokenName'), variant: "destructive" });
     return;
@@ -222,7 +228,7 @@ async function confirmDeleteToken() {
 
 async function copyToClipboard(text: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyText(text);
   } catch {
     toast({ title: t('ui.error'), description: t('pages.copyFailed'), variant: "destructive" });
   }
@@ -260,8 +266,8 @@ function closeTokenDisplay() {
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" @click="showCreateAccountDialog = false">{{ t('ui.cancel') }}</Button>
-              <Button type="button" @click="createAccount" :disabled="serviceAccountsStore.isLoadingOperation('createServiceAccount') || !newAccountName.trim()">
-                <Loader2 v-if="serviceAccountsStore.isLoadingOperation('createServiceAccount')" class="mr-2 h-4 w-4 animate-spin" />
+              <Button type="button" @click="createAccount" :disabled="isCreatingAccount || !newAccountName.trim()">
+                <Loader2 v-if="isCreatingAccount" class="mr-2 h-4 w-4 animate-spin" />
                 {{ t('ui.create') }}
               </Button>
             </DialogFooter>
@@ -382,7 +388,8 @@ function closeTokenDisplay() {
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" @click="showCreateTokenDialog = false">{{ t('ui.cancel') }}</Button>
-          <Button type="button" @click="createToken" :disabled="!newTokenName.trim() || selectedScopes.length === 0">
+          <Button type="button" @click="createToken" :disabled="isCreatingToken || !newTokenName.trim() || selectedScopes.length === 0">
+            <Loader2 v-if="isCreatingToken" class="mr-2 h-4 w-4 animate-spin" />
             {{ t('access.createToken') }}
           </Button>
         </DialogFooter>
@@ -390,7 +397,7 @@ function closeTokenDisplay() {
     </Dialog>
 
     <Dialog v-model:open="showTokenDisplay">
-      <DialogContent class="sm:max-w-[560px]">
+      <DialogContent class="sm:max-w-[560px]" @interact-outside.prevent @escape-key-down.prevent>
         <DialogHeader>
           <DialogTitle>{{ t('access.serviceTokenCreated') }}</DialogTitle>
           <DialogDescription>{{ t('access.copyTokenNow') }}</DialogDescription>
