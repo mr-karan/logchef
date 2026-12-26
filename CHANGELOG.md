@@ -71,6 +71,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Names such as `svc-12` in Explorer results are no longer shown as a date.
 - Sidebar field values load for a VictoriaLogs source with the optimizer on when
   some logs lack the field. Those logs are counted as `(empty)`.
+- Opening `/logs` or `/settings` shows the Explorer or your profile, not a Not
+  Found page.
 
 ## [2.9.0] - 2026-12-17
 
