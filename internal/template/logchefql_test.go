@@ -1,6 +1,7 @@
 package template_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mr-karan/logchef/internal/logchefql"
@@ -45,5 +46,39 @@ func TestSubstituteLogchefQLVariables(t *testing.T) {
 				t.Fatalf("got %q, %v; want %q, error=%v", got, err, tt.want, tt.wantErr)
 			}
 		})
+	}
+}
+
+// An unescaped backslash right before a variable must not combine with the
+// value's first character: the value arrives whole and stays in its string.
+// The backslash itself is dropped, as before any character without an escape,
+// but stays before the quote that does not delimit the string.
+func TestSubstituteLogchefQLVariableAfterBackslash(t *testing.T) {
+	values := []string{
+		"name", "temp", "root", "foo", "500", "n", `\`, `\\`, `\name`, `"`, `'`, "\nx",
+		`" or level="ERROR`, `' or level='ERROR`, `" or level=ERROR or a=`, `\" or level=ERROR or a=`,
+	}
+	for _, tt := range []struct{ query, prefix, keepsBackslash string }{
+		{`path="C:\{{v}}" and app='5"'`, `C:`, `'`},
+		{`path='C:\{{v}}' and app="5'"`, `C:`, `"`},
+		{`path="C:\\{{v}}" and app='5"'`, `C:\`, ""},
+		{`path='C:\\\{{ v }}' and app="5'"`, `C:\`, `"`},
+	} {
+		for _, value := range values {
+			t.Run(tt.query+" "+value, func(t *testing.T) {
+				got, err := template.SubstituteLogchefQLVariables(tt.query, []template.Variable{{Name: "v", Type: template.TypeText, Value: value}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := tt.prefix + value
+				if tt.keepsBackslash != "" && strings.HasPrefix(strings.TrimLeft(value, `\`), tt.keepsBackslash) {
+					want = tt.prefix + `\` + value
+				}
+				result := logchefql.Translate(got, nil)
+				if !result.Valid || len(result.Conditions) != 2 || result.Conditions[0].Value != want {
+					t.Errorf("%s: conditions %+v, want path = %q", got, result.Conditions, want)
+				}
+			})
+		}
 	}
 }

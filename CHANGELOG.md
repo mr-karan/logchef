@@ -97,6 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When the metadata database fails, the service account and collection member
   requests answer with a server error. Before, they said the account was not
   found, or showed the raw database error.
+- A LogchefQL variable right after a backslash in quotes keeps its value. Before,
+  `"\{{name}}"` turned a value such as `name` into a line break and `ame`.
 
 ## [2.9.0] - 2026-12-17
 
