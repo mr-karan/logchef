@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The date and time picker for variables does not apply a day that does not exist,
   such as 31 February, or an hour such as 25:00. It used to change them to a
   later date without a warning.
+- Shortened counts in Explorer, in autocomplete and in the CLI histogram move to
+  the next unit when they round up. 999,999 shows as `1.0M`, not `1000.0K`, and a
+  billion shows as `1.0B`.
 
 ## [2.9.0] - 2026-12-17
 

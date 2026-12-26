@@ -27,6 +27,17 @@ export function formatDate(
   }
 }
 
+/**
+ * Scales a count of 1000 or more to K, M or B with one decimal. The unit is
+ * chosen after rounding, so 999,999 is 1 M and not 1000 K.
+ */
+export function scaleCount(count: number): { value: number; unit: string } {
+  const round = (value: number) => Math.round(value * 10) / 10;
+  if (round(count / 1e3) < 1000) return { value: round(count / 1e3), unit: "K" };
+  if (round(count / 1e6) < 1000) return { value: round(count / 1e6), unit: "M" };
+  return { value: round(count / 1e9), unit: "B" };
+}
+
 /** Writes whole seconds exactly, such as "30s", "1h 30m" or "24h". */
 export function formatDuration(seconds: number): string {
   const parts = [

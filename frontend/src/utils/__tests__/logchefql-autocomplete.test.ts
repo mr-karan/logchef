@@ -459,10 +459,12 @@ describe('formatCountShort', () => {
     [1000, '1.0K'],
     [1700, '1.7K'],
     [15000, '15.0K'],
-    [999999, '1000.0K'],
+    [999900, '999.9K'],
+    [999999, '1.0M'],
     [1000000, '1.0M'],
     [1500000, '1.5M'],
     [10000000, '10.0M'],
+    [999999999, '1.0B'],
   ])('formatCountShort(%d) → %s', (count, expected) => {
     expect(formatCountShort(count)).toBe(expected)
   })

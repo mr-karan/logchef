@@ -177,18 +177,19 @@ pub fn thousands(n: i64) -> String {
 /// under 1000 are returned as plain integers.
 pub fn compact(n: i64) -> String {
     let sign = if n < 0 { "-" } else { "" };
-    let v = n.unsigned_abs() as f64;
-    let (num, suffix) = if v >= 1e12 {
-        (v / 1e12, "T")
-    } else if v >= 1e9 {
-        (v / 1e9, "B")
-    } else if v >= 1e6 {
-        (v / 1e6, "M")
-    } else if v >= 1e3 {
-        (v / 1e3, "k")
-    } else {
-        return format!("{}{}", sign, n.unsigned_abs());
-    };
+    if n.unsigned_abs() < 1000 {
+        return n.to_string();
+    }
+    let mut num = n.unsigned_abs() as f64 / 1e3;
+    let mut suffix = "k";
+    // Rounds first, so 999_999 is 1.0M and not 1000k.
+    for larger in ["M", "B", "T"] {
+        if num.round() < 1000.0 {
+            break;
+        }
+        num /= 1e3;
+        suffix = larger;
+    }
     if num >= 100.0 {
         format!("{}{:.0}{}", sign, num, suffix)
     } else {
@@ -1471,6 +1472,11 @@ mod tests {
         assert_eq!(compact(1234), "1.2k");
         assert_eq!(compact(3_400_000), "3.4M");
         assert_eq!(compact(150_000), "150k");
+        assert_eq!(compact(999_499), "999k");
+        assert_eq!(compact(999_999), "1.0M");
+        assert_eq!(compact(-999_999), "-1.0M");
+        assert_eq!(compact(999_999_999), "1.0B");
+        assert_eq!(compact(999_999_999_999), "1.0T");
     }
 
     #[test]
