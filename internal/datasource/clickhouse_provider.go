@@ -1003,49 +1003,59 @@ func extractTTLFromCreateQuery(createQuery string) string {
 	return parseTTLExpression(createQuery[ttlIndex+5:])
 }
 
+// parseTTLExpression returns the rules of a TTL clause that delete rows. It
+// leaves out TO DISK and TO VOLUME rules, which move data, and the table
+// settings after the clause.
 func parseTTLExpression(ttlPart string) string {
-	if ttlPart == "" {
-		return ""
+	var (
+		rules []string
+		start int
+		moves bool
+		depth int
+		quote byte
+	)
+	endRule := func(end int) {
+		rule := strings.TrimSpace(ttlPart[start:end])
+		if n := len(rule) - len(" DELETE"); hasPrefixFold(rule[max(n, 0):], " DELETE") {
+			rule = strings.TrimSpace(rule[:n])
+		}
+		if rule != "" && !moves {
+			rules = append(rules, rule)
+		}
+		start, moves = end+1, false
 	}
-
-	parenCount := 0
-	endIndex := len(ttlPart)
-
-	for i, char := range ttlPart {
-		switch char {
-		case '(':
-			parenCount++
-		case ')':
-			parenCount--
-			if parenCount == 0 {
-				remaining := strings.TrimSpace(ttlPart[i+1:])
-				upperRemaining := strings.ToUpper(remaining)
-				if strings.HasPrefix(upperRemaining, "SETTINGS") ||
-					strings.HasPrefix(upperRemaining, "DELETE") ||
-					strings.HasPrefix(upperRemaining, "TO DISK") ||
-					strings.HasPrefix(upperRemaining, "TO VOLUME") ||
-					remaining == "" {
-					endIndex = i
-					break
-				}
+	for i := 0; i < len(ttlPart); i++ {
+		c := ttlPart[i]
+		switch {
+		case quote != 0:
+			switch c {
+			case '\\':
+				i++
+			case quote:
+				quote = 0
 			}
-		case ' ':
-			if parenCount == 0 {
-				remaining := strings.TrimSpace(ttlPart[i:])
-				upperRemaining := strings.ToUpper(remaining)
-				if strings.HasPrefix(upperRemaining, "SETTINGS") ||
-					strings.HasPrefix(upperRemaining, "DELETE") ||
-					strings.HasPrefix(upperRemaining, "TO DISK") ||
-					strings.HasPrefix(upperRemaining, "TO VOLUME") {
-					endIndex = i
-					break
-				}
-			}
+		case c == '\'' || c == '`' || c == '"':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case depth > 0:
+		case c == ',':
+			endRule(i)
+		case hasPrefixFold(ttlPart[i:], " SETTINGS "):
+			endRule(i)
+			return strings.Join(rules, ", ")
+		case hasPrefixFold(ttlPart[i:], " TO DISK "), hasPrefixFold(ttlPart[i:], " TO VOLUME "):
+			moves = true
 		}
 	}
+	endRule(len(ttlPart))
+	return strings.Join(rules, ", ")
+}
 
-	ttlExpr := strings.TrimSpace(ttlPart[:endIndex])
-	return strings.TrimRight(ttlExpr, ",")
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
 func getStatsTableLocation(source *models.Source, tableInfo *clickhouse.TableInfo) (database, table string) {
