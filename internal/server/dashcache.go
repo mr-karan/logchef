@@ -162,12 +162,12 @@ func dashboardStreamErrorStatus(err error) int {
 // max_entry_bytes. On overflow it returns errCacheBudgetExceeded and the caller
 // falls back to the unbuffered streaming path. A fill that succeeds passes
 // its query stats to filled.
-func (s *Server) fillClickHouseStream(userID models.UserID, teamID models.TeamID, sourceID models.SourceID, params datasource.QueryRequest, cfg queryStreamConfig, filled func(models.QueryStats)) func(ctx context.Context) ([]byte, error) {
-	return s.dashboardQueryFill(userID, teamID, sourceID, params.RawQuery, func(ctx context.Context, queryID string) ([]byte, error) {
+func (s *Server) fillClickHouseStream(userID models.UserID, teamID models.TeamID, source *models.Source, params datasource.QueryRequest, cfg queryStreamConfig, filled func(models.QueryStats)) func(ctx context.Context) ([]byte, error) {
+	return s.dashboardQueryFill(userID, teamID, source.ID, params.RawQuery, func(ctx context.Context, queryID string) ([]byte, error) {
 		cb := &cappedBuffer{limit: s.config.DashboardCache.MaxEntryBytes}
 		bw := bufio.NewWriter(cb)
 		writer := newQueryStreamWriter(bw, cfg, queryID)
-		stats, err := s.datasources.QueryLogsStream(ctx, sourceID, params, writer)
+		stats, err := s.datasources.QueryLogsStream(ctx, source, params, writer)
 		if err != nil {
 			if !writer.begun || errors.Is(err, errCacheBudgetExceeded) {
 				return nil, err
