@@ -1596,6 +1596,8 @@ Opt in per invocation with `--output-version 2` (recommended when you want older
 
 Under default `--output-version 1`, all runtime errors exit `1` (and `clap` usage errors exit `2`).
 
+If the reader of stdout closes early, as in `logchef query … | head -1`, the command stops without a message and exits `141` under both versions, the status a shell reports for a closed pipe.
+
 ## Global Options
 
 The following options can be used with any command:

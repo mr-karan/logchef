@@ -433,7 +433,7 @@ pub(crate) fn print_msg(
     fallback_to_first_column: bool,
 ) -> Result<()> {
     write_msg(
-        std::io::stdout().lock(),
+        crate::output::stdout(),
         entries,
         columns,
         fallback_to_first_column,
