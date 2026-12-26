@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP tools and AI query generation send JSON without indentation, so models
   read fewer tokens and Ask Chef fits more field values in one tool result.
 
+### Fixed
+
+- Editing a dashboard panel during a refresh no longer lets the old query's
+  result replace the new one.
+
 ## [2.9.0] - 2026-12-17
 
 ### Breaking

@@ -119,8 +119,9 @@ interface RefreshRun {
   range: ResolvedWindow;
   cache?: CacheDirective;
   signal: AbortSignal;
-  // Queued and in-flight panels, so a tab shown twice queues each once.
-  queued: Set<string>;
+  // Queued and in-flight panels, so a tab shown twice queues each once. The
+  // controller cancels one panel and leaves the rest of the refresh running.
+  queued: Map<string, AbortController>;
   completed: Set<string>;
 }
 
@@ -635,6 +636,15 @@ export const useDashboardsStore = defineStore("dashboards", () => {
     }
   }
 
+  // Cancel what runs or waits for one panel, so the result of a query that was
+  // replaced is never shown.
+  function abortPanel(id: string) {
+    singlePanelAborts.get(id)?.abort();
+    singlePanelAborts.delete(id);
+    refreshRun?.queued.get(id)?.abort();
+    refreshRun?.queued.delete(id);
+  }
+
   function abortSinglePanels() {
     for (const controller of singlePanelAborts.values()) controller.abort();
     singlePanelAborts.clear();
@@ -658,19 +668,21 @@ export const useDashboardsStore = defineStore("dashboards", () => {
   // no completion in this run, so it runs when its tab is shown again.
   async function runPanels(panels: DashboardPanel[], run: RefreshRun) {
     const waiting = panels.filter((panel) => !run.queued.has(panel.id));
-    for (const panel of waiting) run.queued.add(panel.id);
     await Promise.all(
-      waiting.map((panel) =>
-        limitPanelFetch(async () => {
+      waiting.map((panel) => {
+        const controller = new AbortController();
+        const signal = AbortSignal.any([run.signal, controller.signal]);
+        run.queued.set(panel.id, controller);
+        return limitPanelFetch(async () => {
           try {
-            if (run.signal.aborted || !activeTabPanels().some((p) => p.id === panel.id)) return;
-            await executePanel(panel, panelRange(panel, run.range, run.nowMs, run.effTtl), run.signal, run.cache);
-            if (!run.signal.aborted) run.completed.add(panel.id);
+            if (signal.aborted || !activeTabPanels().some((p) => p.id === panel.id)) return;
+            await executePanel(panel, panelRange(panel, run.range, run.nowMs, run.effTtl), signal, run.cache);
+            if (!signal.aborted) run.completed.add(panel.id);
           } finally {
-            run.queued.delete(panel.id);
+            if (run.queued.get(panel.id) === controller) run.queued.delete(panel.id);
           }
-        }),
-      ),
+        });
+      }),
     );
   }
 
@@ -748,7 +760,7 @@ export const useDashboardsStore = defineStore("dashboards", () => {
     // Only the tab on screen runs. A hidden tab's results belong to an earlier
     // refresh: drop them, so the tab holds no frames while hidden and runs
     // with this refresh's range when it is shown.
-    const run: RefreshRun = { range, nowMs, effTtl, cache, signal, queued: new Set(), completed: new Set() };
+    const run: RefreshRun = { range, nowMs, effTtl, cache, signal, queued: new Map(), completed: new Set() };
     refreshRun = run;
     const panels = activeTabPanels();
     if (skipCached) {
@@ -776,9 +788,9 @@ export const useDashboardsStore = defineStore("dashboards", () => {
   // Execute a single panel into panelStates (used after add/edit so the panel
   // renders immediately without a full-dashboard refresh).
   function executeSinglePanel(panel: DashboardQueryPanel) {
-    // Supersede any prior in-flight execution of the SAME panel (rapid edits)
-    // and track the controller so teardown/refresh can cancel it.
-    singlePanelAborts.get(panel.id)?.abort();
+    // Supersede any prior in-flight execution of the SAME panel (rapid edits, a
+    // running refresh) and track the controller so teardown/refresh can cancel it.
+    abortPanel(panel.id);
     const controller = new AbortController();
     singlePanelAborts.set(panel.id, controller);
     const run = refreshRun;
@@ -853,6 +865,7 @@ export const useDashboardsStore = defineStore("dashboards", () => {
         const edited = editedById.get(saved.id);
         if (!saved.locked && edited && !edited.locked &&
           execSignature(saved) !== execSignature(edited)) {
+          abortPanel(saved.id);
           delete state.data.value.panelStates[saved.id];
           refreshRun?.completed.delete(saved.id);
         }
@@ -989,6 +1002,7 @@ export const useDashboardsStore = defineStore("dashboards", () => {
     if (execSignature(current) !== execSignature(merged)) {
       const { [merged.id]: _stale, ...rest } = state.data.value.panelStates;
       state.data.value.panelStates = rest;
+      abortPanel(merged.id);
       if (merged.team_id > 0 && merged.source_id > 0) {
         executeSinglePanel(merged);
       }

@@ -1462,6 +1462,74 @@ describe("dashboards store — tabs", () => {
     await vi.waitFor(() => expect(store.getPanelState("a1").status).toBe("empty"));
   });
 
+  describe("an edit while a refresh is running", () => {
+    /** Loads the dashboard, enters edit and refreshes with every request held. */
+    async function refreshing(today: number) {
+      const store = await loadEditableDashboard(tabbed(today));
+      await store.enterEdit();
+      await vi.waitFor(() => expect(store.getPanelState("a1").status).toBe("empty"));
+      vi.clearAllMocks();
+      const answer = new Map<string, () => void>();
+      mocks.logsQuery.mockImplementation((_team: number, _source: number, body: { query_text: string }) =>
+        new Promise((resolve) => answer.set(body.query_text, () => resolve({
+          status: "success", data: { data: [{ q: body.query_text }], columns: [{ name: "q", type: "String" }] },
+        }))));
+      const refresh = store.refreshAllPanels();
+      await vi.waitFor(() => expect(answer.has("a1")).toBe(true));
+      const shown = (id: string) => {
+        const { status, frame } = store.getPanelState(id);
+        return status === "success" ? frame?.rawRows[0]?.q : status;
+      };
+      return { store, answer, refresh, shown };
+    }
+
+    it("keeps the new query's result when the old one answers last", async () => {
+      const { store, answer, shown } = await refreshing(1);
+      store.updateDraftPanel("a1", { query: { text: "a1-edited" } });
+      await vi.waitFor(() => expect(answer.has("a1-edited")).toBe(true));
+      answer.get("a1-edited")!();
+      await vi.waitFor(() => expect(shown("a1")).toBe("a1-edited"));
+      answer.get("a1")!();
+      await tick();
+      expect(shown("a1")).toBe("a1-edited");
+    });
+
+    it("does not send the old query of a panel that still waits for its turn", async () => {
+      const { store, answer, refresh, shown } = await refreshing(12);
+      expect(requested()).not.toContain("a12");
+      store.updateDraftPanel("a12", { query: { text: "a12-edited" } });
+      await vi.waitFor(() => expect(answer.has("a12-edited")).toBe(true));
+      answer.get("a12-edited")!();
+      const settled = refresh.then(() => true);
+      while (!(await Promise.race([settled, tick().then(() => false)]))) for (const send of answer.values()) send();
+      expect(requested()).not.toContain("a12");
+      expect(shown("a12")).toBe("a12-edited");
+    });
+
+    it("leaves a panel without a source empty", async () => {
+      const { store, answer, shown } = await refreshing(1);
+      store.updateDraftPanel("a1", { source_id: 0 });
+      answer.get("a1")!();
+      await tick();
+      expect(shown("a1")).toBe("idle");
+    });
+
+    it("shows the saved query's result after the edit is discarded", async () => {
+      const { store, answer, shown } = await refreshing(1);
+      store.updateDraftPanel("a1", { query: { text: "a1-edited" } });
+      void store.refreshAllPanels();
+      await vi.waitFor(() => expect(requested().filter((q) => q === "a1-edited")).toHaveLength(2));
+      const edited = answer.get("a1-edited")!;
+      answer.delete("a1");
+      await store.cancelEdit();
+      edited();
+      await vi.waitFor(() => expect(answer.has("a1")).toBe(true));
+      answer.get("a1")!();
+      await tick();
+      expect(shown("a1")).toBe("a1");
+    });
+  });
+
   it("discarding a visualization-only edit sends no request", async () => {
     const store = await loadEditableDashboard(tabbed());
     await store.enterEdit();
