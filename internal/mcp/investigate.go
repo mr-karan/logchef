@@ -354,7 +354,7 @@ func (t *tools) alertsPrincipal(ctx context.Context) (access.Principal, error) {
 }
 
 func jsonTextResult(value any) (*mcp.CallToolResult, error) {
-	out, err := json.MarshalIndent(value, "", "  ")
+	out, err := json.Marshal(value)
 	if err != nil {
 		return nil, fmt.Errorf("encoding tool result: %w", err)
 	}
