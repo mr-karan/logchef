@@ -84,6 +84,72 @@ fn find_prints_the_matches_and_names_a_source_that_timed_out() {
     );
 }
 
+/// The query text of the count that `find --since <since>` sends to source 1.
+fn count_query(server: &FakeServer, since: &str) -> String {
+    let home = TestHome::new("find-since");
+    home.write_config(&config_with(&server.url, json!({"token": PAT})));
+    let mut cmd = home.logchef();
+    cmd.args(["find", "x", "-S", "1", "--no-samples", "--since", since]);
+    let out = run(cmd);
+    assert_success(&out);
+    let counts = server.requests_to("POST", "/api/v1/teams/1/sources/1/logs/query");
+    let query = counts.last().unwrap().json()["query_text"].clone();
+    query.as_str().unwrap().to_string()
+}
+
+#[test]
+fn find_searches_the_window_that_since_names() {
+    let clickhouse = server_with_sources();
+    let victorialogs = server_with_sources();
+    victorialogs.stub(
+        "GET",
+        "/api/v1/teams/1/sources",
+        Stub::data(
+            json!([{"id": 1, "name": "vl", "source_type": "victorialogs",
+            "connection": {"base_url": "http://vl:9428"}}]),
+        ),
+    );
+    for (since, interval, time) in [
+        ("30s", "INTERVAL 30 SECOND", "_time:30s "),
+        ("15m", "INTERVAL 15 MINUTE", "_time:15m "),
+        ("45", "INTERVAL 45 MINUTE", "_time:45m "),
+        ("6h", "INTERVAL 6 HOUR", "_time:6h "),
+        ("7d", "INTERVAL 7 DAY", "_time:7d "),
+        ("2w", "INTERVAL 2 WEEK", "_time:2w "),
+        ("1y", "INTERVAL 1 YEAR", "_time:1y "),
+    ] {
+        let sql = count_query(&clickhouse, since);
+        assert!(sql.ends_with(interval), "{since}: {sql}");
+        let logsql = count_query(&victorialogs, since);
+        assert!(logsql.starts_with(time), "{since}: {logsql}");
+    }
+}
+
+#[test]
+fn find_rejects_a_since_it_cannot_convert() {
+    let server = server_with_sources();
+    let home = TestHome::new("find-bad-since");
+    home.write_config(&config_with(&server.url, json!({"token": PAT})));
+    for since in [
+        "yesterday",
+        "1h30m",
+        "500ms",
+        "-5m",
+        "1é",
+        "m",
+        "99999999999d",
+        "",
+    ] {
+        let mut cmd = home.logchef();
+        cmd.args(["find", "x", &format!("--since={since}")]);
+        let out = run(cmd);
+        assert!(!out.status.success(), "{since:?} was accepted");
+        let err = stderr(&out);
+        assert!(err.contains(&format!("'{since}'")), "{since:?}: {err}");
+    }
+    assert!(server.state().requests.is_empty());
+}
+
 #[test]
 fn find_fails_when_no_source_could_be_searched() {
     let server = server_with_sources();

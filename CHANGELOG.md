@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When two teams, sources or saved queries have names that differ only in case,
   the CLI picks the one spelled exactly as you typed it. If none is, output
   version 1 still uses the first match, and now prints a warning that names it.
+- `logchef find --since 30s` and `--since 1y` searched the last 24 minutes of
+  ClickHouse sources. `find` now searches the window you give, in seconds up to
+  years, and stops with an error when it cannot read the value.
 
 ## [2.9.0] - 2026-12-17
 
