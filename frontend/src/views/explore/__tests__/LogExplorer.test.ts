@@ -58,14 +58,14 @@ describe("LogExplorer", () => {
     document.body.innerHTML = "";
   });
 
-  async function mountExplorer(location: Record<string, string>, views = noViews, result: QueryResponse = logs) {
+  async function mountExplorer(location: Record<string, string>, views = noViews, result: QueryResponse = logs, shownSource = source, values = [{ value: "1", count: 4 }, { value: "2", count: 3 }]) {
     vi.spyOn(teamsApi, "getTeam").mockImplementation(id => ok({ ...team, id, created_by: "1" }));
     vi.spyOn(teamsApi, "listUserTeams").mockReturnValue(ok([team]) as never);
-    vi.spyOn(sourcesApi, "listTeamSources").mockReturnValue(ok([source, otherSource]) as never);
-    vi.spyOn(sourcesApi, "getTeamSource").mockImplementation((_team, id) => ok(id === otherSource.id ? otherSource : source) as never);
+    vi.spyOn(sourcesApi, "listTeamSources").mockReturnValue(ok([shownSource, otherSource]) as never);
+    vi.spyOn(sourcesApi, "getTeamSource").mockImplementation((_team, id) => ok(id === otherSource.id ? otherSource : shownSource) as never);
     vi.spyOn(sourcesApi, "getFieldValues").mockImplementation(async (_team, _source, fieldName, fieldType) => ({
       status: "success",
-      data: { field_name: fieldName, field_type: fieldType, is_low_cardinality: true, values: [{ value: "1", count: 4 }, { value: "2", count: 3 }], total_distinct: 2 },
+      data: { field_name: fieldName, field_type: fieldType, is_low_cardinality: true, values, total_distinct: values.length },
     }));
     vi.spyOn(savedViewsApi, "list").mockReturnValue(ok(views) as never);
     const query = vi.spyOn(logchefqlApi, "query").mockImplementation(() => ok(result) as never);
@@ -121,6 +121,25 @@ describe("LogExplorer", () => {
     const { host, query, router } = await mountExplorer({ q: "status=500", t: "7d" });
     (await sidebarValue(host, "exclude")).click();
     await expectRun(query, router, "status=500 and host!=2");
+  });
+
+  it.each([
+    ["LowCardinality(String)", "0123", '"0123"'],
+    ["LowCardinality(String)", "12345678901234567890", '"12345678901234567890"'],
+    ["UInt64", "12345678901234567890", "12345678901234567890"],
+  ])("filters a %s field on the exact digits of %s", async (type, value, written) => {
+    const columns = [{ name: "timestamp", type: "DateTime64(3)" }, { name: "order_id", type }];
+    const shownSource = { ...source, columns };
+    const result = { ...logs, logs: [{ timestamp: "2026-11-22 11:09:23.182", order_id: value }], columns };
+    const { host, query, router } = await mountExplorer({ q: "status=500", t: "7d" }, noViews, result, shownSource, [{ value, count: 4 }]);
+    const click = async (selector: string) => {
+      await vi.waitFor(() => expect(host.querySelector(selector)).not.toBeNull());
+      host.querySelector<HTMLButtonElement>(selector)?.click();
+    };
+    await click(`button[title='order_id="${value}"']`);
+    await expectRun(query, router, `status=500 and order_id=${written}`);
+    await click(`button[aria-label='Exclude: order_id!="${value}"']`);
+    await expectRun(query, router, `status=500 and order_id=${written} and order_id!=${written}`);
   });
 
   it("keeps the usual sidebar groups when the result contains aggregation rows", async () => {

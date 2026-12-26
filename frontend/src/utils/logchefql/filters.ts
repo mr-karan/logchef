@@ -52,6 +52,16 @@ export function buildCondition(field: string, operator: FilterOperator, value: u
   return `${field}${operator}${formatValue(value)}`
 }
 
+const EXACT_INTEGER_TYPE = /^(?:(?:LowCardinality|Nullable)\()*U?Int(?:8|16|32|64)\)*$/i
+
+// A condition on a stored value given as text. Only an integer column takes the
+// digits bare: ClickHouse converts a quoted value to the column's type, and
+// reads a wider bare number as a float.
+export function buildStoredValueCondition(field: string, operator: FilterOperator, value: string, columnType = ''): string {
+  const bare = /^\d+$/.test(value) && EXACT_INTEGER_TYPE.test(columnType)
+  return `${field}${operator}${bare ? value : quoteValue(value)}`
+}
+
 // Index of the first pipe outside a quoted string, or -1.
 function pipeIndex(query: string): number {
   let quote = ''

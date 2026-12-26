@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP tools and AI query generation send JSON without indentation, so models
   read fewer tokens and Ask Chef fits more field values in one tool result.
 
+### Fixed
+
+- Clicking a value made only of digits in the Explorer sidebar filters on that
+  exact value. Before, `0123` became `123` and long IDs were rounded, so the
+  filter found the wrong logs or none.
+
 ## [2.9.0] - 2026-12-17
 
 ### Breaking
