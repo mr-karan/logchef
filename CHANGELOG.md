@@ -92,6 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The server still removes expired sessions and expired sign-in data of
   connected apps when it cannot read the list of expired exports. Before, that
   cleanup was skipped until the list could be read again.
+- Editing a dashboard panel during a refresh no longer lets the old query's
+  result replace the new one.
 
 ## [2.9.0] - 2026-12-17
 
