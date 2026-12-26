@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   history. It looked at the newest 500 episodes only and missed older matches.
 - Reports show dates in `LowCardinality(Nullable(Date))` columns as dates, not as
   full timestamps.
+- The TTL and data retention of a ClickHouse source leave out `TO DISK` and
+  `TO VOLUME` rules, which move data, and no longer include table settings.
 
 ## [2.9.0] - 2026-12-17
 
