@@ -130,7 +130,6 @@ type auditRouteEnv struct {
 	t       *testing.T
 	s       *Server
 	db      store.Store
-	dbPath  string  // SQLite file of newAuditRouteEnv, for a second handle
 	raw     *sql.DB // set by runTxAuditCases, with backend
 	backend string
 	logs    *syncLogBuffer
@@ -174,10 +173,7 @@ func withConfig(change func(*config.Config)) auditEnvOption {
 // newAuditRouteEnv starts a server on SQLite.
 func newAuditRouteEnv(t *testing.T, options ...auditEnvOption) *auditRouteEnv {
 	t.Helper()
-	dbPath := sqlitetest.Path(t)
-	e := newAuditRouteEnvOn(t, openServerTestDB(t, dbPath), options...)
-	e.dbPath = dbPath
-	return e
+	return newAuditRouteEnvOn(t, openServerTestDB(t, sqlitetest.Path(t)), options...)
 }
 
 // newAuditRouteEnvOn starts a server on db.
