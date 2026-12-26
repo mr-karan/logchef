@@ -500,7 +500,8 @@ impl Client {
     ///
     /// A dedicated HTTP client with NO total-request timeout is used: an SSE
     /// stream is long-lived and would otherwise be aborted by the shared
-    /// client's `timeout`. A connect timeout still guards the handshake.
+    /// client's `timeout`. A connect timeout still guards the handshake. It
+    /// also asks for no compression, which could hold back events.
     pub async fn tail_stream(
         &self,
         team_id: i64,
@@ -520,6 +521,7 @@ impl Client {
 
         let http = HttpClient::builder()
             .connect_timeout(Duration::from_secs(30))
+            .no_gzip()
             .build()
             .map_err(|e| Error::other(format!("Failed to build tail client: {}", e)))?;
 
@@ -843,6 +845,7 @@ fn rejected(context: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -893,6 +896,51 @@ mod tests {
             lines
         });
         (format!("http://{}", address), server)
+    }
+
+    /// Answers one request with `head` and `body`, and returns the request in
+    /// lowercase.
+    fn serve_bytes(head: &'static str, body: Vec<u8>) -> (String, thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let address = listener.local_addr().expect("read test server address");
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept test request");
+            let mut request = [0_u8; 4096];
+            let n = stream.read(&mut request).expect("read test request");
+            let head = format!(
+                "HTTP/1.1 200 OK\r\n{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream
+                .write_all(&[head.as_bytes(), &body].concat())
+                .expect("write test response");
+            String::from_utf8_lossy(&request[..n]).to_lowercase()
+        });
+        (format!("http://{address}"), server)
+    }
+
+    #[tokio::test]
+    async fn requests_and_decodes_gzip_except_for_tail() {
+        // gzip of {"status":"success","data":"hello"}
+        let body = STANDARD
+            .decode("H4sIAAAAAAAA/6tWKi5JLCktVrJSKi5NTk4tLlbSUUpJLEkECmSk5uTkK9UCAO7CG0cjAAAA")
+            .expect("decode gzip fixture");
+        let (server_url, server) = serve_bytes(
+            "Content-Type: application/json\r\nContent-Encoding: gzip",
+            body,
+        );
+        let client = Client::new(&server_url, 5).expect("create client");
+        let response: ApiResponse<String> = client.get("/test").await.expect("decode gzip body");
+        assert_eq!(response.data, "hello");
+        let request = server.join().expect("join test server");
+        assert!(request.contains("accept-encoding: gzip"), "{request}");
+
+        let (server_url, server) =
+            serve_bytes("Content-Type: text/event-stream", b": hi\n\n".to_vec());
+        let client = Client::new(&server_url, 5).expect("create client");
+        client.tail_stream(1, 1, "", "").await.expect("open tail");
+        let request = server.join().expect("join test server");
+        assert!(!request.contains("accept-encoding"), "{request}");
     }
 
     fn audit_page(ids: std::ops::Range<usize>, next_cursor: &str) -> String {
