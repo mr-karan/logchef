@@ -46,7 +46,7 @@ import { useSourcesStore } from "@/stores/sources";
 import { useMetaStore } from "@/stores/meta";
 import { usePreferencesStore } from "@/stores/preferences";
 import { epochMs, formatInZone } from "@/utils/timeWindow";
-import { normalizeDateString } from "@/utils/format";
+import { formatDuration, normalizeDateString } from "@/utils/format";
 import { useContextSync } from "@/composables/useContextSync";
 import { useTableSearchSort } from "@/composables/useTableSearchSort";
 import type { Alert } from "@/api/alerts";
@@ -171,24 +171,6 @@ function mapSeverityVariant(severity: Alert["severity"]): "destructive" | "outli
     default:
       return "secondary";
   }
-}
-
-function formatFrequency(alert: Alert) {
-  const minutes = Math.round(alert.frequency_seconds / 60);
-  if (minutes < 1) {
-    return `${alert.frequency_seconds}s`;
-  }
-  if (minutes === 1) {
-    return "1m";
-  }
-  if (minutes < 60) {
-    return `${minutes}m`;
-  }
-  const hours = Math.round(minutes / 60);
-  if (hours === 1) {
-    return "1h";
-  }
-  return `${hours}h`;
 }
 
 function formatThreshold(alert: Alert) {
@@ -389,7 +371,7 @@ onMounted(async () => {
                     </div>
                     <div class="text-xs text-muted-foreground flex items-center gap-1">
                       <Clock3 class="h-3 w-3" />
-                      {{ t('ui.every') }} {{ formatFrequency(alert) }}
+                      {{ t('ui.every') }} {{ formatDuration(alert.frequency_seconds) }}
                     </div>
                   </div>
                 </TableCell>

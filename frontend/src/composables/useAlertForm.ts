@@ -13,6 +13,7 @@ import {
   type QueryLanguage,
   supportsAlertEditorMode,
 } from "@/lib/queryMetadata";
+import { formatDuration } from "@/utils/format";
 import { aggregationOutline } from "@/utils/logchefql/aggregation";
 
 // Extended types for local usage until API types are updated.
@@ -50,15 +51,7 @@ type AggregateFunction = AlertFormState["aggregate_function"];
 
 /** Writes seconds as a LogQL duration, such as 5m or 1h30m. */
 export function logqlDuration(seconds: number): string {
-  const parts: string[] = [];
-  let rest = seconds;
-  for (const [unit, size] of [["h", 3600], ["m", 60], ["s", 1]] as const) {
-    if (rest >= size) {
-      parts.push(`${Math.floor(rest / size)}${unit}`);
-      rest %= size;
-    }
-  }
-  return parts.join("") || "0s";
+  return formatDuration(seconds).replaceAll(" ", "");
 }
 
 /**

@@ -1409,6 +1409,7 @@
   "alerts.backtestFiringFor": "{duration} 発火",
   "alerts.backtestHoursMinutes": "{hours} 時間 {minutes} 分",
   "alerts.backtestMinutes": "{minutes} 分",
+  "alerts.backtestSeconds": "{seconds} 秒",
   "alerts.backtestNoDataEvaluations": "データなしの評価 {count} 回",
   "alerts.backtestEvaluated": "{ticks} ティック中 {evaluations} 回を評価、期間の {coverage}% をカバー",
   "alerts.backtestStrip": "各評価時のルールの状態",

@@ -1409,6 +1409,7 @@
   "alerts.backtestFiringFor": "attiva per {duration}",
   "alerts.backtestHoursMinutes": "{hours} h {minutes} min",
   "alerts.backtestMinutes": "{minutes} min",
+  "alerts.backtestSeconds": "{seconds} s",
   "alerts.backtestNoDataEvaluations": "{count} valutazione senza dati | {count} valutazioni senza dati",
   "alerts.backtestEvaluated": "Valutati {evaluations} di {ticks} cicli, coprendo il {coverage}% dell’intervallo",
   "alerts.backtestStrip": "Stato della regola a ogni valutazione",

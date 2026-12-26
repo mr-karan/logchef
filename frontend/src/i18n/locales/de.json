@@ -1409,6 +1409,7 @@
   "alerts.backtestFiringFor": "{duration} lang ausgelöst",
   "alerts.backtestHoursMinutes": "{hours} h {minutes} min",
   "alerts.backtestMinutes": "{minutes} min",
+  "alerts.backtestSeconds": "{seconds} s",
   "alerts.backtestNoDataEvaluations": "{count} Auswertung ohne Daten | {count} Auswertungen ohne Daten",
   "alerts.backtestEvaluated": "{evaluations} von {ticks} Ticks ausgewertet, {coverage} % des Zeitraums abgedeckt",
   "alerts.backtestStrip": "Regelzustand bei jeder Auswertung",
