@@ -128,6 +128,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TO VOLUME` rules, which move data, and no longer include table settings.
 - A chat or webhook notification keeps all five tries when the server stops just
   before it is sent. It could lose one without sending anything.
+- The Silences, Destinations and Reports pages show only the error and a Retry
+  button when their list fails to load. Silences and Destinations also said that
+  nothing exists yet, and Reports showed no error.
 
 ## [2.9.0] - 2026-12-17
 
