@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Dashboard auto-refresh pauses while the browser tab is hidden and refreshes
+  once on return if an interval has passed. It no longer cancels a refresh that
+  is still running.
+- Explorer skips the histogram query while the chart is hidden, and loads it for
+  the results on screen when you open the chart. Windowed VictoriaLogs searches
+  still count while the chart is hidden.
+- The web UI serves its Geist font itself and no longer contacts Google Fonts.
+  Pages now load without delay on networks that block Google.
+- The CLI waits 6 hours before it retries a failed update check. On networks
+  that block GitHub, commands no longer pause for up to 1.5 seconds each time.
+- A VictoriaLogs or Loki source that stays down logs one warning when it fails
+  and one line when it recovers, not a warning every 30 seconds. Repeated
+  failures are logged at debug level.
+- The CLI accepts gzip responses, so query results and `sql --stream` rows use
+  less bandwidth. CSV export downloads and live tail stay uncompressed.
+- MCP tools and AI query generation send JSON without indentation, so models
+  read fewer tokens and Ask Chef fits more field values in one tool result.
+
 ## [2.9.0] - 2026-12-17
 
 ### Breaking
