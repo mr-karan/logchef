@@ -10,7 +10,7 @@ import (
 )
 
 func TestDropRedundantIndexesMigration(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	opener(dsn)(t)
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)

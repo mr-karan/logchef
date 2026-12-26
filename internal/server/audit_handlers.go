@@ -22,10 +22,12 @@ const (
 	auditListDefaultLimit = 100
 	auditListMaxLimit     = 500
 	auditDefaultWindow    = 7 * 24 * time.Hour
-	auditExportMaxRows    = 100_000
 	auditExportPageSize   = 1000
 	auditExportPageWait   = 30 * time.Second
 )
+
+// A variable only so that a test can reach the limit with a few rows.
+var auditExportMaxRows = 100_000
 
 var auditAuthMethods = []models.AuditAuthMethod{
 	models.AuditAuthSession, models.AuditAuthAPIToken, models.AuditAuthOAuthAPI,

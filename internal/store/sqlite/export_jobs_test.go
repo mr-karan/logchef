@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -102,15 +101,12 @@ func TestExportJobTimestamps(t *testing.T) {
 }
 
 func TestExportJobTimestampUpgrade(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "export-upgrade.db"))
+	db, err := sql.Open("sqlite", snapshot(t, 37))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	m := newMigrator(t, db)
-	if err := m.Migrate(37); err != nil {
-		t.Fatal(err)
-	}
 	mustExec(t, db, `INSERT INTO users (id, email, full_name, role, status) VALUES (1, 'export-upgrade@example.com', 'Test', 'member', 'active')`)
 	mustExec(t, db, `INSERT INTO sources (id, name, _meta_is_auto_created, connection_config, identity_key) VALUES (1, 'export-upgrade', 0, '{}', 'export-upgrade')`)
 	formats := []string{
