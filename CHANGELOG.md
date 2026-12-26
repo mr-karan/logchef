@@ -119,6 +119,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP and Ask Chef say that `get_log_context` works on ClickHouse and Loki
   sources only. On a VictoriaLogs source the error names `query_logchefql` with
   a short time range as the alternative.
+- On Postgres, collection items show who created the query, not "Unknown".
 
 ## [2.9.0] - 2026-12-17
 
