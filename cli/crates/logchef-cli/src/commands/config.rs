@@ -4,6 +4,8 @@ use logchef_core::Config;
 use logchef_core::config::ContextAuth;
 use logchef_core::timerange::{parse_timezone, resolve_timezone};
 
+use crate::ui;
+
 #[derive(Args)]
 pub struct ConfigArgs {
     #[command(subcommand)]
@@ -70,11 +72,7 @@ fn list_contexts() -> Result<()> {
         };
         let auth_status = if ctx.is_authenticated() { "yes" } else { "no" };
 
-        let server_display = if ctx.server_url.len() > 38 {
-            format!("{}...", &ctx.server_url[..35])
-        } else {
-            ctx.server_url.clone()
-        };
+        let server_display = ui::truncate(&ctx.server_url, 38);
 
         println!(
             "{:<3} {:<20} {:<40} {}",
@@ -144,8 +142,8 @@ fn show_config() -> Result<()> {
 
     match &ctx.auth {
         Some(ContextAuth::Pat { token, expires_at }) => {
-            let masked = if token.len() > 14 {
-                format!("{}****...", &token[..10])
+            let masked = if token.chars().count() > 14 {
+                format!("{}****...", token.chars().take(10).collect::<String>())
             } else {
                 "****".to_string()
             };

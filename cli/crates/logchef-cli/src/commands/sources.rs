@@ -111,16 +111,16 @@ pub async fn run(args: SourcesArgs, global: GlobalArgs) -> Result<()> {
             println!("{}", "-".repeat(112));
             for row in &rows {
                 let desc = row.description.as_deref().unwrap_or("");
-                let desc_truncated = truncate_str(desc, 32);
+                let desc_truncated = ui::truncate(desc, 32);
                 let target = row.target.as_deref().unwrap_or("-");
                 let connected = if row.connected { "yes" } else { "no" };
 
                 println!(
                     "{:<4} {:<24} {:<16} {:<32} {:<10} {}",
                     row.id,
-                    truncate_str(&row.name, 24),
-                    truncate_str(&row.source_type, 16),
-                    truncate_str(target, 32),
+                    ui::truncate(&row.name, 24),
+                    ui::truncate(&row.source_type, 16),
+                    ui::truncate(target, 32),
                     connected,
                     desc_truncated
                 );
@@ -130,12 +130,4 @@ pub async fn run(args: SourcesArgs, global: GlobalArgs) -> Result<()> {
     }
 
     Ok(())
-}
-
-fn truncate_str(s: &str, max_len: usize) -> String {
-    if s.len() > max_len {
-        format!("{}...", &s[..max_len.saturating_sub(3)])
-    } else {
-        s.to_string()
-    }
 }

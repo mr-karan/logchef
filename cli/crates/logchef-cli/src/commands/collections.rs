@@ -296,17 +296,12 @@ fn list_collections(
             println!("{}", "-".repeat(70));
             for c in collections {
                 let desc = c.description.as_deref().unwrap_or("");
-                let desc_truncated = if desc.len() > 30 {
-                    format!("{}...", &desc[..27])
-                } else {
-                    desc.to_string()
-                };
                 println!(
                     "{:<4} {:<30} {:<12} {}",
                     c.id,
-                    truncate_str(&c.name, 28),
+                    ui::truncate(&c.name, 28),
                     collection_query_label(c),
-                    desc_truncated
+                    ui::truncate(desc, 30)
                 );
             }
             println!("\n{} collections", collections.len());
@@ -322,14 +317,6 @@ fn collection_query_label(collection: &Collection) -> &str {
         "logsql" => "logsql",
         "logql" => "logql",
         _ => "sql",
-    }
-}
-
-fn truncate_str(s: &str, max_len: usize) -> String {
-    if s.len() > max_len {
-        format!("{}...", &s[..max_len.saturating_sub(3)])
-    } else {
-        s.to_string()
     }
 }
 
