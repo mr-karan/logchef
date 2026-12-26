@@ -4,6 +4,7 @@ import { onMounted, ref, computed } from 'vue'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
+import ErrorAlert from '@/components/ui/ErrorAlert.vue'
 import { PageHeader, EmptyState, LoadingState, SearchInput, SortHeader, RowActionsMenu } from '@/components/layout'
 import { Plus, Settings, Search, Users } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
@@ -16,6 +17,7 @@ import {
     TableRow,
 } from '@/components/ui/table'
 import { type Team } from '@/api/teams'
+import { getErrorMessage } from '@/api/types'
 import AddTeam from './AddTeam.vue'
 import { useTeamsStore } from '@/stores/teams'
 import { useAuthStore } from '@/stores/auth'
@@ -32,6 +34,7 @@ const authStore = useAuthStore()
 const isGlobalAdmin = computed(() => authStore.user?.role === 'admin')
 
 const isLoading = ref(true)
+const loadError = ref<string | null>(null)
 const showDeleteDialog = ref(false)
 const teamToDelete = ref<Team | null>(null)
 // managedTeams returns adminTeams for global admins, or userTeams filtered
@@ -94,11 +97,10 @@ const loadTeams = async () => {
     try {
         isLoading.value = true
         // Global admins load all teams, team admins load their user teams
-        if (isGlobalAdmin.value) {
-            await teamsStore.loadAdminTeams(true)
-        } else {
-            await teamsStore.loadUserTeams()
-        }
+        const result = isGlobalAdmin.value
+            ? await teamsStore.loadAdminTeams(true)
+            : await teamsStore.loadUserTeams()
+        loadError.value = result.success ? null : getErrorMessage(result.error)
     } catch (error) {
         console.error('Error loading teams:', error)
         toast({
@@ -128,6 +130,14 @@ onMounted(() => {
         </PageHeader>
 
         <LoadingState v-if="isLoading" :label="t('access.loadingTeams')" />
+
+        <ErrorAlert
+            v-else-if="loadError && teamsWithDefaults.length === 0"
+            :error="loadError"
+            :title="t('ui.failedToLoad')"
+            :retry-label="t('ui.retry')"
+            @retry="loadTeams"
+        />
 
         <EmptyState
             v-else-if="teamsWithDefaults.length === 0"

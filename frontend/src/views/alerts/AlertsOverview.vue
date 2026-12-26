@@ -114,7 +114,7 @@ const emptyStateMessage = computed(() => {
   if (!currentSourceId.value) {
     return t('ui.selectASourceToViewItsAlertRules');
   }
-  if (!alerts.value.length) {
+  if (!alerts.value.length && !loadError.value) {
     return t('ui.noAlertsYetCreateYourFirstAlertToReceiveNotificationsWhenLog');
   }
   return "";
@@ -325,7 +325,7 @@ onMounted(async () => {
           </template>
         </EmptyState>
 
-        <div v-else class="space-y-4">
+        <div v-else-if="alerts.length" class="space-y-4">
           <SearchInput v-model="search" :placeholder="t('alerts.searchAlerts')" />
           <EmptyState
             v-if="!sortedAlerts.length"
