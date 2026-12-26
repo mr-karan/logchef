@@ -6,6 +6,7 @@ use logchef_core::api::QueryHistoryEntry;
 
 use crate::cli::GlobalArgs;
 use crate::session;
+use crate::ui;
 
 #[derive(Args)]
 #[command(after_help = "EXAMPLES:
@@ -101,7 +102,7 @@ fn print_table(entries: &[QueryHistoryEntry]) {
             entry.query_language,
             entry.duration_ms,
             entry.row_count,
-            truncate_str(&single_line(&entry.query_text), 50),
+            ui::truncate(&single_line(&entry.query_text), 50),
         );
     }
     println!("\n{} queries", entries.len());
@@ -139,14 +140,6 @@ fn single_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn truncate_str(s: &str, max_len: usize) -> String {
-    if s.len() > max_len {
-        format!("{}...", &s[..max_len.saturating_sub(3)])
-    } else {
-        s.to_string()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,11 +164,5 @@ mod tests {
     #[test]
     fn single_line_collapses_whitespace() {
         assert_eq!(single_line("a\n  b\tc"), "a b c");
-    }
-
-    #[test]
-    fn truncate_str_adds_ellipsis() {
-        assert_eq!(truncate_str("hello world", 8), "hello...");
-        assert_eq!(truncate_str("short", 8), "short");
     }
 }
