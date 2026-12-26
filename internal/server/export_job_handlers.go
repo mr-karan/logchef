@@ -506,15 +506,15 @@ func (s *Server) cleanupExpiredBackgroundState() {
 	paths, err := s.store.ListExpiredExportJobPaths(ctx, now)
 	if err != nil {
 		s.log.Warn("failed to list expired export jobs", "error", err)
-		return
-	}
-	for _, path := range paths {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			s.log.Warn("failed to remove expired export artifact", "error", err, "path", path)
+	} else {
+		for _, path := range paths {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				s.log.Warn("failed to remove expired export artifact", "error", err, "path", path)
+			}
 		}
-	}
-	if err := s.store.DeleteExpiredExportJobs(ctx, now); err != nil {
-		s.log.Warn("failed to delete expired export job rows", "error", err)
+		if err := s.store.DeleteExpiredExportJobs(ctx, now); err != nil {
+			s.log.Warn("failed to delete expired export job rows", "error", err)
+		}
 	}
 
 	if err := s.store.DeleteExpiredSessions(ctx, now); err != nil {

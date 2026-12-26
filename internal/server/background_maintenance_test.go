@@ -5,12 +5,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -397,6 +399,68 @@ func TestStartupExportReapSummaryOnEarlyExit(t *testing.T) {
 				if failed != wantReaped {
 					t.Errorf("failed jobs = %d, want %d", failed, wantReaped)
 				}
+			}
+		})
+	}
+}
+
+// failingCleanupStore records the expiry steps of a cleanup and fails one.
+type failingCleanupStore struct {
+	store.Store
+	fail string
+	ran  []string
+}
+
+func (s *failingCleanupStore) step(name string) error {
+	s.ran = append(s.ran, name)
+	if name == s.fail {
+		return errors.New(name + " refused")
+	}
+	return nil
+}
+
+func (s *failingCleanupStore) PruneExpiredQueryShares(context.Context, time.Time) error {
+	return s.step("shares")
+}
+
+func (s *failingCleanupStore) ListExpiredExportJobPaths(context.Context, time.Time) ([]string, error) {
+	return nil, s.step("list exports")
+}
+
+func (s *failingCleanupStore) DeleteExpiredExportJobs(context.Context, time.Time) error {
+	return s.step("delete exports")
+}
+
+func (s *failingCleanupStore) DeleteExpiredSessions(context.Context, time.Time) error {
+	return s.step("sessions")
+}
+
+func (s *failingCleanupStore) DeleteExpiredOAuthRows(context.Context, time.Time) error {
+	return s.step("oauth")
+}
+
+// TestCleanupContinuesAfterFailedStep: a failed step stops no other step. The
+// export rows are the exception: they name the files, so they stay until the
+// files could be listed.
+func TestCleanupContinuesAfterFailedStep(t *testing.T) {
+	all := []string{"shares", "list exports", "delete exports", "sessions", "oauth"}
+	for _, fail := range all {
+		t.Run(fail, func(t *testing.T) {
+			var logs bytes.Buffer
+			db := &failingCleanupStore{Store: newServerTestDB(t), fail: fail}
+			srv := &Server{store: db, baseCtx: t.Context(), config: testOAuthConfig(), log: slog.New(slog.NewTextHandler(&logs, nil))}
+
+			srv.cleanupExpiredBackgroundState()
+
+			want := all
+			if fail == "list exports" {
+				want = []string{"shares", "list exports", "sessions", "oauth"}
+			}
+			if !slices.Equal(db.ran, want) {
+				t.Errorf("cleanup ran %q, want %q", db.ran, want)
+			}
+			if !strings.Contains(logs.String(), fail+" refused") {
+				t.Errorf("the failure was not logged: %s", logs.String())
 			}
 		})
 	}
