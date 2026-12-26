@@ -328,6 +328,13 @@ pub struct TranslateResponse {
 }
 
 impl TranslateResponse {
+    /// Why the query is not valid, in the server's words.
+    pub fn error_message(&self) -> &str {
+        self.error
+            .as_ref()
+            .map_or("invalid LogchefQL query", |error| &error.message)
+    }
+
     /// The most complete generated query available: the full executable SQL
     /// when a time range was supplied, otherwise the filter-only translation
     /// (ClickHouse) or the native query (VictoriaLogs).

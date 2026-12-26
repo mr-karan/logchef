@@ -296,7 +296,7 @@ async fn run_saved_query(
                 )
                 .await?;
             if !translated.valid {
-                anyhow::bail!("Translation failed: {:?}", translated.error);
+                anyhow::bail!("{}", translated.error_message());
             }
             println!("{}", translated.generated_query());
         }

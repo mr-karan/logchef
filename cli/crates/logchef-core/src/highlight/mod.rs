@@ -301,9 +301,20 @@ fn format_value(key: &str, value: &serde_json::Value) -> String {
         }
         serde_json::Value::Bool(b) => format!("{}={}", key, b),
         serde_json::Value::Null => String::new(),
-        serde_json::Value::Array(arr) => format!("{}={:?}", key, arr),
-        serde_json::Value::Object(obj) => {
-            format!("{}={}", key, serde_json::to_string(obj).unwrap_or_default())
-        }
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => format!("{key}={value}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_value;
+    use serde_json::json;
+
+    #[test]
+    fn format_value_prints_a_list_as_json() {
+        assert_eq!(
+            format_value("tags", &json!(["a", 1, null, {"k": "v"}])),
+            r#"tags=["a",1,null,{"k":"v"}]"#
+        );
     }
 }

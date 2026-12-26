@@ -205,11 +205,7 @@ pub async fn run(args: QueryArgs, global: GlobalArgs) -> Result<()> {
             .await
             .context("Failed to translate query")?;
         if !translate.valid {
-            let message = translate
-                .error
-                .map(|e| e.message)
-                .unwrap_or_else(|| "invalid LogchefQL query".to_string());
-            anyhow::bail!("{}", message);
+            anyhow::bail!("{}", translate.error_message());
         }
         let generated = translate.generated_query();
         if generated.is_empty() {
