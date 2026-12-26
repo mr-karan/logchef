@@ -86,9 +86,10 @@ func (p *Provider) optimizedFieldValues(ctx context.Context, source *models.Sour
 	}
 	values := make([]datasource.FieldValueInfo, 0, len(rows))
 	for _, row := range rows {
+		// VictoriaLogs leaves the field out of the group of logs without it.
 		value, ok := row[req.FieldName].(string)
-		if !ok {
-			return nil, fmt.Errorf("field value is missing")
+		if !ok && row[req.FieldName] != nil {
+			return nil, fmt.Errorf("field value is not a string")
 		}
 		hits, err := strconv.ParseInt(fmt.Sprint(row[hitsField]), 10, 64)
 		if err != nil {
@@ -98,7 +99,8 @@ func (p *Provider) optimizedFieldValues(ctx context.Context, source *models.Sour
 	}
 	total := int64(len(values))
 	if len(values) == settings.SidebarValuesCap {
-		form.Set("query", fmt.Sprintf("%s | stats count_uniq(%s) as total", query, field))
+		// count_uniq skips empty values, so logs without the field are counted apart.
+		form.Set("query", fmt.Sprintf("%s | stats count_uniq(%s) as total, count() if (%s:\"\") as missing", query, field, field))
 		resp, err := p.doFormRequest(ctx, conn, "/select/logsql/query", form)
 		if err != nil {
 			return nil, err
@@ -114,6 +116,13 @@ func (p *Provider) optimizedFieldValues(ctx context.Context, source *models.Sour
 		total, err = strconv.ParseInt(fmt.Sprint(rows[0]["total"]), 10, 64)
 		if err != nil {
 			return nil, err
+		}
+		missing, err := strconv.ParseInt(fmt.Sprint(rows[0]["missing"]), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid count of logs without the field: %w", err)
+		}
+		if missing > 0 {
+			total++
 		}
 	}
 	limit := req.Limit
