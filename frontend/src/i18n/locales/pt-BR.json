@@ -1117,6 +1117,7 @@
   "alerts.wholeResult": "Resultado inteiro",
   "alerts.groupsFiring": "{count} disparando",
   "alerts.stateNoData": "Sem dados",
+  "alerts.thresholdRequired": "Informe um valor de limite.",
   "alerts.noDataPolicy": "Quando a consulta não retorna linhas",
   "alerts.noDataPolicyZero": "Comparar 0 com o limite",
   "alerts.noDataPolicyNoData": "Informar sem dados",

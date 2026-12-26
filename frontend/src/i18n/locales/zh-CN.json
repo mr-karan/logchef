@@ -1937,6 +1937,7 @@
   "alerts.wholeResult": "整个结果",
   "alerts.groupsFiring": "{count} 个触发中",
   "alerts.stateNoData": "无数据",
+  "alerts.thresholdRequired": "请输入阈值。",
   "alerts.noDataPolicy": "查询未返回任何行时",
   "alerts.noDataPolicyZero": "将 0 与阈值比较",
   "alerts.noDataPolicyNoData": "报告无数据",

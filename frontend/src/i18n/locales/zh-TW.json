@@ -1117,6 +1117,7 @@
   "alerts.wholeResult": "整個結果",
   "alerts.groupsFiring": "{count} 個觸發中",
   "alerts.stateNoData": "無資料",
+  "alerts.thresholdRequired": "請輸入閾值。",
   "alerts.noDataPolicy": "查詢未傳回任何列時",
   "alerts.noDataPolicyZero": "將 0 與閾值比較",
   "alerts.noDataPolicyNoData": "回報無資料",

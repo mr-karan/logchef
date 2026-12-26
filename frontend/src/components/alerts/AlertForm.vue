@@ -50,6 +50,7 @@ const {
   conditionTemplates,
   queryTemplates,
   lookbackWarning,
+  thresholdError,
   applyConditionTemplate,
   applyTemplate,
   teamMembers,
@@ -109,7 +110,7 @@ function handleClose() {
           :on-test-query="handleTestQuery"
         />
 
-        <AlertScheduleSection :form="form" :disabled="isDisabled" />
+        <AlertScheduleSection :form="form" :disabled="isDisabled" :threshold-error="thresholdError" />
 
         <AlertNotificationSection
           :form="form"
@@ -173,7 +174,7 @@ function handleClose() {
       :on-test-query="handleTestQuery"
     />
 
-    <AlertScheduleSection :form="form" :disabled="isDisabled" />
+    <AlertScheduleSection :form="form" :disabled="isDisabled" :threshold-error="thresholdError" />
 
     <AlertNotificationSection
       :form="form"

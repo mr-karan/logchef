@@ -1117,6 +1117,7 @@
   "alerts.wholeResult": "전체 결과",
   "alerts.groupsFiring": "{count}개 발생 중",
   "alerts.stateNoData": "데이터 없음",
+  "alerts.thresholdRequired": "임계값을 입력하세요.",
   "alerts.noDataPolicy": "쿼리가 행을 반환하지 않을 때",
   "alerts.noDataPolicyZero": "0을 임계값과 비교",
   "alerts.noDataPolicyNoData": "데이터 없음으로 보고",

@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP tools and AI query generation send JSON without indentation, so models
   read fewer tokens and Ask Chef fits more field values in one tool result.
 
+### Fixed
+
+- Saving an alert with an empty threshold no longer stores 0. The form asks for
+  a value, and a typed 0 still works. Check rules with a threshold of 0 that you
+  did not set.
+
 ## [2.9.0] - 2026-12-17
 
 ### Breaking

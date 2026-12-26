@@ -1117,6 +1117,7 @@
   "alerts.wholeResult": "Resultado completo",
   "alerts.groupsFiring": "{count} disparados",
   "alerts.stateNoData": "Sin datos",
+  "alerts.thresholdRequired": "Introduce un valor de umbral.",
   "alerts.noDataPolicy": "Cuando la consulta no devuelve filas",
   "alerts.noDataPolicyZero": "Comparar 0 con el umbral",
   "alerts.noDataPolicyNoData": "Informar sin datos",
