@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failures are logged at debug level.
 - The CLI accepts gzip responses, so query results and `sql --stream` rows use
   less bandwidth. CSV export downloads and live tail stay uncompressed.
+- MCP tools and AI query generation send JSON without indentation, so models
+  read fewer tokens and Ask Chef fits more field values in one tool result.
 
 ## [2.9.0] - 2026-12-17
 
