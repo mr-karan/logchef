@@ -12,12 +12,15 @@ import { i18n } from "@/i18n";
 
 interface DestinationsState {
   destinations: NotificationDestination[];
+  /** Why the last list load failed. */
+  loadError: string | null;
 }
 
 export const useNotificationDestinationsStore = defineStore("notificationDestinations", () => {
-  const state = useBaseStore<DestinationsState>({ destinations: [] });
+  const state = useBaseStore<DestinationsState>({ destinations: [], loadError: null });
 
   const destinations = computed(() => state.data.value.destinations);
+  const loadError = computed(() => state.data.value.loadError);
 
   async function fetchDestinations() {
     return await state.callApi<NotificationDestination[]>({
@@ -26,6 +29,10 @@ export const useNotificationDestinationsStore = defineStore("notificationDestina
       showToast: false,
       onSuccess: (data) => {
         state.data.value.destinations = data ?? [];
+        state.data.value.loadError = null;
+      },
+      onError: (error) => {
+        state.data.value.loadError = error.message;
       },
     });
   }
@@ -79,7 +86,7 @@ export const useNotificationDestinationsStore = defineStore("notificationDestina
 
   return {
     destinations,
-    error: state.error,
+    loadError,
     isLoadingOperation: state.isLoadingOperation,
     fetchDestinations,
     createDestination,

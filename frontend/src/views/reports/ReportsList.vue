@@ -9,6 +9,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
+import ErrorAlert from "@/components/ui/ErrorAlert.vue";
 import { EmptyState, LoadingState, PageHeader, RowActionsMenu, SearchInput, SortHeader } from "@/components/layout";
 import ReportEditorDialog from "./ReportEditorDialog.vue";
 import ReportHistoryDrawer from "./ReportHistoryDrawer.vue";
@@ -175,6 +176,8 @@ onMounted(async () => {
     </div>
 
     <LoadingState v-if="isLoading && !store.reports.length" :label="t('reports.loading')" />
+    <!-- After a failed tab switch the store still holds the other tab's reports. -->
+    <ErrorAlert v-else-if="store.loadError" :error="store.loadError" :title="t('ui.failedToLoad')" :retry-label="t('ui.retry')" @retry="store.fetchReports()" />
     <EmptyState
       v-else-if="!store.reports.length"
       :icon="CalendarClock"

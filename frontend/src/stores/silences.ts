@@ -8,10 +8,12 @@ import { i18n } from "@/i18n";
 interface SilencesState {
   /** Silences by source id; the list and the alert detail show different sources. */
   bySource: Record<number, AlertSilence[]>;
+  /** Why the last list load of a source failed, by source id. */
+  loadErrors: Record<number, string | undefined>;
 }
 
 export const useSilencesStore = defineStore("silences", () => {
-  const state = useBaseStore<SilencesState>({ bySource: {} });
+  const state = useBaseStore<SilencesState>({ bySource: {}, loadErrors: {} });
 
   const listLoads = createLatestRequests({
     request: (sourceId: number) => String(sourceId),
@@ -20,6 +22,10 @@ export const useSilencesStore = defineStore("silences", () => {
 
   function silencesOf(sourceId: number | null | undefined): AlertSilence[] {
     return sourceId ? state.data.value.bySource[sourceId] ?? [] : [];
+  }
+
+  function loadErrorOf(sourceId: number | null | undefined): string | null {
+    return (sourceId && state.data.value.loadErrors[sourceId]) || null;
   }
 
   async function fetchSilences(sourceId: number) {
@@ -34,6 +40,10 @@ export const useSilencesStore = defineStore("silences", () => {
       showToast: false,
       onSuccess: (data) => {
         state.data.value.bySource[sourceId] = data ?? [];
+        delete state.data.value.loadErrors[sourceId];
+      },
+      onError: (error) => {
+        state.data.value.loadErrors[sourceId] = error.message;
       },
     });
   }
@@ -78,9 +88,9 @@ export const useSilencesStore = defineStore("silences", () => {
   }
 
   return {
-    error: state.error,
     isLoadingOperation: state.isLoadingOperation,
     silencesOf,
+    loadErrorOf,
     fetchSilences,
     createSilence,
     updateSilence,
