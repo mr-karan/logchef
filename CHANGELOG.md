@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Clicking a value made only of digits in the Explorer sidebar filters on that
   exact value. Before, `0123` became `123` and long IDs were rounded, so the
   filter found the wrong logs or none.
+- Names such as `svc-12` in Explorer results are no longer shown as a date.
 
 ## [2.9.0] - 2026-12-17
 
