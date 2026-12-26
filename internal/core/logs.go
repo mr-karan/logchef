@@ -21,6 +21,18 @@ func QueryLogs(ctx context.Context, ds *datasource.Service, src access.Authorize
 	return result, nil
 }
 
+// QueryLogsForSource is QueryLogs with source, the loaded row of src.
+func QueryLogsForSource(ctx context.Context, ds *datasource.Service, src access.AuthorizedSource, source *models.Source, params datasource.QueryRequest) (*models.QueryResult, error) {
+	if source.ID != src.SourceID() {
+		return nil, ErrSourceNotFound
+	}
+	result, err := ds.QueryLogsForSource(ctx, source, params)
+	if errors.Is(err, models.ErrNotFound) {
+		return nil, ErrSourceNotFound
+	}
+	return result, err
+}
+
 func GetSourceSchema(ctx context.Context, ds *datasource.Service, src access.AuthorizedSource) ([]models.ColumnInfo, error) {
 	schema, err := ds.GetSourceSchema(ctx, src.SourceID())
 	if err != nil {
@@ -44,6 +56,18 @@ func GetHistogramData(ctx context.Context, ds *datasource.Service, src access.Au
 		return nil, err
 	}
 	return result, nil
+}
+
+// GetHistogramDataForSource is GetHistogramData with source, the loaded row of src.
+func GetHistogramDataForSource(ctx context.Context, ds *datasource.Service, src access.AuthorizedSource, source *models.Source, params HistogramParams) (*HistogramResponse, error) {
+	if source.ID != src.SourceID() {
+		return nil, ErrSourceNotFound
+	}
+	result, err := ds.HistogramForSource(ctx, source, params)
+	if errors.Is(err, models.ErrNotFound) {
+		return nil, ErrSourceNotFound
+	}
+	return result, err
 }
 
 type FieldValuesParams = datasource.FieldValuesRequest

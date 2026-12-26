@@ -2116,15 +2116,13 @@ ORDER BY occurred_at DESC, id DESC
 LIMIT 1 OFFSET sqlc.arg(keep_rows)::bigint;
 
 -- name: PruneAuditEvents :execrows
--- Deletes up to batch_size of the oldest events that are older than before or
--- at or below the row-count boundary. A NULL argument disables its rule.
+-- Deletes up to batch_size of the oldest events at or below the position
+-- (cut_at, cut_id).
 DELETE FROM audit_events
 WHERE id IN (
     SELECT id FROM audit_events
-    WHERE (sqlc.narg(before)::timestamptz IS NOT NULL AND occurred_at < sqlc.narg(before))
-       OR (sqlc.narg(bound_at)::timestamptz IS NOT NULL
-           AND (occurred_at < sqlc.narg(bound_at)
-             OR (occurred_at = sqlc.narg(bound_at) AND id <= sqlc.arg(bound_id)::text)))
+    WHERE occurred_at <= sqlc.arg(cut_at)::timestamptz
+      AND (occurred_at < sqlc.arg(cut_at)::timestamptz OR id <= sqlc.arg(cut_id)::text)
     ORDER BY occurred_at ASC, id ASC
     LIMIT sqlc.arg(batch_size)::bigint
 );
