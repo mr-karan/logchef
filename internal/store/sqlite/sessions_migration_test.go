@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"testing"
 
 	"github.com/mr-karan/logchef/internal/config"
@@ -14,16 +13,13 @@ import (
 )
 
 func TestRevokeNonUTCSessionsUpgradeFromV34(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "upgrade.db")
+	path := snapshot(t, 34)
 	legacy, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer legacy.Close()
 	m := newMigrator(t, legacy)
-	if err := m.Migrate(34); err != nil {
-		t.Fatal(err)
-	}
 	mustExec(t, legacy, `INSERT INTO users (id, email, full_name, role, status)
 		VALUES (1, 'sessions@example.com', 'Sessions', 'member', 'active')`)
 	mustExec(t, legacy, `INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES

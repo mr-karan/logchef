@@ -3,7 +3,6 @@ package sqlite
 import (
 	"database/sql"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -22,7 +21,7 @@ var oauthTables = []string{
 
 // TestOAuthMigrationUpDown applies and reverts 000033 on an empty database.
 func TestOAuthMigrationUpDown(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "oauth-migration.db")
+	dbPath := snapshot(t, oauthMigrationVersion-1)
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -34,14 +33,11 @@ func TestOAuthMigrationUpDown(t *testing.T) {
 // TestOAuthMigrationKeepsUsersAndSources applies and reverts 000033 on a
 // v32 database that holds users and sources, and checks that both survive.
 func TestOAuthMigrationKeepsUsersAndSources(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "oauth-populated.db"))
+	db, err := sql.Open("sqlite", snapshot(t, oauthMigrationVersion-1))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	defer db.Close()
-	if err := newMigrator(t, db).Migrate(oauthMigrationVersion - 1); err != nil {
-		t.Fatalf("migrate to v%d: %v", oauthMigrationVersion-1, err)
-	}
 	mustExec(t, db, `INSERT INTO users (id, email, full_name, role, status) VALUES (1, 'a@test.dev', 'A', 'admin', 'active'), (2, 'b@test.dev', 'B', 'member', 'active')`)
 	mustExec(t, db, `INSERT INTO sources (id, name, _meta_is_auto_created, connection_config, identity_key) VALUES (1, 'one', 0, '{}', 'one'), (2, 'two', 0, '{}', 'two')`)
 
@@ -89,15 +85,12 @@ func assertOAuthMigrationRoundTrip(t *testing.T, db *sql.DB) {
 // TestDropDeviceAuthorizationsMigration checks that 000036 removes the device
 // table and its index, and that its down file restores both.
 func TestDropDeviceAuthorizationsMigration(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "drop-device.db"))
+	db, err := sql.Open("sqlite", snapshot(t, beforeDropDeviceVersion))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	defer db.Close()
 	m := newMigrator(t, db)
-	if err := m.Migrate(beforeDropDeviceVersion); err != nil {
-		t.Fatalf("migrate to v%d: %v", beforeDropDeviceVersion, err)
-	}
 	assertTablePresent(t, db, "oauth_device_authorizations", true)
 	assertIndexPresent(t, db, "idx_oauth_device_authorizations_expires", true)
 
