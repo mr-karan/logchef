@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -19,7 +18,7 @@ func newTxTestDB(t *testing.T) *DB {
 	t.Helper()
 	db, err := New(context.Background(), Options{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config: config.SQLiteConfig{Path: filepath.Join(t.TempDir(), "tx.db")},
+		Config: config.SQLiteConfig{Path: snapshot(t, latestVersion(t))},
 	})
 	if err != nil {
 		t.Fatalf("sqlite.New: %v", err)
@@ -122,7 +121,7 @@ func TestWithTx_RollbackOnPanic(t *testing.T) {
 // A writer that cannot get SQLite's lock within busy_timeout gets
 // models.ErrDatabaseBusy, so the request can answer 503 and be retried.
 func TestWithTx_BusyMapsToErrDatabaseBusy(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "busy.db")
+	path := snapshot(t, latestVersion(t))
 	open := func() *DB {
 		db, err := New(context.Background(), Options{
 			Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),

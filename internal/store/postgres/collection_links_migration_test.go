@@ -20,7 +20,7 @@ import (
 // collection stay managed, every other link becomes a pin. It then reverts
 // and re-applies the migration.
 func TestCollectionItemKindMigration(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
