@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Postgres, collection items show who created the query, not "Unknown".
 - MCP `get_alert_history` applies `since` and `status` to an alert's whole
   history. It looked at the newest 500 episodes only and missed older matches.
+- Reports show dates in `LowCardinality(Nullable(Date))` columns as dates, not as
+  full timestamps.
 
 ## [2.9.0] - 2026-12-17
 
