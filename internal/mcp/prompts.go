@@ -65,7 +65,7 @@ func handleInvestigateErrorSpike(ctx context.Context, request mcp.GetPromptReque
 
 4. **Deep Dive**: Query specific error patterns using query_logchefql with filters identified in step 3.
    - Look for common stack traces, error messages, or request paths
-   - Use get_log_context on interesting entries to see surrounding logs
+   - Use get_log_context on interesting entries to see surrounding logs (on VictoriaLogs, use query_logchefql with a short time range)
 
 5. **Timeline Correlation**: Use get_log_histogram with different group_by fields to correlate:
    - Did the spike start at a specific time?
@@ -126,7 +126,7 @@ func handleInvestigateAlert(ctx context.Context, request mcp.GetPromptRequest) (
    - Has the volume changed significantly?
 
 5. **Explore Context**: For key log entries found in step 4:
-   - Use get_log_context to see surrounding logs
+   - Use get_log_context to see surrounding logs (on VictoriaLogs, use query_logchefql with a short time range)
    - Use get_field_values to explore related dimensions
    - Use get_log_histogram to visualize the pattern over time
 
