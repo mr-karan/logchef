@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -53,26 +52,6 @@ func seedAuditPages(t *testing.T, db store.Store, n int, end time.Time) []string
 		t.Fatal(err)
 	}
 	return ids
-}
-
-// seedAuditCopies stores n source.update events at one time: one through the
-// store, then n-1 copies of its row in one statement. Storing 100,001 events
-// one at a time takes most of a minute under -race.
-func seedAuditCopies(t *testing.T, e *auditRouteEnv, n int, at time.Time) {
-	t.Helper()
-	first := seedAuditPages(t, e.db, 1, at)[0]
-	raw, err := sql.Open("sqlite", "file:"+e.dbPath+"?_pragma=busy_timeout(10000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer raw.Close()
-	_, err = raw.Exec(`WITH RECURSIVE copies(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM copies WHERE n < ?)
-		INSERT INTO audit_events (id, occurred_at, action, outcome, actor_type, auth_method, target_type, target_id)
-		SELECT printf('%s-%d', e.id, copies.n), e.occurred_at, e.action, e.outcome, e.actor_type, e.auth_method, e.target_type, CAST(copies.n AS TEXT)
-		FROM copies, audit_events AS e WHERE e.id = ?`, n-1, first)
-	if err != nil {
-		t.Fatal(err)
-	}
 }
 
 func (e *auditRouteEnv) doBearer(path, token string) auditResp {
@@ -265,10 +244,13 @@ func TestAuditEventsExportStreamsAndRecords(t *testing.T) {
 	}
 }
 
+// Not parallel: it lowers the limit that the other export tests read.
 func TestAuditEventsExportRejectsTooManyRows(t *testing.T) {
-	t.Parallel()
+	limit := auditExportMaxRows
+	auditExportMaxRows = 2
+	t.Cleanup(func() { auditExportMaxRows = limit })
 	e := newAuditRouteEnv(t)
-	seedAuditCopies(t, e, auditExportMaxRows+1, time.Now().Add(-time.Minute))
+	seedAuditPages(t, e.db, auditExportMaxRows+1, time.Now().Add(-time.Minute))
 
 	resp := e.do(http.MethodGet, "/api/v1/admin/audit-events/export", "", e.cookie)
 	wantStatus(t, resp, http.StatusBadRequest)
