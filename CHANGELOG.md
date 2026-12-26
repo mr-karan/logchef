@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The alert list shows how often a rule runs exactly, such as `30s` or `1h 30m`.
   It used to round 30 seconds to `1m` and 90 minutes to `2h`. A backtest also
   shows the seconds in its firing time.
+- The error for a query timeout that is too long names the real limit, 3600
+  seconds. It used to say 300.
 
 ## [2.9.0] - 2026-12-17
 

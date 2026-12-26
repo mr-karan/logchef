@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -22,7 +23,7 @@ func ValidateQueryTimeout(timeout *int) error {
 		return ErrInvalidTimeout{Message: "Query timeout must be a positive number"}
 	}
 	if *timeout > MaxQueryTimeoutSeconds {
-		return ErrInvalidTimeout{Message: "Query timeout cannot exceed 300 seconds"}
+		return ErrInvalidTimeout{Message: fmt.Sprintf("Query timeout cannot exceed %d seconds", MaxQueryTimeoutSeconds)}
 	}
 	return nil
 }
