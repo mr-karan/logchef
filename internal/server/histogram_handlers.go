@@ -33,48 +33,49 @@ func (s *Server) handleGetHistogram(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusBadRequest, "Invalid request body", models.ValidationErrorType)
 	}
 
-	params, err := core.PrepareSourceHistogram(c.Context(), s.datasources, src, req)
+	source, err := core.LoadSource(c.Context(), s.datasources, sourceID)
+	if err != nil {
+		return s.sendQueryError(c, src.SourceID(), err, histogramFailure, "Histogram generation")
+	}
+	params, err := core.PrepareHistogramForSource(source, req)
 	if err != nil {
 		return s.sendQueryError(c, src.SourceID(), err, histogramFailure, "Histogram generation")
 	}
 
 	// Dashboard panel requests may opt into the per-dashboard result cache.
 	// Histogram results always buffer (no streaming path), so the whole response
-	// is a cache candidate. A source lookup hiccup just falls through to the
-	// uncached path below. Explorer requests carry no directive.
+	// is a cache candidate. Explorer requests carry no directive.
 	if effTTL, ok := s.dashboardCacheParams(req.Cache); ok && len(req.ExtraStreamFilters) == 0 {
-		if source, serr := core.LoadSource(c.Context(), s.datasources, sourceID); serr == nil {
-			key := dashcache.ComputeKey(dashcache.KeyInput{
-				EndpointKind:     "histogram",
-				TeamID:           int64(src.TeamID()),
-				SourceID:         int64(sourceID),
-				SourceRevision:   source.UpdatedAt.UnixNano(),
-				EffTTLSeconds:    int64(effTTL / time.Second),
-				FinalizedQuery:   params.Query,
-				CanonicalStart:   canonCacheTime(params.StartTime),
-				CanonicalEnd:     canonCacheTime(params.EndTime),
-				Timezone:         params.Timezone,
-				EffectiveLimit:   0, // histogram ignores limit; keep it out of the key
-				HistogramWindow:  params.Window,
-				HistogramGroupBy: params.GroupBy,
-				// Key on the effective per-request execution timeout (what
-				// actually governs the query), not the fixed outer wrapper —
-				// otherwise requests with different timeouts collide. Limit
-				// is omitted: histogram execution ignores it.
-				QueryTimeoutSecs: int64(*params.QueryTimeout),
-			})
-			fill := func(ctx context.Context) ([]byte, error) {
-				result, err := s.executeHistogram(ctx, QueryClassDashboard, src, params)
-				if err != nil {
-					return nil, err
-				}
-				return json.Marshal(NewSuccessResponse(result))
+		key := dashcache.ComputeKey(dashcache.KeyInput{
+			EndpointKind:     "histogram",
+			TeamID:           int64(src.TeamID()),
+			SourceID:         int64(sourceID),
+			SourceRevision:   source.UpdatedAt.UnixNano(),
+			EffTTLSeconds:    int64(effTTL / time.Second),
+			FinalizedQuery:   params.Query,
+			CanonicalStart:   canonCacheTime(params.StartTime),
+			CanonicalEnd:     canonCacheTime(params.EndTime),
+			Timezone:         params.Timezone,
+			EffectiveLimit:   0, // histogram ignores limit; keep it out of the key
+			HistogramWindow:  params.Window,
+			HistogramGroupBy: params.GroupBy,
+			// Key on the effective per-request execution timeout (what
+			// actually governs the query), not the fixed outer wrapper —
+			// otherwise requests with different timeouts collide. Limit
+			// is omitted: histogram execution ignores it.
+			QueryTimeoutSecs: int64(*params.QueryTimeout),
+		})
+		fill := func(ctx context.Context) ([]byte, error) {
+			result, err := s.executeHistogram(ctx, QueryClassDashboard, src, source, params)
+			if err != nil {
+				return nil, err
 			}
-			if handled, err := s.tryServeDashboardCache(c, key, effTTL, core.HistogramTimeout, fill); handled {
-				return err
-			} else if err != nil {
-				return s.sendQueryError(c, src.SourceID(), err, histogramFailure, "Histogram generation")
-			}
+			return json.Marshal(NewSuccessResponse(result))
+		}
+		if handled, err := s.tryServeDashboardCache(c, key, effTTL, core.HistogramTimeout, fill); handled {
+			return err
+		} else if err != nil {
+			return s.sendQueryError(c, src.SourceID(), err, histogramFailure, "Histogram generation")
 		}
 	}
 
@@ -87,7 +88,7 @@ func (s *Server) handleGetHistogram(c fiber.Ctx) error {
 	if queryClassFor(req.Cache) == QueryClassDashboard {
 		class = QueryClassDashboard
 	}
-	result, err := s.executeHistogram(ctx, class, src, params)
+	result, err := s.executeHistogram(ctx, class, src, source, params)
 	if err != nil {
 		if ctx.Err() == context.Canceled || errors.Is(err, context.Canceled) {
 			return SendErrorWithType(c, fiber.StatusRequestTimeout, "Request cancelled", models.ExternalServiceErrorType)
@@ -105,7 +106,7 @@ func (s *Server) handleGetHistogram(c fiber.Ctx) error {
 // executeHistogram owns admission for actual work, including shared cache
 // fills. class selects the budget: a dashboard panel fill is bounded by the
 // cache fill budget, an explorer histogram by its own interactive budget.
-func (s *Server) executeHistogram(ctx context.Context, class QueryClass, src access.AuthorizedSource, params core.HistogramParams) (*core.HistogramResponse, error) {
+func (s *Server) executeHistogram(ctx context.Context, class QueryClass, src access.AuthorizedSource, source *models.Source, params core.HistogramParams) (*core.HistogramResponse, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -118,5 +119,5 @@ func (s *Server) executeHistogram(ctx context.Context, class QueryClass, src acc
 		return nil, err
 	}
 	defer queryTracker.RemoveQuery(queryID)
-	return core.GetHistogramData(ctx, s.datasources, src, params)
+	return core.GetHistogramDataForSource(ctx, s.datasources, src, source, params)
 }

@@ -1,9 +1,9 @@
 use anyhow::{Context, Result};
 use clap::Args;
-use logchef_core::Config;
 use logchef_core::api::{Client, Column, QueryResponse, Source, SqlQueryRequest, Team};
 use logchef_core::cache::{Cache, Identifier, parse_identifier};
 use logchef_core::timerange::resolve_timezone;
+use logchef_core::{Config, Error};
 use serde::Serialize;
 use std::future::Future;
 use std::sync::Arc;
@@ -32,8 +32,8 @@ const SAMPLE_VALUE_TRUNCATE: usize = 80;
   # Just the match counts, no per-column samples, as JSON
   logchef find nginx --no-samples --output jsonl
 
-  # Search many sources faster, giving each at most 10 seconds
-  logchef find checkout-api --concurrency 8 --timeout 10
+  # Give each source at most 10 seconds
+  logchef find checkout-api --timeout 10
 
 A source that fails or takes longer than --timeout is skipped and named on
 stderr; the matches from the other sources still print. The command fails
@@ -67,8 +67,9 @@ pub struct FindArgs {
     #[arg(long, default_value = "30")]
     timeout: u32,
 
-    /// How many sources to search at once.
-    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u16).range(1..=32))]
+    /// How many sources to search at once. The server rejects queries above its
+    /// limit per user, which is 3 by default.
+    #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u16).range(1..=32))]
     concurrency: u16,
 
     /// Skip the per-column sample fetch. Useful when you only need the
@@ -88,7 +89,7 @@ enum OutputFormat {
     Jsonl,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 struct FindResult {
     team_id: i64,
     team_name: String,
@@ -100,15 +101,18 @@ struct FindResult {
     lookback: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     samples: Vec<ColumnSamples>,
+    /// Each column whose sample query failed, with the error.
+    #[serde(skip)]
+    failed_samples: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 struct ColumnSamples {
     column: String,
     values: Vec<SampleValue>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 struct SampleValue {
     value: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -116,7 +120,7 @@ struct SampleValue {
 }
 
 /// Why a team or source was not searched.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Skip {
     TimedOut,
     Failed(String),
@@ -126,6 +130,20 @@ enum Skip {
 struct Skipped {
     what: String,
     why: Skip,
+}
+
+/// A source to search once, and every team that has it.
+#[derive(Clone)]
+struct Target {
+    source: Source,
+    teams: Vec<Team>,
+}
+
+/// The outcome of searching one source.
+struct Probe {
+    /// The error of each leading team in `Target::teams` that got a 403.
+    denied: Vec<String>,
+    found: Option<FindResult>,
 }
 
 /// What every source probe searches for.
@@ -184,15 +202,23 @@ pub async fn run(args: FindArgs, global: GlobalArgs) -> Result<()> {
         |_, _, _, _| {},
     )
     .await;
-    let mut targets = Vec::new();
+    let mut targets: Vec<Target> = Vec::new();
     for (team, outcome) in listed {
         match outcome {
-            Ok(sources) => targets.extend(
-                sources
-                    .into_iter()
-                    .filter(|source| source_matches_filter(source, args.source.as_deref()))
-                    .map(|source| (team.clone(), source)),
-            ),
+            Ok(sources) => {
+                for source in sources {
+                    if !source_matches_filter(&source, args.source.as_deref()) {
+                        continue;
+                    }
+                    match targets.iter_mut().find(|t| t.source.id == source.id) {
+                        Some(target) => target.teams.push(team.clone()),
+                        None => targets.push(Target {
+                            source,
+                            teams: vec![team.clone()],
+                        }),
+                    }
+                }
+            }
             Err(why) => skipped.push(Skipped {
                 what: format!("team {} ({})", team.id, team.name),
                 why,
@@ -204,25 +230,23 @@ pub async fn run(args: FindArgs, global: GlobalArgs) -> Result<()> {
         targets,
         concurrency,
         deadline,
-        |(team, source): (Team, Source)| {
+        |target: Target| {
             let client = Arc::clone(&client);
             let search = Arc::clone(&search);
-            async move {
-                probe_source(&client, &team, &source, &search)
-                    .await
-                    .map_err(|err| format!("{err:#}"))
-            }
+            async move { probe_target(&client, &target, &search).await }
         },
-        |done, total, (team, source), outcome| {
+        |done, total, target, outcome| {
             if !progress {
                 return;
             }
             if let Err(why) = outcome {
-                eprintln!(
-                    "\r\x1b[K  skipped {}: {}",
-                    source_label(team, source),
-                    describe(why, deadline)
-                );
+                for team in &target.teams {
+                    eprintln!(
+                        "\r\x1b[K  skipped {}: {}",
+                        source_label(team, &target.source),
+                        describe(why, deadline)
+                    );
+                }
             }
             eprint!("\r\x1b[Ksearching {done}/{total} sources…");
         },
@@ -234,19 +258,40 @@ pub async fn run(args: FindArgs, global: GlobalArgs) -> Result<()> {
 
     let searched = probed.iter().filter(|(_, outcome)| outcome.is_ok()).count();
     let mut results = Vec::new();
-    for ((team, source), outcome) in probed {
+    for (Target { source, teams }, outcome) in probed {
         match outcome {
-            Ok(Some(result)) => results.push(result),
-            Ok(None) => {}
-            Err(why) => skipped.push(Skipped {
-                what: source_label(&team, &source),
-                why,
-            }),
+            Ok(Probe { denied, found }) => {
+                let allowed = &teams[denied.len()..];
+                results.extend(found.iter().flat_map(|result| {
+                    allowed.iter().map(|team| FindResult {
+                        team_id: team.id,
+                        team_name: team.name.clone(),
+                        ..result.clone()
+                    })
+                }));
+                skipped.extend(teams.iter().zip(denied).map(|(team, err)| Skipped {
+                    what: source_label(team, &source),
+                    why: Skip::Failed(err),
+                }));
+            }
+            Err(why) => skipped.extend(teams.iter().map(|team| Skipped {
+                what: source_label(team, &source),
+                why: why.clone(),
+            })),
         }
     }
     results.sort_by_key(|r| (std::cmp::Reverse(r.matches), r.team_id, r.source_id));
     results.truncate(args.limit);
     print_results(&results, &args.output)?;
+    for result in results.iter().filter(|r| !r.failed_samples.is_empty()) {
+        eprintln!(
+            "Samples missing for source {} {} (team {}):",
+            result.source_id, result.source_name, result.team_id
+        );
+        for failed in &result.failed_samples {
+            eprintln!("  {failed}");
+        }
+    }
     report_skipped(&skipped, deadline);
     if searched == 0 && !skipped.is_empty() {
         anyhow::bail!("No source could be searched: every one was skipped (see above)");
@@ -269,12 +314,18 @@ fn report_skipped(skipped: &[Skipped], deadline: Duration) {
     if skipped.is_empty() {
         return;
     }
+    let timed_out = skipped.iter().any(|skip| skip.why == Skip::TimedOut);
     eprintln!(
-        "Skipped {} (raise --timeout for slow sources):",
+        "Skipped {}{}:",
         if skipped.len() == 1 {
             "1 team or source".to_string()
         } else {
             format!("{} teams or sources", skipped.len())
+        },
+        if timed_out {
+            " (raise --timeout for slow sources)"
+        } else {
+            ""
         }
     );
     for skip in skipped {
@@ -327,6 +378,30 @@ where
     finished
 }
 
+/// Searches a source through its first team, or through the next one while the
+/// server answers 403. The team decides access, not what the source returns.
+async fn probe_target(client: &Client, target: &Target, search: &Search) -> Result<Probe, String> {
+    let mut denied = Vec::new();
+    for team in &target.teams {
+        match probe_source(client, team, &target.source, search).await {
+            Ok(found) => return Ok(Probe { denied, found }),
+            Err(err) if is_forbidden(&err) => denied.push(format!("{err:#}")),
+            Err(err) => return Err(format!("{err:#}")),
+        }
+    }
+    Err(denied.pop().unwrap_or_default())
+}
+
+fn is_forbidden(err: &anyhow::Error) -> bool {
+    matches!(
+        err.downcast_ref::<Error>(),
+        Some(Error::Api {
+            status: Some(403),
+            ..
+        })
+    )
+}
+
 /// Counts the matches in one source and, when there are any, fetches samples.
 /// `None` when the source has no searchable column or no match.
 async fn probe_source(
@@ -363,8 +438,9 @@ async fn probe_source(
         .unwrap_or("_timestamp");
     // Count matches through the same `/logs/query` path for both engines;
     // only the query text differs.
+    let per_column = search.samples && searchable.len() > 1;
     let count_query = if is_vl {
-        vl_find_query(&searchable, &search.pattern, &search.since)
+        vl_find_query(&searchable, &search.pattern, &search.since, per_column)
     } else {
         find_sql(
             &target,
@@ -372,6 +448,7 @@ async fn probe_source(
             &searchable,
             &search.pattern,
             &search.since,
+            per_column,
         )
     };
     let request = SqlQueryRequest {
@@ -388,24 +465,29 @@ async fn probe_source(
         .query_sql(team.id, source.id, &request)
         .await
         .context("Failed to count matches")?;
-    let matches = response
-        .entries()
-        .first()
-        .and_then(|entry| entry.get("matches"))
-        .and_then(json_to_i64)
-        .unwrap_or(0);
+    let count = |name: &str| {
+        let entry = response.entries().first()?;
+        entry.get(name).and_then(json_to_i64)
+    };
+    let matches = count("matches").unwrap_or(0);
     if matches <= 0 {
         return Ok(None);
     }
 
-    let samples = if !search.samples {
-        Vec::new()
+    let matched: Vec<String> = searchable
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| count(&column_counter(*i)) != Some(0))
+        .map(|(_, column)| column.clone())
+        .collect();
+    let (samples, failed_samples) = if !search.samples {
+        (Vec::new(), Vec::new())
     } else if is_vl {
         vl_fetch_samples(
             client,
             team.id,
             source.id,
-            &searchable,
+            &matched,
             &search.pattern,
             &search.since,
             search.query_timeout,
@@ -418,7 +500,7 @@ async fn probe_source(
             source.id,
             &target,
             timestamp_field,
-            &searchable,
+            &matched,
             &schema,
             &search.pattern,
             &search.since,
@@ -436,6 +518,7 @@ async fn probe_source(
         columns: searchable,
         lookback: search.since.clone(),
         samples,
+        failed_samples,
     }))
 }
 
@@ -538,12 +621,19 @@ fn matching_columns(schema: &[Column], candidates: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The count query's alias for the matches in the column at `index`. Prefixed,
+/// because ClickHouse would read a plain alias in place of a column so named.
+fn column_counter(index: usize) -> String {
+    format!("__lc_m{index}")
+}
+
 fn find_sql(
     table: &str,
     timestamp_field: &str,
     columns: &[String],
     pattern: &str,
     since: &str,
+    per_column: bool,
 ) -> String {
     let predicates = columns
         .iter()
@@ -554,13 +644,19 @@ fn find_sql(
                 sql_string(pattern)
             )
         })
-        .collect::<Vec<_>>()
-        .join(" OR ");
+        .collect::<Vec<_>>();
+    let mut counts = "count() AS matches".to_string();
+    if per_column {
+        for (i, predicate) in predicates.iter().enumerate() {
+            counts += &format!(", countIf({predicate}) AS {}", column_counter(i));
+        }
+    }
     let (num, unit) = clickhouse_interval(since);
     format!(
-        "SELECT count() AS matches FROM {} WHERE ({}) AND {} >= now() - INTERVAL {} {}",
+        "SELECT {} FROM {} WHERE ({}) AND {} >= now() - INTERVAL {} {}",
+        counts,
         table,
-        predicates,
+        predicates.join(" OR "),
         sql_identifier(timestamp_field),
         num,
         unit
@@ -579,8 +675,9 @@ async fn fetch_samples(
     pattern: &str,
     since: &str,
     timeout: u32,
-) -> Vec<ColumnSamples> {
+) -> (Vec<ColumnSamples>, Vec<String>) {
     let mut out = Vec::new();
+    let mut failed = Vec::new();
     for column in matched_columns {
         let with_count = column_uses_group_by(schema, column);
         let sql = sample_sql(table, timestamp_field, column, pattern, since);
@@ -601,12 +698,9 @@ async fn fetch_samples(
         let response = match client.query_sql(team_id, source_id, &request).await {
             Ok(r) => r,
             Err(err) => {
-                tracing::debug!(
-                    team = team_id,
-                    source = source_id,
-                    column = %column,
-                    "sample fetch failed: {err:#}"
-                );
+                let err = err.to_string();
+                let reason = err.lines().next().unwrap_or_default();
+                failed.push(format!("{column}: {reason}"));
                 continue;
             }
         };
@@ -618,7 +712,7 @@ async fn fetch_samples(
             });
         }
     }
-    out
+    (out, failed)
 }
 
 /// Extracts sample values for `column` from a query response, shared by the
@@ -656,11 +750,19 @@ fn extract_sample_values(
 /// match is a regexp scan over the raw field value (no ClickHouse
 /// `positionCaseInsensitive`), and the lookback granularity is whatever
 /// `_time:` accepts (s/m/h/d/w/y — anything else falls back to 24h).
-fn vl_find_query(columns: &[String], pattern: &str, since: &str) -> String {
+fn vl_find_query(columns: &[String], pattern: &str, since: &str, per_column: bool) -> String {
+    let mut counts = "count() as matches".to_string();
+    if per_column {
+        for (i, column) in columns.iter().enumerate() {
+            let filter = vl_pattern_filter(std::slice::from_ref(column), pattern);
+            counts += &format!(", count() if {filter} as {}", column_counter(i));
+        }
+    }
     format!(
-        "_time:{} {} | stats count() as matches",
+        "_time:{} {} | stats {}",
         vl_lookback(since),
-        vl_pattern_filter(columns, pattern)
+        vl_pattern_filter(columns, pattern),
+        counts
     )
 }
 
@@ -673,8 +775,9 @@ async fn vl_fetch_samples(
     pattern: &str,
     since: &str,
     timeout: u32,
-) -> Vec<ColumnSamples> {
+) -> (Vec<ColumnSamples>, Vec<String>) {
     let mut out = Vec::new();
+    let mut failed = Vec::new();
     let lookback = vl_lookback(since);
     for column in matched_columns {
         let with_count = !is_sample_only_column(column);
@@ -712,12 +815,9 @@ async fn vl_fetch_samples(
         let response = match client.query_sql(team_id, source_id, &request).await {
             Ok(r) => r,
             Err(err) => {
-                tracing::debug!(
-                    team = team_id,
-                    source = source_id,
-                    column = %column,
-                    "vl sample fetch failed: {err:#}"
-                );
+                let err = err.to_string();
+                let reason = err.lines().next().unwrap_or_default();
+                failed.push(format!("{column}: {reason}"));
                 continue;
             }
         };
@@ -729,7 +829,7 @@ async fn vl_fetch_samples(
             });
         }
     }
-    out
+    (out, failed)
 }
 
 /// OR-combines a case-insensitive substring regexp filter across `columns`,
@@ -964,6 +1064,7 @@ mod tests {
             &["service".to_string()],
             "api",
             "2h",
+            false,
         );
         assert!(sql.contains("positionCaseInsensitive(toString(`service`), 'api') > 0"));
         assert!(sql.contains("INTERVAL 2 HOUR"));
@@ -1052,10 +1153,15 @@ mod tests {
 
     #[test]
     fn vl_find_query_bounds_time_and_ors_columns() {
-        let q = vl_find_query(&["service".to_string(), "msg".to_string()], "api", "1h");
+        let columns = ["service".to_string(), "msg".to_string()];
         assert_eq!(
-            q,
+            vl_find_query(&columns, "api", "1h", false),
             "_time:1h (service:~\"(?i)api\" OR msg:~\"(?i)api\") | stats count() as matches"
+        );
+        assert_eq!(
+            vl_find_query(&columns, "api", "1h", true),
+            "_time:1h (service:~\"(?i)api\" OR msg:~\"(?i)api\") | stats count() as matches, \
+             count() if (service:~\"(?i)api\") as __lc_m0, count() if (msg:~\"(?i)api\") as __lc_m1"
         );
     }
 

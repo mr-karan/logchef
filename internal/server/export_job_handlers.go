@@ -469,6 +469,7 @@ func buildExportJobDownloadURL(teamID models.TeamID, job *models.ExportJob) stri
 func (s *Server) startBackgroundCleanup() {
 	s.startBackgroundTask(func() {
 		s.cleanupExpiredBackgroundState()
+		lastAuditPrune := s.pruneAuditEvents(time.Time{})
 
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
@@ -478,6 +479,7 @@ func (s *Server) startBackgroundCleanup() {
 			case <-ticker.C:
 				queryTracker.Cleanup()
 				s.cleanupExpiredBackgroundState()
+				lastAuditPrune = s.pruneAuditEvents(lastAuditPrune)
 			case <-s.stop:
 				return
 			}
@@ -497,7 +499,6 @@ func (s *Server) cleanupExpiredBackgroundState() {
 	if err := s.store.PruneExpiredQueryShares(ctx, now); err != nil {
 		s.log.Warn("failed to prune expired query shares", "error", err)
 	}
-	s.pruneAuditEvents(ctx, now)
 
 	// Unlink files first, then delete rows. If the process dies between
 	// the two steps, the next cycle re-lists the same rows and ignores
@@ -525,25 +526,47 @@ func (s *Server) cleanupExpiredBackgroundState() {
 	}
 }
 
-// auditPruneBatch bounds the audit rows one cleanup run deletes. A backlog
-// above it drains over the following runs.
-const auditPruneBatch = 5000
+const (
+	// auditPruneBatch bounds the audit rows one DELETE removes.
+	auditPruneBatch = 5000
+	// auditPruneInterval is the shortest time between two audit sweeps that
+	// left no backlog.
+	auditPruneInterval = time.Hour
+)
 
-// pruneAuditEvents applies audit.retention_days and audit.max_rows. It is
-// idempotent, so every replica may run it, and it records no audit event.
-func (s *Server) pruneAuditEvents(ctx context.Context, now time.Time) {
+// pruneAuditEvents applies audit.retention_days and audit.max_rows, batch by
+// batch until one comes back short, unless the last complete sweep began less
+// than auditPruneInterval ago. It returns the start of the last complete
+// sweep, so one that fails or runs out of time goes on at the next cleanup. It
+// is idempotent, so every replica may run it, and it records no audit event.
+func (s *Server) pruneAuditEvents(last time.Time) time.Time {
+	now := time.Now()
+	if now.Sub(last) < auditPruneInterval {
+		return last
+	}
+	ctx, cancel := context.WithTimeout(s.baseCtx, 30*time.Second)
+	defer cancel()
 	var before time.Time
 	if days := s.config.Audit.RetentionDays; days > 0 {
-		before = now.AddDate(0, 0, -days)
+		before = now.UTC().AddDate(0, 0, -days)
 	}
-	deleted, err := s.store.PruneAuditEvents(ctx, before, s.config.Audit.MaxRows, auditPruneBatch)
-	if err != nil {
-		s.log.Warn("failed to prune audit events", "error", err)
-		return
+	total := 0
+	for {
+		deleted, err := s.store.PruneAuditEvents(ctx, before, s.config.Audit.MaxRows, auditPruneBatch)
+		total += deleted
+		if err != nil {
+			s.log.Warn("failed to prune audit events", "error", err)
+			break
+		}
+		if deleted < auditPruneBatch {
+			last = now
+			break
+		}
 	}
-	if deleted > 0 {
-		s.log.Info("pruned audit events", "deleted", deleted)
+	if total > 0 {
+		s.log.Info("pruned audit events", "deleted", total)
 	}
+	return last
 }
 
 const (

@@ -110,7 +110,7 @@ curl -sS --fail-with-body -H "Authorization: Bearer $LOGCHEF_AUTH_TOKEN" \
    `severity_text`), and keys such as `msg`, `status`, `latency_ms`,
    `request_id`.
 2. **Find the source.** `logchef teams`, then `logchef sources -t <team>`, then
-   `logchef find <service> -t <team> -s 1h --no-samples`. `find` searches four
+   `logchef find <service> -t <team> -s 1h --no-samples`. `find` searches three
    sources at a time, skips a source that takes longer than `--timeout` and
    names it on stderr; scope it with `-t` on a server with many sources. Over
    MCP: `get_sources`, then `get_field_values` or `top_values` on the identifier

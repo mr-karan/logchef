@@ -3,7 +3,9 @@ use chrono::{Duration, Utc};
 use clap::Args;
 use inquire::{Select, Text};
 use logchef_core::Config;
-use logchef_core::api::{AggregationInfo, Client, Column, QueryRequest, QueryStats};
+use logchef_core::api::{
+    AggregationInfo, Client, Column, QueryRequest, QueryStats, TranslateRequest,
+};
 use logchef_core::cache::Cache;
 use logchef_core::highlight::{
     FormatOptions, HighlightOptions, Highlighter, format_log_entry_with_options,
@@ -77,7 +79,7 @@ pub struct QueryArgs {
     no_timestamp: bool,
 
     /// Trace the server-generated query on stderr after executing. Use
-    /// `--dry-run` to print the query and exit without keeping the results.
+    /// `--dry-run` to print the query without running it.
     #[arg(
         long,
         visible_alias = "explain",
@@ -85,8 +87,8 @@ pub struct QueryArgs {
     )]
     show_sql: bool,
 
-    /// Print the server-generated SQL to stdout and exit. (The server is
-    /// still called once to translate LogChefQL.)
+    /// Print the generated backend query to stdout without running it. The
+    /// server is called once to translate LogchefQL.
     #[arg(long)]
     dry_run: bool,
 
@@ -189,6 +191,35 @@ pub async fn run(args: QueryArgs, global: GlobalArgs) -> Result<()> {
         args.query.unwrap_or_default()
     };
 
+    if args.dry_run {
+        let request = TranslateRequest {
+            variables: Vec::new(),
+            query,
+            start_time: Some(time_range.start),
+            end_time: Some(time_range.end),
+            timezone: Some(time_range.timezone),
+            limit: Some(limit),
+            interval: args.interval,
+        };
+        let translate = client
+            .translate_logchefql(team_id, source_id, &request)
+            .await
+            .context("Failed to translate query")?;
+        if !translate.valid {
+            let message = translate
+                .error
+                .map(|e| e.message)
+                .unwrap_or_else(|| "invalid LogchefQL query".to_string());
+            anyhow::bail!("{}", message);
+        }
+        let generated = translate.generated_query();
+        if generated.is_empty() {
+            anyhow::bail!("Server did not return a generated query; cannot --dry-run.");
+        }
+        println!("{}", generated);
+        return Ok(());
+    }
+
     let request = QueryRequest {
         variables: Vec::new(),
         query,
@@ -204,19 +235,6 @@ pub async fn run(args: QueryArgs, global: GlobalArgs) -> Result<()> {
     let result = client.query_logchefql(team_id, source_id, &request).await;
     spinner.finish();
     let response = result.context("Query failed")?;
-
-    if args.dry_run {
-        // Print the generated backend query to stdout (clean, pipeable) and
-        // exit. `generated_query()` falls back to `generated_sql`, so this
-        // works for both engines: ClickHouse returns `generated_sql`, while
-        // VictoriaLogs returns `generated_query` + `generated_query_language:
-        // "logsql"`. Never error just because the source is VictoriaLogs.
-        match response.generated_query() {
-            Some(query) => println!("{}", query),
-            None => anyhow::bail!("Server did not return a generated query; cannot --dry-run."),
-        }
-        return Ok(());
-    }
 
     if args.show_sql
         && let Some(query) = response.generated_query()

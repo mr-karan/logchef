@@ -214,17 +214,17 @@ func (s *Server) handleQueryLogs(c fiber.Ctx) (err error) {
 	run := s.newQueryRun(c, src, user, queryRunBuffered, req.QueryText, "", req.Limit)
 	defer func() { s.endQueryRun(c, run, err, recover()) }()
 
-	params, err := core.PrepareSourceSQLQuery(c.Context(), s.datasources, s.config.Query, src, req)
+	source, err := core.LoadSource(c.Context(), s.datasources, sourceID)
+	if err != nil {
+		return s.sendQueryError(c, src.SourceID(), err, logsQueryFailure, logsQueryOperation)
+	}
+	params, err := core.PrepareSQLQueryForSource(s.config.Query, source, req)
 	if err != nil {
 		return s.sendQueryError(c, src.SourceID(), err, logsQueryFailure, logsQueryOperation)
 	}
 	run.from, run.to = params.StartTime, params.EndTime
 	processedQuery := params.RawQuery
 
-	source, err := core.LoadSource(c.Context(), s.datasources, sourceID)
-	if err != nil {
-		return s.sendQueryError(c, src.SourceID(), err, logsQueryFailure, logsQueryOperation)
-	}
 	run.source, run.language = source, source.NativeQueryLanguage()
 	if err := datasource.ValidateSourceStreamFilters(source.SourceType, req.ExtraStreamFilters); err != nil {
 		return s.sendQueryError(c, src.SourceID(), err, logsQueryFailure, logsQueryOperation)
@@ -313,7 +313,7 @@ func (s *Server) executePreviewQuery(c fiber.Ctx, user *models.User, q previewQu
 		// unbuffered streaming path below, which is left byte-for-byte unchanged.
 		if q.cacheable {
 			var filled *models.QueryStats
-			fill := s.fillClickHouseStream(user.ID, teamID, sourceID, q.params, q.cfg, func(stats models.QueryStats) { filled = &stats })
+			fill := s.fillClickHouseStream(user.ID, teamID, q.source, q.params, q.cfg, func(stats models.QueryStats) { filled = &stats })
 			if handled, err := s.tryServeDashboardCache(c, q.cacheKey, q.cacheTTL, fillTimeout, fill); handled {
 				s.finishCachedQueryRun(c, q.run, filled)
 				return err
@@ -331,7 +331,7 @@ func (s *Server) executePreviewQuery(c fiber.Ctx, user *models.User, q previewQu
 	if q.cacheable {
 		var filled *models.QueryStats
 		fill := s.dashboardQueryFill(user.ID, teamID, sourceID, q.params.RawQuery, func(ctx context.Context, queryID string) ([]byte, error) {
-			result, err := core.QueryLogs(ctx, s.datasources, q.src, q.params)
+			result, err := core.QueryLogsForSource(ctx, s.datasources, q.src, q.source, q.params)
 			if err != nil {
 				return nil, err
 			}
@@ -371,7 +371,7 @@ func (s *Server) executePreviewQuery(c fiber.Ctx, user *models.User, q previewQu
 	}
 	defer queryTracker.RemoveQuery(queryID)
 
-	result, err := core.QueryLogs(queryCtx, s.datasources, q.src, q.params)
+	result, err := core.QueryLogsForSource(queryCtx, s.datasources, q.src, q.source, q.params)
 	if err != nil {
 		return s.sendQueryError(c, sourceID, err, q.cfg.failure, q.cfg.operation)
 	}
