@@ -388,6 +388,7 @@ func TestCancelledDrainSpendsNoUnsentAttempt(t *testing.T) {
 	sender := &blockingSender{calls: map[int64]int{}}
 	dest := &models.NotificationDestination{Name: "hook", Type: models.DestinationTypeWebhook, Config: models.DestinationConfig{PayloadVersion: 1}, Secret: "https://hooks.example.com/x", IsActive: true}
 	e := newQueueEnv(t, dest, map[models.DestinationType]Sender{models.DestinationTypeWebhook: sender})
+	e.drainer.sendGrace = time.Millisecond
 	recipients := make([]string, 20)
 	e.enqueue(t, recipients...)
 	for range maxAttempts + 1 {
@@ -444,6 +445,36 @@ func TestRunEndingAfterReservationCheckSpendsNoAttempt(t *testing.T) {
 	}
 	if row := e.row(t, 1); row.Attempts != 0 || row.Status != models.DeliveryPending || row.ReservedUntil != nil {
 		t.Errorf("row = %+v, want it pending and released with no attempt spent", row)
+	}
+}
+
+// TestSendInFlightFinishesWhenTheRunEnds: a shutdown lets a send in flight
+// finish, so its receiver does not get the message a second time.
+func TestSendInFlightFinishesWhenTheRunEnds(t *testing.T) {
+	var received atomic.Int64
+	started := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		received.Add(1)
+		started <- struct{}{}
+		time.Sleep(200 * time.Millisecond)
+	}))
+	defer server.Close()
+	e := webhookEnv(t, server.URL)
+	e.enqueue(t, "")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-started
+		cancel()
+	}()
+	_ = e.drainer.Drain(ctx)
+	if row := e.row(t, 1); row.Status != models.DeliverySent {
+		t.Errorf("row = %+v, want it sent", row)
+	}
+	e.due(t)
+	e.drain(t)
+	if n := received.Load(); n != 1 {
+		t.Errorf("the receiver got the message %d times, want once", n)
 	}
 }
 
