@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, markRaw, shallowReactive, shallowRef } from "vue";
+import { computed, markRaw, ref, shallowReactive, shallowRef } from "vue";
 import { exploreApi, type AggregationInfo, type ColumnInfo, type QueryStats, type QueryWarning } from "@/api/explore";
 import { logchefqlApi, type FilterCondition, type TemplateVariable } from "@/api/logchefql";
 import { asClickHouseConnection, getLokiSelector, getVictoriaLogsOptimizer, type Source } from "@/api/sources";
@@ -122,6 +122,9 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
 
   const here = shallowRef<Here>({ opened: null, current: null, shown: null });
   let lastId = 0;
+  const isHistogramVisible = ref(true);
+  // The run the histogram was last fetched for. A run that shows while the chart is hidden is fetched when it opens.
+  let charted: Execution | null = null;
 
   const current = computed(() => here.value.current);
   const shown = computed(() => here.value.shown);
@@ -332,7 +335,8 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
   }
 
   function fetchHistogram(execution: Execution) {
-    if (!histogramEligible(execution.source, execution.query.mode, !!execution.results?.aggregation)) return histogram.clearHistogramData();
+    charted = isHistogramVisible.value ? execution : null;
+    if (!charted || !histogramEligible(execution.source, execution.query.mode, !!execution.results?.aggregation)) return histogram.clearHistogramData();
     void histogram.fetchHistogramData({
       teamId: execution.teamId,
       sourceId: execution.source.id,
@@ -342,6 +346,11 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
       window: execution.resolved,
       queryTimeout: execution.timeout,
     });
+  }
+
+  function setHistogramVisible(visible: boolean) {
+    isHistogramVisible.value = visible;
+    if (visible && shown.value && !shown.value.search && charted !== shown.value) fetchHistogram(shown.value);
   }
 
   function setGroupByField(field: string | null) {
@@ -357,12 +366,14 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
     isRunning,
     showsLoading,
     isHistogramEligible,
+    isHistogramVisible: computed(() => isHistogramVisible.value),
     windowed: computed(() => shown.value?.search ?? current.value?.search),
     enter,
     run,
     replay,
     stop,
     page,
+    setHistogramVisible,
     setGroupByField,
   };
 });

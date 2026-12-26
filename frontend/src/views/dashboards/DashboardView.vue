@@ -597,11 +597,14 @@ function clearRefreshTimer() {
 function setupRefreshTimer() {
   clearRefreshTimer();
   if (store.refreshIntervalMs > 0) {
-    refreshTimer = setInterval(() => {
-      void store.refreshAllPanels();
-    }, store.refreshIntervalMs);
+    refreshTimer = setInterval(() => store.autoRefresh(), store.refreshIntervalMs);
   }
 }
+
+// Back in view: catch up once if a tick was due, and count the next interval from here.
+useEventListener(document, "visibilitychange", () => {
+  if (store.refreshIntervalMs > 0 && store.autoRefresh(store.refreshIntervalMs)) setupRefreshTimer();
+});
 
 // immediate so a refresh interval already set on the store (e.g. chosen before
 // this dashboard mounted) starts ticking on mount, not only on the next change.

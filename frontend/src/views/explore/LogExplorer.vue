@@ -173,7 +173,8 @@ const isLoadingQuery = ref(false);
 const editQueryData = ref<SavedQuery | null>(null);
 const topBarRef = ref<InstanceType<typeof ExploreTopBar> | null>(null);
 const sortKeysInfoOpen = ref(false); // State for sort keys info expandable section
-const isHistogramVisible = ref(true);
+// The chart starts open each time Explorer mounts.
+runs.setHistogramVisible(true);
 
 // Display mode for table vs compact view (table is default)
 // A view that sets the display mode owns it; a change updates the view's
@@ -673,16 +674,14 @@ const appendLogchefqlCondition = (exampleQuery: string) => {
 
 // Histogram visibility toggle
 const toggleHistogramVisibility = () => {
-  isHistogramVisible.value = !isHistogramVisible.value;
+  runs.setHistogramVisible(!runs.isHistogramVisible);
 };
 
 // Auto-hide histogram when it's not eligible (e.g., in SQL mode)
 watch(
   () => runs.isHistogramEligible,
   (isEligible) => {
-    if (!isEligible && isHistogramVisible.value) {
-      isHistogramVisible.value = false;
-    }
+    if (!isEligible) runs.setHistogramVisible(false);
   }
 );
 
@@ -1113,7 +1112,7 @@ const onSaveQueryModalSave = async (formData: SaveQueryFormData, done?: () => vo
               <!-- Unified Results Toolbar -->
               <WindowedSearchPanel @stop="nav.cancel()" @page="nav.page" />
               <ResultsToolbar
-                :isHistogramVisible="isHistogramVisible"
+                :isHistogramVisible="runs.isHistogramVisible"
                 :availableFields="availableFields"
                 :displayMode="displayMode"
                 :logsCount="rows.length"
@@ -1132,7 +1131,7 @@ const onSaveQueryModalSave = async (formData: SaveQueryFormData, done?: () => vo
               />
 
               <!-- Histogram visualization - paused during live tail -->
-              <div v-if="isHistogramVisible && !exploreStore.isLive" class="px-3 py-0.5 border-b">
+              <div v-if="runs.isHistogramVisible && !exploreStore.isLive" class="px-3 py-0.5 border-b">
                 <HistogramVisualization @zoom-time-range="onHistogramTimeRangeZoom" />
               </div>
             </div>

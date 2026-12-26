@@ -3,7 +3,6 @@ package victorialogs
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -63,6 +62,7 @@ func isReservedHeaderKey(key string) bool {
 type cachedConnection struct {
 	config models.VictoriaLogsConnectionInfo
 	health datasource.SourceHealthCheck
+	down   bool // The last recorded check failed. Guarded by Provider.mu.
 }
 
 type Provider struct {
@@ -310,7 +310,7 @@ func (p *Provider) CheckCandidate(ctx context.Context, source *models.Source) er
 	if err != nil {
 		return err
 	}
-	return p.checkHealth(ctx, source.ID, conn)
+	return p.checkHealth(ctx, conn)
 }
 
 // CachedSourceIDs returns IDs registered for background health checks.
@@ -406,7 +406,7 @@ func (p *Provider) sourceConnection(source *models.Source) (*cachedConnection, e
 	return cached, nil
 }
 
-func (p *Provider) checkHealth(ctx context.Context, sourceID models.SourceID, conn models.VictoriaLogsConnectionInfo) error {
+func (p *Provider) checkHealth(ctx context.Context, conn models.VictoriaLogsConnectionInfo) error {
 	if strings.TrimSpace(conn.BaseURL) == "" {
 		return fmt.Errorf("victorialogs base_url is required")
 	}
@@ -428,15 +428,11 @@ func (p *Provider) checkHealth(ctx context.Context, sourceID models.SourceID, co
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		if !errors.Is(err, context.Canceled) {
-			p.log.Warn("victorialogs health check failed", "source_id", sourceID, "error", err)
-		}
 		return fmt.Errorf("victorialogs health check failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		p.log.Warn("victorialogs health check returned non-success status", "source_id", sourceID, "status_code", resp.StatusCode)
 		return fmt.Errorf("victorialogs health check returned status %d", resp.StatusCode)
 	}
 
@@ -572,7 +568,7 @@ func validateVictoriaLogsConnectionConfig(fieldPrefix string, conn models.Victor
 }
 
 func (p *Provider) validateConnectionAccess(ctx context.Context, conn models.VictoriaLogsConnectionInfo) error {
-	if err := p.checkHealth(ctx, 0, conn); err != nil {
+	if err := p.checkHealth(ctx, conn); err != nil {
 		return &datasource.ValidationError{Field: "connection.base_url", Message: "Failed to reach the VictoriaLogs server", Err: err}
 	}
 	if err := p.validateQueryAccess(ctx, conn); err != nil {

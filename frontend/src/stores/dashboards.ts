@@ -738,6 +738,15 @@ export const useDashboardsStore = defineStore("dashboards", () => {
     await runPanels(panels, run);
   }
 
+  // Automatic refresh: unlike refreshAllPanels, it never restarts a batch that is
+  // still running, and a hidden browser tab sends nothing. Returns whether it ran.
+  function autoRefresh(minAgeMs = 0): boolean {
+    if (document.hidden || refreshRun?.queued.size) return false;
+    if (Date.now() - (refreshRun?.nowMs ?? 0) < minAgeMs) return false;
+    void refreshAllPanels();
+    return true;
+  }
+
   // ---- Edit mode ----------------------------------------------------------
 
   // Execute a single panel into panelStates (used after add/edit so the panel
@@ -1256,6 +1265,7 @@ export const useDashboardsStore = defineStore("dashboards", () => {
     setWindow,
     setRefreshInterval,
     refreshAllPanels,
+    autoRefresh,
     setActiveTab,
     clearCurrent,
 

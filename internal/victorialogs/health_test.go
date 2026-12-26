@@ -148,3 +148,48 @@ func TestExplicitHealthCheckUpdatesCache(t *testing.T) {
 		t.Fatal("live failure did not update cache")
 	}
 }
+
+func TestHealthLogsOnlyStateChanges(t *testing.T) {
+	var status atomic.Int32
+	status.Store(http.StatusServiceUnavailable)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(int(status.Load())) }))
+	defer server.Close()
+	var logs bytes.Buffer
+	provider := newTestProvider(server)
+	provider.log = slog.New(slog.NewTextHandler(&logs, nil))
+	defer provider.Close()
+	source := mustSource(t, models.VictoriaLogsConnectionInfo{BaseURL: server.URL})
+
+	check := func(step string, wantHealthy bool, wantWarn, wantInfo int) {
+		t.Helper()
+		logs.Reset()
+		for range 5 {
+			if got := provider.CheckSourceConnectionStatus(t.Context(), source); got != wantHealthy {
+				t.Fatalf("%s: healthy=%t, want %t", step, got, wantHealthy)
+			}
+		}
+		warn, info := strings.Count(logs.String(), "level=WARN"), strings.Count(logs.String(), "level=INFO")
+		if warn != wantWarn || info != wantInfo {
+			t.Fatalf("%s: %d warnings and %d infos, want %d and %d:\n%s", step, warn, info, wantWarn, wantInfo, logs.String())
+		}
+	}
+	check("first failure", false, 1, 0)
+	status.Store(http.StatusUnauthorized)
+	check("still down for another reason", false, 0, 0)
+	status.Store(http.StatusOK)
+	check("recovery", true, 0, 1)
+	status.Store(http.StatusServiceUnavailable)
+	check("second outage", false, 1, 0)
+
+	if err := provider.CacheSourceConnection(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	check("edited source", false, 1, 0)
+	if err := provider.RemoveSource(source.ID); err != nil {
+		t.Fatal(err)
+	}
+	check("removed source", false, 0, 0)
+	if err := provider.CheckCandidate(t.Context(), source); err == nil {
+		t.Fatal("candidate check hid the failure from its caller")
+	}
+}

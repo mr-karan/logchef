@@ -19,7 +19,7 @@ logchef-core = { path = "crates/logchef-core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "sync", "net"] }
 
 # HTTP client
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "query", "form", "rustls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "query", "form", "gzip", "rustls"] }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }

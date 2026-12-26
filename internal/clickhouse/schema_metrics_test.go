@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -85,7 +86,7 @@ func TestMetadataMetricsOnceClickHouse(t *testing.T) {
 	client, ctx := integrationClient(t)
 	source := &models.Source{Name: t.Name()}
 	client.metrics = metrics.NewClickHouseMetrics(source)
-	if _, _, _, err := client.getTableEngine(ctx, "system", "tables"); err != nil {
+	if _, err := client.getTableEngine(ctx, "system", "tables"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := client.getExtendedColumns(ctx, "system", "tables"); err != nil {
@@ -94,10 +95,38 @@ func TestMetadataMetricsOnceClickHouse(t *testing.T) {
 	if _, err := client.getColumns(ctx, "system", "tables"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.getSortKeys(ctx, "system", "tables"); err != nil {
-		t.Fatal(err)
-	}
-	if successes, failures := queryCount(t, source, "select", "success"), queryCount(t, source, "select", "failure"); successes != 4 || failures != 0 {
+	if successes, failures := queryCount(t, source, "select", "success"), queryCount(t, source, "select", "failure"); successes != 3 || failures != 0 {
 		t.Fatalf("success count=%d failure count=%d", successes, failures)
+	}
+}
+
+// TestTableInfoQueriesClickHouse holds the first query until a second one is
+// in flight, so reading the engine and the columns one after the other fails.
+func TestTableInfoQueriesClickHouse(t *testing.T) {
+	addr := testClickHouseAddr(t)
+	local := createTestTable(t, addr, "ts DateTime, msg String", "MergeTree ORDER BY (ts, msg)", "SELECT now(), 'm'")
+	distributed := createTestTable(t, addr, "ts DateTime", "Distributed(default, default, "+local+")", "SELECT now() WHERE 0")
+	for table, want := range map[string]struct{ columns, queries int }{
+		local:       {columns: 2, queries: 2},
+		distributed: {columns: 1, queries: 3},
+	} {
+		t.Run(table, func(t *testing.T) {
+			client, counter := countedClient(t)
+			filler := &poolFiller{Conn: client.conn, full: make(chan struct{})}
+			filler.waiting.Store(2)
+			client.conn = filler
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			info, err := client.GetTableInfo(ctx, "default", table)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(info.Columns) != want.columns || !slices.Equal(info.SortKeys, []string{"ts", "msg"}) {
+				t.Errorf("columns %v and sort keys %v, want %d columns and [ts msg]", info.Columns, info.SortKeys, want.columns)
+			}
+			if n := counter.queries.Load(); n != int64(want.queries) {
+				t.Errorf("sent %d queries, want %d", n, want.queries)
+			}
+		})
 	}
 }

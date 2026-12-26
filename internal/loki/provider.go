@@ -32,6 +32,7 @@ const (
 type cachedConnection struct {
 	config models.LokiConnectionInfo
 	health datasource.SourceHealthCheck
+	down   bool // The last recorded check failed. Guarded by Provider.mu.
 }
 
 type Provider struct {
@@ -339,7 +340,7 @@ func (p *Provider) CheckCandidate(ctx context.Context, source *models.Source) er
 	if err != nil {
 		return err
 	}
-	return p.checkHealth(ctx, source.ID, conn)
+	return p.checkHealth(ctx, conn)
 }
 
 // CachedSourceIDs returns IDs registered for background health checks.
