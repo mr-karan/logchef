@@ -7,6 +7,7 @@ import {
   DASHBOARD_CLIENT_FEATURES,
   DASHBOARD_FEATURES_HEADER,
   DASHBOARD_SCHEMA_HEADER,
+  dashboardPanelApi,
   dashboardsApi,
 } from "../dashboards";
 import { emptyDashboardPanels } from "@/utils/dashboardPanels";
@@ -55,5 +56,21 @@ describe("dashboardsApi client contract headers", () => {
     expect(config.signal).toBe(controller.signal);
     expect(config.timeout).toBe(5000);
     expect(config.headers?.[DASHBOARD_SCHEMA_HEADER]).toBe("2");
+  });
+});
+
+describe("dashboardPanelApi", () => {
+  const originalAdapter = api.defaults.adapter;
+  afterEach(() => { api.defaults.adapter = originalAdapter; });
+
+  it.each([
+    [{ "x-logchef-cache": "HIT", age: "42" }, 42],
+    [{ "x-logchef-cache": "MISS" }, 0],
+    [{ "x-logchef-cache": "COALESCED" }, 0],
+    [{ "x-logchef-cache": "BYPASS" }, undefined],
+    [{}, undefined],
+  ])("reads the cache entry age from %j", async (headers, age) => {
+    api.defaults.adapter = async (config) => ({ data: { status: "success", data: null }, status: 200, statusText: "OK", headers, config });
+    expect((await dashboardPanelApi.logsQuery(1, 1, { query_text: "SELECT 1" })).cacheAgeSeconds).toBe(age);
   });
 });

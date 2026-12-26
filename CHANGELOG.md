@@ -12,18 +12,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dashboard auto-refresh pauses while the browser tab is hidden and refreshes
   once on return if an interval has passed. It no longer cancels a refresh that
   is still running.
+- Dashboard auto-refresh no longer requests a panel again while its cached result
+  is still current. The refresh button always requests every panel.
 - Explorer skips the histogram query while the chart is hidden, and loads it for
   the results on screen when you open the chart. Windowed VictoriaLogs searches
   still count while the chart is hidden.
+- Leaving Explorer during a download cancels the export on the server, so the
+  query stops and the next download can start at once. Switching source during
+  a download no longer makes it fail.
 - The web UI serves its Geist font itself and no longer contacts Google Fonts.
   Pages now load without delay on networks that block Google.
 - The CLI waits 6 hours before it retries a failed update check. On networks
   that block GitHub, commands no longer pause for up to 1.5 seconds each time.
+- `logchef find` searches a source that several teams share once, not once per
+  team, and fetches samples only for the columns that matched.
+- `logchef find` searches 3 sources at once by default, not 4, to stay within the
+  server's default query limit per user. It names the samples it could not fetch.
 - A VictoriaLogs or Loki source that stays down logs one warning when it fails
   and one line when it recovers, not a warning every 30 seconds. Repeated
   failures are logged at debug level.
+- `logchef query --dry-run` no longer runs the query. It asks the server only to
+  translate the LogchefQL. ClickHouse SQL now ends with the `LIMIT` from
+  `--limit`.
 - The CLI accepts gzip responses, so query results and `sql --stream` rows use
   less bandwidth. CSV export downloads and live tail stay uncompressed.
+- Pressing Run in the Explorer sends one request for a LogchefQL query, not a
+  syntax check and then the query. Failed LogchefQL queries show their error
+  without the "LogchefQL query error:" prefix.
+- A LogchefQL query with a syntax error sent to the query API no longer writes a
+  `query.run` audit event or counts as a failed query. This also applies to the
+  CLI and API tokens. Every other failed query is still recorded.
 - MCP tools and AI query generation send JSON without indentation, so models
   read fewer tokens and Ask Chef fits more field values in one tool result.
 

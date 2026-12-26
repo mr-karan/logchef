@@ -511,3 +511,85 @@ func TestOverLimitMessageIsNotSent(t *testing.T) {
 		t.Fatalf("pending after the drain = %v, want 0", got)
 	}
 }
+
+// pruneCountingStore counts the prune statements and fails them on demand.
+type pruneCountingStore struct {
+	store.Store
+	prunes int
+	err    error
+}
+
+func (s *pruneCountingStore) PruneDeliveries(ctx context.Context, age time.Duration) (int64, error) {
+	s.prunes++
+	if s.err != nil {
+		return 0, s.err
+	}
+	return s.Store.PruneDeliveries(ctx, age)
+}
+
+func (s *pruneCountingStore) PruneProducerDeliveries(ctx context.Context, producer string, age time.Duration) (int64, error) {
+	s.prunes++
+	return s.Store.PruneProducerDeliveries(ctx, producer, age)
+}
+
+// TestDrainPrunesAtMostHourly: the first drain prunes, later drains leave
+// finished rows alone until an hour has passed, and a failed prune is tried
+// again by the next drain.
+func TestDrainPrunesAtMostHourly(t *testing.T) {
+	receiver, _, _ := statusReceiver(t)
+	e := webhookEnv(t, receiver.URL)
+	counted := &pruneCountingStore{Store: e.db}
+	e.drainer.db = counted
+	e.drainer.keep = map[string]time.Duration{"test": time.Hour}
+	e.enqueue(t, "", "", "", "")
+	finish := func(id int64, producer string, age time.Duration) {
+		t.Helper()
+		if _, err := e.raw.Exec(`UPDATE notification_deliveries SET status = 'sent', producer = ?, created_at = ? WHERE id = ?`,
+			producer, time.Now().UTC().Add(-age).Format("2006-01-02T15:04:05.000Z"), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(step string, wantPrunes int, wantIDs ...int64) {
+		t.Helper()
+		rows, err := e.raw.Query(`SELECT id FROM notification_deliveries ORDER BY id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		var ids []int64
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if counted.prunes != wantPrunes || !slices.Equal(ids, wantIDs) {
+			t.Fatalf("%s: %d prune statements, rows %v; want %d, %v", step, counted.prunes, ids, wantPrunes, wantIDs)
+		}
+	}
+
+	finish(1, "other", keepFinished+time.Minute)
+	finish(2, "test", time.Hour+time.Minute)
+	e.drain(t)
+	check("first drain", 2, 3, 4)
+
+	finish(3, "other", keepFinished+time.Minute)
+	finish(4, "test", time.Hour+time.Minute)
+	for range 10 {
+		e.drain(t)
+	}
+	check("drains within the hour", 2, 3, 4)
+
+	e.drainer.lastPrune = time.Now().Add(-pruneInterval)
+	counted.err = fmt.Errorf("database is busy")
+	e.drain(t)
+	check("a failed prune", 4, 3)
+
+	counted.err = nil
+	e.drain(t)
+	check("the drain after a failed prune", 6)
+}

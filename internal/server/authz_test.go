@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/datasource"
+	"github.com/mr-karan/logchef/internal/oauth"
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
@@ -314,6 +316,124 @@ func TestAuthzHTTPErrorPrecedence(t *testing.T) {
 				t.Fatalf("message %q, want %q", resp.message, tc.message)
 			}
 		})
+	}
+}
+
+// authLookupStore counts the lookups that authenticate and authorize a request.
+type authLookupStore struct {
+	store.Store
+	sessions, users, members, links atomic.Int64
+}
+
+func (s *authLookupStore) GetSession(ctx context.Context, id models.SessionID) (*models.Session, error) {
+	s.sessions.Add(1)
+	return s.Store.GetSession(ctx, id)
+}
+
+func (s *authLookupStore) GetUser(ctx context.Context, id models.UserID) (*models.User, error) {
+	s.users.Add(1)
+	return s.Store.GetUser(ctx, id)
+}
+
+func (s *authLookupStore) GetTeamMember(ctx context.Context, teamID models.TeamID, userID models.UserID) (*models.TeamMember, error) {
+	s.members.Add(1)
+	return s.Store.GetTeamMember(ctx, teamID, userID)
+}
+
+func (s *authLookupStore) TeamHasSource(ctx context.Context, teamID models.TeamID, sourceID models.SourceID) (bool, error) {
+	s.links.Add(1)
+	return s.Store.TeamHasSource(ctx, teamID, sourceID)
+}
+
+// take returns the counts since the last call.
+func (s *authLookupStore) take() authLookups {
+	return authLookups{s.sessions.Swap(0), s.users.Swap(0), s.members.Swap(0), s.links.Swap(0)}
+}
+
+type authLookups struct{ sessions, users, members, links int64 }
+
+// TestAuthzEveryTeamSourceRoute walks the live routes under a team source.
+// Each one denies the callers it must, and authenticates a request once.
+func TestAuthzEveryTeamSourceRoute(t *testing.T) {
+	t.Parallel()
+	const (
+		prefix = "/api/v1/teams/:teamID/sources/:sourceID"
+		unlink = "DELETE " + prefix
+	)
+	cfg := testOAuthConfig()
+	base := newServerTestDB(t)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	oauthServer, err := oauth.New(cfg, base, testAuditRecorder(t, base), logger)
+	if err != nil {
+		t.Fatalf("oauth.New: %v", err)
+	}
+	db := &authLookupStore{Store: base}
+	s := startTestServer(t, ServerOptions{Config: cfg, SQLite: db, Audit: testAuditRecorder(t, db), OAuth: oauthServer, Logger: logger})
+	w := newAuthzWorld(t, db)
+
+	oauthScopes := map[string][]models.TokenScope{"every-scope": allOAuthWriteAndReadScopes, "no-scope": nil}
+	s.authenticateOAuth = func(_ context.Context, raw string) (*oauth.AccessToken, error) {
+		return &oauth.AccessToken{
+			Principal: access.OAuthPrincipal(w.member, 999, models.OAuthClientID(config.OAuthCLIClientID), oauthScopes[raw]),
+			ExpiresAt: time.Now().Add(time.Hour),
+		}, nil
+	}
+	memberSession := withSession(sessionCookie(t, db, w.member))
+	outsiderSession := withSession(sessionCookie(t, db, w.outsider))
+	noScope := withBearer(apiToken(t, s, w.member, models.TokenScopeProfileRead))
+
+	checked := 0
+	for _, route := range s.app.GetRoutes(true) {
+		path := strings.TrimSuffix(route.Path, "/")
+		if path != prefix && !strings.HasPrefix(path, prefix+"/") {
+			continue
+		}
+		checked++
+		key := route.Method + " " + path
+
+		notLinked := "Team does not have access to this source"
+		wantLookups := authLookups{sessions: 1, users: 1, members: 2, links: 1}
+		if key == unlink {
+			// Unlinking needs a team admin and does not look at the link.
+			notLinked = "Admin team privileges required"
+			wantLookups.links = 0
+		}
+		oauthToken, oauthDenied := "no-scope", " scope"
+		if action, ok := oauth.LookupRouteAction(route.Method, route.Path); ok && action.Disposition != oauth.GrantDirect {
+			oauthToken, oauthDenied = "every-scope", "This action "
+		}
+
+		for _, tc := range []struct {
+			name    string
+			team    models.TeamID
+			auth    func(*http.Request)
+			status  int
+			message string
+			lookups *authLookups
+		}{
+			{"anonymous", w.team, func(*http.Request) {}, fiber.StatusUnauthorized, "Authentication required", nil},
+			{"non-member", w.team, outsiderSession, fiber.StatusForbidden, "Team membership required", nil},
+			{"source not linked to the team", w.bareTeam, memberSession, fiber.StatusForbidden, notLinked, &wantLookups},
+			{"API token without the scope", w.team, noScope, fiber.StatusForbidden, "API token does not have the required scope", nil},
+			{"OAuth token without the action or scope", w.team, withBearer(oauthToken), fiber.StatusForbidden, oauthDenied, nil},
+		} {
+			t.Run(key+"/"+tc.name, func(t *testing.T) {
+				db.take()
+				resp := doAuthzRequest(t, s, route.Method, fillRouteParams(route.Path, tc.team, w.source), `{}`, tc.auth)
+				if resp.status != tc.status {
+					t.Errorf("status %d (%q), want %d", resp.status, resp.message, tc.status)
+				}
+				if route.Method != http.MethodHead && !strings.Contains(resp.message, tc.message) {
+					t.Errorf("message %q, want it to contain %q", resp.message, tc.message)
+				}
+				if got := db.take(); tc.lookups != nil && got != *tc.lookups {
+					t.Errorf("lookups %+v, want %+v", got, *tc.lookups)
+				}
+			})
+		}
+	}
+	if checked < 25 {
+		t.Fatalf("checked only %d routes", checked)
 	}
 }
 

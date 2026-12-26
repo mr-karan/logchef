@@ -477,15 +477,11 @@ class ExportAbortedError extends Error {
   }
 }
 
-const waitForExportCompletion = async (exportId: string, timeoutSeconds: number, signal: AbortSignal) => {
-  if (!currentTeamId.value || !currentSourceId.value) {
-    throw new Error("Team and source are required for export");
-  }
-
+const waitForExportCompletion = async (teamId: number, sourceId: number, exportId: string, timeoutSeconds: number, signal: AbortSignal) => {
   const deadline = Date.now() + (timeoutSeconds + 60) * 1000;
   while (Date.now() < deadline) {
     if (signal.aborted) throw new ExportAbortedError();
-    const response = await exploreApi.getExportJob(currentSourceId.value, exportId, currentTeamId.value);
+    const response = await exploreApi.getExportJob(sourceId, exportId, teamId);
     if (signal.aborted) throw new ExportAbortedError();
     const job = response.data;
     if (!job) {
@@ -504,7 +500,10 @@ const waitForExportCompletion = async (exportId: string, timeoutSeconds: number,
 };
 
 const handleExport = async () => {
-  if (!currentTeamId.value || !currentSourceId.value) return;
+  // The user can switch source while the export runs.
+  const teamId = currentTeamId.value;
+  const sourceId = currentSourceId.value;
+  if (!teamId || !sourceId) return;
 
   const shown = runs.shown;
   const sql = shown?.results?.sql;
@@ -521,11 +520,12 @@ const handleExport = async () => {
   exportAbortController?.abort();
   exportAbortController = new AbortController();
   const signal = exportAbortController.signal;
+  let jobId: string | undefined;
 
   try {
     isExporting.value = true;
     const queryTimeout = Math.max(exploreStore.queryTimeout, 120);
-    const response = await exploreApi.createExportJob(currentSourceId.value, {
+    const response = await exploreApi.createExportJob(sourceId, {
       query_text: sql,
       format: "csv",
       query_timeout: queryTimeout,
@@ -535,20 +535,25 @@ const handleExport = async () => {
       end_time: toRfc3339(shown.resolved.end),
       timezone: shown.resolved.zone,
       interval: calculateOptimalGranularity(toRfc3339(shown.resolved.start), toRfc3339(shown.resolved.end)),
-    }, currentTeamId.value);
+    }, teamId);
     const job = response.data;
     if (!job?.id) {
       throw new Error("Export job was not created");
     }
+    jobId = job.id;
 
-    const completedJob = await waitForExportCompletion(job.id, queryTimeout, signal);
+    const completedJob = await waitForExportCompletion(teamId, sourceId, job.id, queryTimeout, signal);
     if (!completedJob.download_url) {
       throw new Error("Export download is unavailable");
     }
 
     triggerBrowserDownload(completedJob.download_url, completedJob.file_name);
   } catch (error: any) {
-    if (error instanceof ExportAbortedError) return;
+    if (error instanceof ExportAbortedError) {
+      // Nobody can fetch this export any more, and it blocks the user's next one.
+      if (jobId) void exploreApi.cancelExportJob(sourceId, jobId, teamId).catch(() => undefined);
+      return;
+    }
     toast({
       get title() { return t('ui.downloadFailed'); },
       description: getErrorMessage(error),

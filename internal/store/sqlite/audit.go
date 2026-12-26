@@ -114,7 +114,8 @@ func (db *DB) PruneAuditEvents(ctx context.Context, before time.Time, keepRows, 
 	}
 	args := sqlc.PruneAuditEventsParams{BatchSize: int64(batch)}
 	if !before.IsZero() {
-		args.Before = formatAuditBound(before)
+		// The empty ID sorts before every event at before.
+		args.CutAt = formatAuditBound(before)
 	}
 	if keepRows > 0 {
 		bound, err := db.readQueries.GetAuditPruneBoundary(ctx, int64(keepRows))
@@ -122,11 +123,11 @@ func (db *DB) PruneAuditEvents(ctx context.Context, before time.Time, keepRows, 
 		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
 			return 0, fmt.Errorf("error finding audit prune boundary: %w", err)
-		default:
-			args.BoundAt, args.BoundID = bound.OccurredAtText, bound.ID
+		case bound.OccurredAtText >= args.CutAt:
+			args.CutAt, args.CutID = bound.OccurredAtText, bound.ID
 		}
 	}
-	if args.Before == "" && args.BoundID == "" {
+	if args.CutAt == "" {
 		return 0, nil
 	}
 	n, err := db.writeQueries.PruneAuditEvents(ctx, args)
