@@ -66,6 +66,17 @@ describe("Explorer history navigation", () => {
     expect(request?.interval).toBe(interval);
   });
 
+  it("types only real timestamps as dates in a windowed result", async () => {
+    const log = { _time: searchWindows[0].start, pod: "svc-12", build: "2026", seen_at: "2026-09-01T00:01:30.123456789+05:30" };
+    await mountExplorer(windowedLink, () => streamWindows(() => [
+      shownPage[0], { type: "rows", window: searchWindows[0], status: "complete", logs: [log], complete: false }, shownPage[2],
+    ]));
+    await settle();
+    expect(Object.fromEntries((useExploreRuns().shown?.results?.columns ?? []).map((column) => [column.name, column.type]))).toEqual({
+      _time: "DateTime64", pod: "String", build: "String", seen_at: "DateTime64",
+    });
+  });
+
   it("records, filters the sidebar with and replays a windowed Run stopped after it showed rows", async () => {
     const { router, store, nav, rows, pinia } = await mountExplorer(windowedLink, () => streamWindows(() => shownPage));
     await settle();

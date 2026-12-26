@@ -10,6 +10,7 @@ import { getNativeQueryLanguageForSource } from "@/lib/queryMetadata";
 import { generateDefaultSql } from "@/services/SqlManager";
 import { prepareLogchefQLTemplate } from "@/utils/logchefql/template";
 import { isAggregation } from "@/utils/logchefql/aggregation";
+import { isTimestamp } from "@/utils/panelFrame";
 import { toRfc3339, type ResolvedWindow, type TimeWindow } from "@/utils/timeWindow";
 import { useExploreStore, type RunQuery } from "./explore";
 import { useExploreHistogramStore } from "./exploreHistogram";
@@ -68,10 +69,7 @@ const DEFAULT_QUERY_STATS: QueryStats = { execution_time_ms: 0, rows_read: 0, by
 function inferColumnType(value: unknown): string {
   if (typeof value === "number") return Number.isInteger(value) ? "Int64" : "Float64";
   if (typeof value === "boolean") return "Bool";
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed !== "" && !Number.isNaN(Date.parse(trimmed)) ? "DateTime64" : "String";
-  }
+  if (typeof value === "string") return isTimestamp(value) ? "DateTime64" : "String";
   if (Array.isArray(value)) return "Array";
   return value === null || value === undefined ? "String" : "JSON";
 }

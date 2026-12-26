@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { isVNode, ref } from "vue";
-import { formatLogContent, getStandardSeverityClasses, valueUpdater } from "@/lib/utils";
+import { formatLogContent, formatTimestamp, getStandardSeverityClasses, valueUpdater } from "@/lib/utils";
 
 describe("log formatting", () => {
   it("preserves plain and empty content", () => {
@@ -17,6 +17,12 @@ describe("log formatting", () => {
     expect(formatLogContent("200")).toEqual(["200"]);
     const [status] = formatLogContent("200", true);
     expect(isVNode(status) && status.props?.class).toBe("status-code status-success");
+  });
+
+  it("formats timestamps and leaves other text alone", () => {
+    expect(formatTimestamp("2026-07-14T10:00:00Z", "utc")).toBe("2026-07-14T10:00:00.000Z");
+    expect(formatTimestamp("2026-07-14 10:00:00+00:00", "utc")).toBe("2026-07-14T10:00:00.000Z");
+    for (const text of ["svc-12", "2026", "release 7"]) expect(formatTimestamp(text, "utc")).toBe(text);
   });
 
   it("matches standard severity names without case sensitivity", () => {
