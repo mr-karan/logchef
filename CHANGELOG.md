@@ -106,6 +106,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows the seconds in its firing time.
 - The error for a query timeout that is too long names the real limit, 3600
   seconds. It used to say 300.
+- The variable settings show the current value of a number variable set to 0. It
+  used to be blank.
 
 ## [2.9.0] - 2026-12-17
 
