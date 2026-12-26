@@ -829,7 +829,7 @@ func TestCollectionCreationRollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = db.Close() })
-			conn, err := sql.Open("sqlite", path)
+			conn, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
 			if err != nil {
 				t.Fatal(err)
 			}

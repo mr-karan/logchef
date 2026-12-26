@@ -38,7 +38,7 @@ func TestCallbackSessionFailureLogsAtBoundary(t *testing.T) {
 	if err := db.CreateUser(t.Context(), user); err != nil {
 		t.Fatal(err)
 	}
-	rawDB, err := sql.Open("sqlite", path)
+	rawDB, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
