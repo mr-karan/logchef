@@ -234,3 +234,47 @@ fn find_samples_only_the_columns_that_matched() {
         assert_eq!(requests_per_team(&server)[0], (1, 2), "{kind}");
     }
 }
+
+#[test]
+fn find_names_what_the_query_limit_dropped() {
+    let limited = Stub::json(
+        429,
+        json!({"status": "error", "message": "Too many active queries. Limit is 3."}),
+    );
+    for kind in ["clickhouse", "victorialogs"] {
+        let server = server_with_shared_source(kind);
+        let path = "/api/v1/teams/1/sources/1/logs/query";
+        // The count succeeds, then the limit is reached for the sample.
+        server.stub(
+            "POST",
+            path,
+            Stub::data(json!({"logs": [{"matches": 42, "__lc_m0": 42, "__lc_m1": 0,
+                "__lc_m2": 0, "__lc_m3": 0, "__lc_m4": 0, "__lc_m5": 0}],
+                "columns": [], "stats": {}}))
+            .delay(Duration::from_millis(500)),
+        );
+        let out = std::thread::scope(|scope| {
+            let run = scope.spawn(|| find(&server, &["-t", "1", "--output", "json"]));
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while server.requests_to("POST", path).is_empty() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            server.stub("POST", path, limited.clone());
+            run.join().unwrap()
+        });
+        assert_success(&out);
+        assert_eq!(
+            stderr(&out),
+            "Samples missing for source 1 shared (team 1):\n  \
+             service: API error: Too many active queries. Limit is 3.\n",
+            "{kind}"
+        );
+    }
+
+    let server = server_with_shared_source("clickhouse");
+    server.stub("POST", "/api/v1/teams/1/sources/1/logs/query", limited);
+    let err = stderr(&find(&server, &["-t", "1"]));
+    assert!(err.contains("Skipped 1 team or source:\n"), "{err}");
+    assert!(err.contains("Limit is 3."), "{err}");
+}

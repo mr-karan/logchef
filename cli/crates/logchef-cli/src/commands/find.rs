@@ -32,8 +32,8 @@ const SAMPLE_VALUE_TRUNCATE: usize = 80;
   # Just the match counts, no per-column samples, as JSON
   logchef find nginx --no-samples --output jsonl
 
-  # Search many sources faster, giving each at most 10 seconds
-  logchef find checkout-api --concurrency 8 --timeout 10
+  # Give each source at most 10 seconds
+  logchef find checkout-api --timeout 10
 
 A source that fails or takes longer than --timeout is skipped and named on
 stderr; the matches from the other sources still print. The command fails
@@ -67,8 +67,9 @@ pub struct FindArgs {
     #[arg(long, default_value = "30")]
     timeout: u32,
 
-    /// How many sources to search at once.
-    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u16).range(1..=32))]
+    /// How many sources to search at once. The server rejects queries above its
+    /// limit per user, which is 3 by default.
+    #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u16).range(1..=32))]
     concurrency: u16,
 
     /// Skip the per-column sample fetch. Useful when you only need the
@@ -100,6 +101,9 @@ struct FindResult {
     lookback: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     samples: Vec<ColumnSamples>,
+    /// Each column whose sample query failed, with the error.
+    #[serde(skip)]
+    failed_samples: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -279,6 +283,15 @@ pub async fn run(args: FindArgs, global: GlobalArgs) -> Result<()> {
     results.sort_by_key(|r| (std::cmp::Reverse(r.matches), r.team_id, r.source_id));
     results.truncate(args.limit);
     print_results(&results, &args.output)?;
+    for result in results.iter().filter(|r| !r.failed_samples.is_empty()) {
+        eprintln!(
+            "Samples missing for source {} {} (team {}):",
+            result.source_id, result.source_name, result.team_id
+        );
+        for failed in &result.failed_samples {
+            eprintln!("  {failed}");
+        }
+    }
     report_skipped(&skipped, deadline);
     if searched == 0 && !skipped.is_empty() {
         anyhow::bail!("No source could be searched: every one was skipped (see above)");
@@ -301,12 +314,18 @@ fn report_skipped(skipped: &[Skipped], deadline: Duration) {
     if skipped.is_empty() {
         return;
     }
+    let timed_out = skipped.iter().any(|skip| skip.why == Skip::TimedOut);
     eprintln!(
-        "Skipped {} (raise --timeout for slow sources):",
+        "Skipped {}{}:",
         if skipped.len() == 1 {
             "1 team or source".to_string()
         } else {
             format!("{} teams or sources", skipped.len())
+        },
+        if timed_out {
+            " (raise --timeout for slow sources)"
+        } else {
+            ""
         }
     );
     for skip in skipped {
@@ -461,8 +480,8 @@ async fn probe_source(
         .filter(|(i, _)| count(&column_counter(*i)) != Some(0))
         .map(|(_, column)| column.clone())
         .collect();
-    let samples = if !search.samples {
-        Vec::new()
+    let (samples, failed_samples) = if !search.samples {
+        (Vec::new(), Vec::new())
     } else if is_vl {
         vl_fetch_samples(
             client,
@@ -499,6 +518,7 @@ async fn probe_source(
         columns: searchable,
         lookback: search.since.clone(),
         samples,
+        failed_samples,
     }))
 }
 
@@ -655,8 +675,9 @@ async fn fetch_samples(
     pattern: &str,
     since: &str,
     timeout: u32,
-) -> Vec<ColumnSamples> {
+) -> (Vec<ColumnSamples>, Vec<String>) {
     let mut out = Vec::new();
+    let mut failed = Vec::new();
     for column in matched_columns {
         let with_count = column_uses_group_by(schema, column);
         let sql = sample_sql(table, timestamp_field, column, pattern, since);
@@ -677,12 +698,9 @@ async fn fetch_samples(
         let response = match client.query_sql(team_id, source_id, &request).await {
             Ok(r) => r,
             Err(err) => {
-                tracing::debug!(
-                    team = team_id,
-                    source = source_id,
-                    column = %column,
-                    "sample fetch failed: {err:#}"
-                );
+                let err = err.to_string();
+                let reason = err.lines().next().unwrap_or_default();
+                failed.push(format!("{column}: {reason}"));
                 continue;
             }
         };
@@ -694,7 +712,7 @@ async fn fetch_samples(
             });
         }
     }
-    out
+    (out, failed)
 }
 
 /// Extracts sample values for `column` from a query response, shared by the
@@ -757,8 +775,9 @@ async fn vl_fetch_samples(
     pattern: &str,
     since: &str,
     timeout: u32,
-) -> Vec<ColumnSamples> {
+) -> (Vec<ColumnSamples>, Vec<String>) {
     let mut out = Vec::new();
+    let mut failed = Vec::new();
     let lookback = vl_lookback(since);
     for column in matched_columns {
         let with_count = !is_sample_only_column(column);
@@ -796,12 +815,9 @@ async fn vl_fetch_samples(
         let response = match client.query_sql(team_id, source_id, &request).await {
             Ok(r) => r,
             Err(err) => {
-                tracing::debug!(
-                    team = team_id,
-                    source = source_id,
-                    column = %column,
-                    "vl sample fetch failed: {err:#}"
-                );
+                let err = err.to_string();
+                let reason = err.lines().next().unwrap_or_default();
+                failed.push(format!("{column}: {reason}"));
                 continue;
             }
         };
@@ -813,7 +829,7 @@ async fn vl_fetch_samples(
             });
         }
     }
-    out
+    (out, failed)
 }
 
 /// OR-combines a case-insensitive substring regexp filter across `columns`,
