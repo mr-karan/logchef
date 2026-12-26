@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -83,6 +84,46 @@ func (p *Provider) get(ctx context.Context, conn models.LokiConnectionInfo, path
 		return nil, errBodyTooLarge
 	}
 	return body, nil
+}
+
+type lokiRequest func(ctx context.Context) error
+
+// runTogether runs the requests at the same time and returns the error that
+// running them in order would return. A failure cancels only the requests
+// after it, because an earlier one may still fail and its error comes first.
+func runTogether(ctx context.Context, requests []lokiRequest) error {
+	errs := make([]error, len(requests))
+	runs := make([]func() error, len(requests))
+	cancels := make([]context.CancelFunc, len(requests))
+	for i, request := range requests {
+		runs[i], cancels[i] = withOwnCancel(ctx, request)
+	}
+	var wg sync.WaitGroup
+	for i, run := range runs {
+		wg.Go(func() {
+			if errs[i] = run(); errs[i] != nil {
+				for _, cancel := range cancels[i+1:] {
+					cancel()
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// withOwnCancel returns request on a context of its own, and what cancels it.
+func withOwnCancel(ctx context.Context, request lokiRequest) (func() error, context.CancelFunc) {
+	requestCtx, cancel := context.WithCancel(ctx)
+	return func() error {
+		defer cancel()
+		return request(requestCtx)
+	}, cancel
 }
 
 // statusError maps a Loki status to the error the routes answer with.
