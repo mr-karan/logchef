@@ -237,9 +237,10 @@ pub fn parse_identifier_with_mode(
     }
 }
 
-/// Selects the sole match from `matches`, returning a structured `NotFound`
-/// (exit 5 under v2) for zero matches or `AmbiguousIdentifier` (exit 6 under
-/// v2, listing `{id, name}` candidates) for multiple matches.
+/// Selects the sole match from `matches`, or the only one spelled exactly like
+/// `name`. Returns a structured `NotFound` (exit 5 under v2) for zero matches
+/// or `AmbiguousIdentifier` (exit 6 under v2, listing `{id, name}` candidates)
+/// for multiple matches.
 pub fn resolve_unique_name<T>(
     resource: &str,
     name: &str,
@@ -253,6 +254,10 @@ pub fn resolve_unique_name<T>(
             "{resource} '{name}' not found"
         ))),
         many => {
+            let mut exact = many.iter().filter(|item| name_of(item) == name);
+            if let (Some(one), None) = (exact.next(), exact.next()) {
+                return Ok(id_of(one));
+            }
             let candidates: Vec<crate::error::IdentifierCandidate> = many
                 .iter()
                 .map(|item| crate::error::IdentifierCandidate {

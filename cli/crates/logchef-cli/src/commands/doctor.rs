@@ -8,7 +8,8 @@ use logchef_core::timerange::{parse_timezone, resolve_timezone};
 use serde::Serialize;
 use std::io::IsTerminal;
 
-use crate::cli::GlobalArgs;
+use crate::cli::{GlobalArgs, OutputVersion};
+use crate::commands::{select_source_id, select_team_id};
 use crate::session::{self, ResolvedContext};
 
 const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -381,6 +382,7 @@ pub(crate) async fn collect_checks(global: &GlobalArgs) -> Diagnosis {
         &client,
         resolved.as_ref().map(|r| &r.ctx),
         can_resolve,
+        global.output_version,
         &mut checks,
     )
     .await;
@@ -442,6 +444,7 @@ async fn check_defaults(
     client: &Client,
     ctx: Option<&CtxConfig>,
     can_resolve: bool,
+    output_version: OutputVersion,
     checks: &mut Vec<Check>,
 ) {
     let Some(ctx) = ctx else {
@@ -495,19 +498,20 @@ async fn check_defaults(
         }
     };
     let team_id = match parse_id(&team) {
-        Some(id) => teams.iter().find(|t| t.id == id).map(|t| t.id),
-        None => teams
-            .iter()
-            .find(|t| t.name.eq_ignore_ascii_case(&team))
-            .map(|t| t.id),
+        Some(id) if teams.iter().any(|t| t.id == id) => Ok(id),
+        Some(_) => Err(format!("'{}' not found among your teams", team)),
+        None => select_team_id(&teams, &team, output_version).map_err(|err| err.to_string()),
     };
-    let Some(team_id) = team_id else {
-        checks.push(Check::fail(
-            "Default team",
-            format!("'{}' not found among your teams", team),
-            "pick one from `logchef teams`, then `logchef config set team <id|name>`",
-        ));
-        return;
+    let team_id = match team_id {
+        Ok(id) => id,
+        Err(detail) => {
+            checks.push(Check::fail(
+                "Default team",
+                detail,
+                "pick one from `logchef teams`, then `logchef config set team <id|name>`",
+            ));
+            return;
+        }
     };
     checks.push(Check::ok(
         "Default team",
@@ -534,27 +538,24 @@ async fn check_defaults(
             return;
         }
     };
-    let matched = match parse_id(&source) {
-        Some(id) => sources.iter().find(|s| s.id == id),
-        None => sources
-            .iter()
-            .find(|s| s.name.eq_ignore_ascii_case(&source))
-            .or_else(|| {
-                sources.iter().find(|s| {
-                    s.target_ref()
-                        .map(|r| r.eq_ignore_ascii_case(&source))
-                        .unwrap_or(false)
-                })
-            }),
+    let source_id = match parse_id(&source) {
+        Some(id) => Ok(id),
+        None => select_source_id(&sources, &source, output_version).map_err(|err| err.to_string()),
     };
+    let matched = source_id.and_then(|id| {
+        sources
+            .iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| format!("'{}' not found in team {}", source, team_id))
+    });
     match matched {
-        Some(s) => checks.push(Check::ok(
+        Ok(s) => checks.push(Check::ok(
             "Default source",
             format!("{} (id {}, {})", source, s.id, s.source_type_label()),
         )),
-        None => checks.push(Check::fail(
+        Err(detail) => checks.push(Check::fail(
             "Default source",
-            format!("'{}' not found in team {}", source, team_id),
+            detail,
             "pick one from `logchef sources -t <team>`, then `logchef config set source <id|name>`",
         )),
     }
