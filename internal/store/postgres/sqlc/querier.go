@@ -310,6 +310,7 @@ type Querier interface {
 	ListAPITokensForUser(ctx context.Context, userID int64) ([]ApiToken, error)
 	ListAlertDestinationLinks(ctx context.Context, alertIds []int64) ([]AlertDestination, error)
 	ListAlertDestinations(ctx context.Context, alertID int64) ([]NotificationDestination, error)
+	// Newest first. A NULL since or an empty status disables its filter.
 	ListAlertHistory(ctx context.Context, arg ListAlertHistoryParams) ([]AlertHistory, error)
 	// Alert instance queries
 	ListAlertInstances(ctx context.Context, alertID int64) ([]AlertInstance, error)

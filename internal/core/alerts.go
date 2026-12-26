@@ -762,9 +762,10 @@ func UserCanEditAlert(alert *models.Alert, p access.Principal) bool {
 	return alert.CreatedBy != nil && *alert.CreatedBy == p.User.ID
 }
 
-// ListAlertHistory retrieves a limited set of alert history entries.
-func ListAlertHistory(ctx context.Context, db store.StoreOps, alertID models.AlertID, limit int) ([]*models.AlertHistoryEntry, error) {
-	history, err := db.ListAlertHistory(ctx, alertID, limit)
+// ListAlertHistory retrieves the newest alert history entries that match
+// filter, with their deliveries.
+func ListAlertHistory(ctx context.Context, db store.StoreOps, alertID models.AlertID, filter models.AlertHistoryFilter) ([]*models.AlertHistoryEntry, error) {
+	history, err := db.FilterAlertHistory(ctx, alertID, filter)
 	if err != nil {
 		if models.IsNotFound(err) {
 			return []*models.AlertHistoryEntry{}, nil

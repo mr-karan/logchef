@@ -265,6 +265,8 @@ type AlertStore interface {
 	SetOpenAlertHistoryStatus(ctx context.Context, historyID int64, status models.AlertStatus, message string) error
 	UpdateAlertHistoryPayload(ctx context.Context, historyID int64, payload map[string]any) error
 	ListAlertHistory(ctx context.Context, alertID models.AlertID, limit int) ([]*models.AlertHistoryEntry, error)
+	// FilterAlertHistory is ListAlertHistory with filters, newest first.
+	FilterAlertHistory(ctx context.Context, alertID models.AlertID, filter models.AlertHistoryFilter) ([]*models.AlertHistoryEntry, error)
 	// PruneAlertHistory keeps every open episode and the newest keep closed entries.
 	PruneAlertHistory(ctx context.Context, alertID models.AlertID, keep int) error
 	// AdvanceAlertEvalSeq increments eval_seq (models.Alert.EvalSeq) when it

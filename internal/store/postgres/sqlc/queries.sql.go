@@ -4153,17 +4153,27 @@ func (q *Queries) ListAlertDestinations(ctx context.Context, alertID int64) ([]N
 const listAlertHistory = `-- name: ListAlertHistory :many
 SELECT id, alert_id, status, triggered_at, resolved_at, value, message, payload_json, created_at, group_key, group_json FROM alert_history
 WHERE alert_id = $1
+  AND ($2::timestamptz IS NULL OR triggered_at >= $2)
+  AND ($3::text = '' OR status = $3::text)
 ORDER BY triggered_at DESC, id DESC
-LIMIT $2
+LIMIT $4
 `
 
 type ListAlertHistoryParams struct {
-	AlertID int64 `json:"alert_id"`
-	Limit   int32 `json:"limit"`
+	AlertID  int64              `json:"alert_id"`
+	Since    pgtype.Timestamptz `json:"since"`
+	Status   string             `json:"status"`
+	RowLimit int32              `json:"row_limit"`
 }
 
+// Newest first. A NULL since or an empty status disables its filter.
 func (q *Queries) ListAlertHistory(ctx context.Context, arg ListAlertHistoryParams) ([]AlertHistory, error) {
-	rows, err := q.db.Query(ctx, listAlertHistory, arg.AlertID, arg.Limit)
+	rows, err := q.db.Query(ctx, listAlertHistory,
+		arg.AlertID,
+		arg.Since,
+		arg.Status,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
