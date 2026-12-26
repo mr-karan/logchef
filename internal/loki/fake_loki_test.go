@@ -217,7 +217,7 @@ func (l *slowLoki) RoundTrip(r *http.Request) (*http.Response, error) {
 		if status, message := l.fail(q); status != 0 {
 			w.Header().Set("Content-Type", "text/plain")
 			w.WriteHeader(status)
-			_, _ = io.WriteString(w, message)
+			_, _ = w.WriteString(message)
 			return w.Result(), nil
 		}
 	}
@@ -231,7 +231,7 @@ func (l *slowLoki) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/series"):
-		_, _ = w.Write([]byte(`{"data":[{"app":"api"}]}`))
+		_, _ = w.WriteString(`{"data":[{"app":"api"}]}`)
 	case strings.HasSuffix(r.URL.Path, "/query"):
 		writeResult(w, "vector", []any{map[string]any{"metric": metric, "value": sample(q.Get("time"))}})
 	case q.Get("direction") != "":

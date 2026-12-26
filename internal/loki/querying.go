@@ -93,15 +93,19 @@ type lokiRequest func(ctx context.Context) error
 // after it, because an earlier one may still fail and its error comes first.
 func runTogether(ctx context.Context, requests []lokiRequest) error {
 	errs := make([]error, len(requests))
+	contexts := make([]context.Context, len(requests))
+	cancels := make([]context.CancelFunc, len(requests))
+	for i := range requests {
+		contexts[i], cancels[i] = context.WithCancel(ctx)
+	}
 	var wg sync.WaitGroup
 	for i, request := range requests {
-		requestCtx := ctx
-		next, cancel := context.WithCancel(ctx)
-		defer cancel()
-		ctx = next
 		wg.Go(func() {
-			if errs[i] = request(requestCtx); errs[i] != nil {
-				cancel()
+			defer cancels[i]()
+			if errs[i] = request(contexts[i]); errs[i] != nil {
+				for _, cancel := range cancels[i+1:] {
+					cancel()
+				}
 			}
 		})
 	}
