@@ -9,18 +9,22 @@ export async function copyText(text: string): Promise<void> {
     }
   }
 
+  // An open modal dialog takes focus back from anything outside it, so copy from inside it.
+  const container = [...document.querySelectorAll('[role="dialog"][data-state="open"]')].at(-1) ?? document.body;
+  const focused = document.activeElement;
   const textarea = document.createElement("textarea");
   textarea.value = text;
   textarea.setAttribute("readonly", "true");
   textarea.style.position = "fixed";
   textarea.style.opacity = "0";
   textarea.style.pointerEvents = "none";
-  document.body.appendChild(textarea);
-  textarea.focus();
+  container.appendChild(textarea);
+  textarea.focus({ preventScroll: true });
   textarea.select();
 
   const copied = document.execCommand("copy");
-  document.body.removeChild(textarea);
+  textarea.remove();
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
 
   if (!copied) {
     throw new Error("Failed to copy to clipboard");

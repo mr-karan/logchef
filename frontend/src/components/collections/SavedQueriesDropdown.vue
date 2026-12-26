@@ -22,6 +22,7 @@ import { useSavedQueriesStore } from '@/stores/savedQueries';
 import { useExploreStore } from '@/stores/explore';
 import { useAuthStore } from '@/stores/auth';
 import { useSavedQueries } from '@/composables/useSavedQueries';
+import { copyText } from '@/utils/clipboard';
 
 const { t } = useI18n();
 
@@ -152,7 +153,7 @@ async function copyCollectionUrl(event: Event, query: SavedQuery) {
   const url = new URL(router.resolve(`/logs/saved/${query.id}`).href, window.location.origin).href;
 
   try {
-    await navigator.clipboard.writeText(url);
+    await copyText(url);
     toast({
       get title() { return t('ui.linkCopied'); },
       get description() { return t('ui.collectionURLCopiedToClipboard'); },
