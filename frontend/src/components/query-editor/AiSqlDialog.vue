@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useToast } from '@/composables/useToast'
+import { copyText } from '@/utils/clipboard'
 
 const { t } = useI18n();
 
@@ -74,7 +75,7 @@ const setExamplePrompt = (prompt: string) => {
 
 const copyToClipboard = async (text: string) => {
   try {
-    await navigator.clipboard.writeText(text)
+    await copyText(text)
   } catch (error) {
     console.error('Failed to copy to clipboard:', error)
     const { toast } = useToast()

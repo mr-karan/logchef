@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Copy, Check } from 'lucide-vue-next'
 import { useToast } from '@/composables/useToast'
 import { TOAST_DURATION } from '@/lib/constants'
+import { copyText } from '@/utils/clipboard'
 
 const props = defineProps<{
     value: any
@@ -80,7 +81,7 @@ function formatJSON(data: any): string {
 async function copyToClipboard() {
     const text = JSON.stringify(props.value, null, 2)
     try {
-        await navigator.clipboard.writeText(text)
+        await copyText(text)
         isCopied.value = true
         // Reset copy state after 2 seconds
         setTimeout(() => {
