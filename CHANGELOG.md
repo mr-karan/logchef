@@ -101,6 +101,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `"\{{name}}"` turned a value such as `name` into a line break and `ame`.
 - CSV downloads and report attachments write large decimal numbers in full, such
   as `123456789`. They used to be written as `1.23456789e+08`.
+- The alert list shows how often a rule runs exactly, such as `30s` or `1h 30m`.
+  It used to round 30 seconds to `1m` and 90 minutes to `2h`. A backtest also
+  shows the seconds in its firing time.
 
 ## [2.9.0] - 2026-12-17
 

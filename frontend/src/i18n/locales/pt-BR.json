@@ -1410,6 +1410,7 @@
   "alerts.backtestFiringFor": "disparado por {duration}",
   "alerts.backtestHoursMinutes": "{hours} h {minutes} min",
   "alerts.backtestMinutes": "{minutes} min",
+  "alerts.backtestSeconds": "{seconds} s",
   "alerts.backtestNoDataEvaluations": "{count} avaliação sem dados | {count} avaliações sem dados",
   "alerts.backtestEvaluated": "{evaluations} de {ticks} ciclos avaliados, cobrindo {coverage}% do período",
   "alerts.backtestStrip": "Estado da regra em cada avaliação",

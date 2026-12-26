@@ -2233,6 +2233,7 @@
   "alerts.backtestFiringFor": "firing for {duration}",
   "alerts.backtestHoursMinutes": "{hours} h {minutes} min",
   "alerts.backtestMinutes": "{minutes} min",
+  "alerts.backtestSeconds": "{seconds} s",
   "alerts.backtestNoDataEvaluations": "{count} evaluation with no data | {count} evaluations with no data",
   "alerts.backtestEvaluated": "Evaluated {evaluations} of {ticks} ticks, covering {coverage}% of the range",
   "alerts.backtestStrip": "Rule state at each evaluation",

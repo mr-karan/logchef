@@ -27,6 +27,16 @@ export function formatDate(
   }
 }
 
+/** Writes whole seconds exactly, such as "30s", "1h 30m" or "24h". */
+export function formatDuration(seconds: number): string {
+  const parts = [
+    [Math.floor(seconds / 3600), "h"],
+    [Math.floor((seconds % 3600) / 60), "m"],
+    [seconds % 60, "s"],
+  ] as const;
+  return parts.filter(([n]) => n > 0).map(([n, unit]) => `${n}${unit}`).join(" ") || "0s";
+}
+
 /**
  * Format a source's display name.
  * @param source - The source object containing connection info

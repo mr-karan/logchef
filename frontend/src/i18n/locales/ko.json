@@ -1410,6 +1410,7 @@
   "alerts.backtestFiringFor": "{duration} 동안 발생",
   "alerts.backtestHoursMinutes": "{hours}시간 {minutes}분",
   "alerts.backtestMinutes": "{minutes}분",
+  "alerts.backtestSeconds": "{seconds}초",
   "alerts.backtestNoDataEvaluations": "데이터 없는 평가 {count}회",
   "alerts.backtestEvaluated": "{ticks}틱 중 {evaluations}회 평가, 범위의 {coverage}% 포함",
   "alerts.backtestStrip": "각 평가 시점의 규칙 상태",

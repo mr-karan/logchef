@@ -1410,6 +1410,7 @@
   "alerts.backtestFiringFor": "disparada durante {duration}",
   "alerts.backtestHoursMinutes": "{hours} h {minutes} min",
   "alerts.backtestMinutes": "{minutes} min",
+  "alerts.backtestSeconds": "{seconds} s",
   "alerts.backtestNoDataEvaluations": "{count} evaluación sin datos | {count} evaluaciones sin datos",
   "alerts.backtestEvaluated": "Se evaluaron {evaluations} de {ticks} ciclos, cubriendo el {coverage} % del rango",
   "alerts.backtestStrip": "Estado de la regla en cada evaluación",

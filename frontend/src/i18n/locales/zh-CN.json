@@ -2233,6 +2233,7 @@
   "alerts.backtestFiringFor": "触发 {duration}",
   "alerts.backtestHoursMinutes": "{hours} 小时 {minutes} 分钟",
   "alerts.backtestMinutes": "{minutes} 分钟",
+  "alerts.backtestSeconds": "{seconds} 秒",
   "alerts.backtestNoDataEvaluations": "{count} 次评估无数据",
   "alerts.backtestEvaluated": "已评估 {ticks} 个周期中的 {evaluations} 个，覆盖范围的 {coverage}%",
   "alerts.backtestStrip": "每次评估时的规则状态",

@@ -76,6 +76,26 @@ describe("alert backtest panel", () => {
     }
   });
 
+  it.each([
+    [30, "firing for 30 s"],
+    [90, "firing for 1 min 30 s"],
+    [5400, "firing for 1 h 30 min"],
+    [3630, "firing for 1 h 0 min 30 s"],
+  ])("shows %d firing seconds as %s", async (seconds, expected) => {
+    vi.spyOn(alertsApi, "backtest").mockResolvedValue({
+      status: "success",
+      data: backtestResult({ summary: { ...backtestResult().summary, firing_seconds: seconds } }),
+    });
+    const { element, app, run } = mount();
+    try {
+      run();
+      await flush();
+      expect(element.textContent).toMatch(new RegExp(`${expected}(?! \\d)`));
+    } finally {
+      app.unmount();
+    }
+  });
+
   it("shows a partial run, failed evaluations and the server's refusal", async () => {
     const spy = vi.spyOn(alertsApi, "backtest").mockResolvedValueOnce({
       status: "success",

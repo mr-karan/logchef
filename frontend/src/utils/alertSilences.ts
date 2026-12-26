@@ -1,5 +1,6 @@
 import type { Alert } from "@/api/alerts";
 import type { AlertSilence, AlertSilenceRequest } from "@/api/silences";
+import { formatDuration } from "@/utils/format";
 import { epochMs, formatInZone, formatWallClock, parseWallClock, type ZoneId } from "@/utils/timeWindow";
 import { weekdayNames } from "@/utils/reportSchedule";
 
@@ -52,14 +53,6 @@ export function silenceStatus(silence: AlertSilence, now: number): SilenceStatus
   return "scheduled";
 }
 
-/** "2h 30m", "45m", "1h". */
-function formatMinutes(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  if (!h) return `${m}m`;
-  return m ? `${h}h ${m}m` : `${h}h`;
-}
-
 type Translate = (key: string, values?: Record<string, unknown>) => string;
 
 export function describeSilenceSchedule(silence: AlertSilence, t: Translate, locale: string, zone: ZoneId): string {
@@ -74,7 +67,7 @@ export function describeSilenceSchedule(silence: AlertSilence, t: Translate, loc
     // Monday first, as the form shows the week.
     days: [...weekly.weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => names[d]).join(", "),
     time: weekly.start,
-    duration: formatMinutes(weekly.duration_minutes),
+    duration: formatDuration(weekly.duration_minutes * 60),
     timezone: weekly.timezone,
   });
   return silence.ends_at ? `${text}, ${t("silences.scheduleUntil", { date: when(silence.ends_at) })}` : text;
