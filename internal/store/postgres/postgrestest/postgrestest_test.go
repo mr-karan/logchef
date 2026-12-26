@@ -13,7 +13,7 @@ import (
 	"github.com/mr-karan/logchef/internal/store/postgres/postgrestest"
 )
 
-func TestSchemaIsolation(t *testing.T) {
+func TestDatabaseIsolation(t *testing.T) {
 	open := func(t *testing.T) *pgx.Conn {
 		t.Helper()
 		dsn := postgrestest.DSN(t)
@@ -43,10 +43,10 @@ func TestSchemaIsolation(t *testing.T) {
 	if _, err := survivor.Exec(t.Context(), "CREATE TABLE isolation_marker (value text); INSERT INTO isolation_marker VALUES ('survives')"); err != nil {
 		t.Fatal(err)
 	}
-	var removedSchema string
+	var removed string
 	t.Run("independent", func(t *testing.T) {
 		conn := open(t)
-		if err := conn.QueryRow(t.Context(), "SELECT current_schema()").Scan(&removedSchema); err != nil {
+		if err := conn.QueryRow(t.Context(), "SELECT current_database()").Scan(&removed); err != nil {
 			t.Fatal(err)
 		}
 		var marker *string
@@ -65,10 +65,36 @@ func TestSchemaIsolation(t *testing.T) {
 		t.Fatalf("marker = %q", value)
 	}
 	var exists bool
-	if err := survivor.QueryRow(t.Context(), "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)", removedSchema).Scan(&exists); err != nil {
+	if err := survivor.QueryRow(t.Context(), "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", removed).Scan(&exists); err != nil {
 		t.Fatal(err)
 	}
 	if exists {
-		t.Fatal("test cleanup left its schema behind")
+		t.Fatal("test cleanup left its database behind")
+	}
+}
+
+func TestStartingSchema(t *testing.T) {
+	tables := func(dsn string) (count int) {
+		t.Helper()
+		conn, err := pgx.Connect(t.Context(), dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close(context.Background()) }()
+		if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM pg_tables WHERE schemaname = current_schema()").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if got := tables(postgrestest.EmptyDSN(t)); got != 0 {
+		t.Errorf("EmptyDSN has %d tables, want none", got)
+	}
+	migrated := postgrestest.DSN(t)
+	want := tables(migrated)
+	if want == 0 {
+		t.Error("DSN has no tables, want the migrated schema")
+	}
+	if got := tables(postgrestest.CloneDSN(t, migrated)); got != want {
+		t.Errorf("CloneDSN has %d tables, want %d", got, want)
 	}
 }
