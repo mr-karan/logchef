@@ -37,8 +37,6 @@ const (
 
 	// DefaultQueryTimeout is the default max_execution_time in seconds if not specified
 	DefaultQueryTimeout = 60
-	// MaxQueryTimeout is the maximum allowed timeout to prevent resource abuse
-	MaxQueryTimeout = 300 // 5 minutes
 )
 
 // Client represents a connection to a ClickHouse database using the native protocol.
