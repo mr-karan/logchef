@@ -93,26 +93,14 @@ func (s *Server) handleUpdateTeam(c fiber.Ctx) error {
 		return SendError(c, fiber.StatusBadRequest, "Invalid team ID: "+err.Error())
 	}
 
-	var req struct {
-		Name        *string `json:"name"`
-		Description *string `json:"description"`
-	}
-	if err := c.Bind().Body(&req); err != nil {
+	var update core.TeamUpdate
+	if err := c.Bind().Body(&update); err != nil {
 		return SendError(c, fiber.StatusBadRequest, "Invalid request body")
-	}
-
-	// Construct update DTO.
-	updateData := models.Team{}
-	if req.Name != nil {
-		updateData.Name = *req.Name
-	}
-	if req.Description != nil {
-		updateData.Description = *req.Description
 	}
 
 	// Call core update function.
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
-	_, _, err = core.UpdateTeam(c.Context(), s.store, s.log, teamID, updateData, func(tx store.StoreOps, before, after *models.Team) error {
+	_, _, err = core.UpdateTeam(c.Context(), s.store, s.log, teamID, update, func(tx store.StoreOps, before, after *models.Team) error {
 		auditSet(c, audit.TeamTarget(after), audit.TeamFields(before), audit.TeamFields(after))
 		return w.record(tx)
 	})

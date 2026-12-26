@@ -153,6 +153,30 @@ func TestAuditTeamAndMembershipEventsRecordFields(t *testing.T) {
 	}
 }
 
+func TestTeamUpdateKeepsOmittedFields(t *testing.T) {
+	t.Parallel()
+	e := newAuditRouteEnv(t)
+	team := &models.Team{Name: "platform", Description: "keep me"}
+	if err := e.db.CreateTeam(t.Context(), team); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ body, name, description string }{
+		{`{"name":"platform-eng"}`, "platform-eng", "keep me"},
+		{`{"name":"platform","description":null}`, "platform", "keep me"},
+		{`{"description":"new"}`, "platform", "new"},
+		{`{"description":""}`, "platform", ""},
+	} {
+		wantStatus(t, e.do(http.MethodPut, fmt.Sprintf("/api/v1/teams/%d", team.ID), step.body, e.cookie), http.StatusOK)
+		got, err := e.db.GetTeam(t.Context(), team.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Name != step.name || got.Description != step.description {
+			t.Errorf("after %s: name %q, description %q; want %q, %q", step.body, got.Name, got.Description, step.name, step.description)
+		}
+	}
+}
+
 func TestAuditAPITokenEventsRecordNoToken(t *testing.T) {
 	t.Parallel()
 	e := newAuditRouteEnv(t, withAuditLogLines())
