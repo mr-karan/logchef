@@ -151,6 +151,11 @@ func PrepareSourceSQLQuery(ctx context.Context, ds *datasource.Service, cfg conf
 	return prepareSQLQuery(cfg, req, target)
 }
 
+// PrepareSQLQueryForSource is PrepareSourceSQLQuery for a loaded source.
+func PrepareSQLQueryForSource(cfg config.QueryConfig, source *models.Source, req models.APIQueryRequest) (datasource.QueryRequest, error) {
+	return prepareSQLQuery(cfg, req, templateTargetForSource(source))
+}
+
 // RenderSourceSQL renders a ClickHouse SQL template for an export, which
 // carries its own limit and timeout policy.
 func RenderSourceSQL(source *models.Source, req models.CreateExportJobRequest) (string, error) {
@@ -249,20 +254,24 @@ func PrepareLogchefQLQuery(ctx context.Context, ds *datasource.Service, cfg conf
 		return nil, &QueryRequestError{Message: "Variable substitution failed: " + err.Error()}
 	}
 
+	if _, err := ValidateTimezone(req.Timezone); err != nil {
+		return nil, err
+	}
+
 	// ClickHouse bakes the time range into the SQL. LogsQL and LogQL
 	// queries carry no time range, so the parsed window goes to QueryLogs
 	// separately. The request limit stays out of the compiled
 	// query: the limit rule applies it when the query runs, so it can probe
 	// for a cut, and the SQL that the histogram and the export reuse carries
 	// no limit of its own.
-	compiled, err := CompileLogchefQL(ctx, ds, src, datasource.LogchefQLCompileRequest{
+	compiled, err := checkCompiled(ds.CompileLogchefQLForSource(ctx, source, datasource.LogchefQLCompileRequest{
 		Query:            query,
 		StartTime:        req.StartTime,
 		EndTime:          req.EndTime,
 		Timezone:         req.Timezone,
 		Interval:         req.Interval,
 		AllowAggregation: req.AllowAggregation,
-	})
+	}))
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +307,10 @@ func CompileLogchefQL(ctx context.Context, ds *datasource.Service, src access.Au
 	if _, err := ValidateTimezone(req.Timezone); err != nil {
 		return nil, err
 	}
-	compiled, compileErr := ds.CompileLogchefQL(ctx, src.SourceID(), req)
+	return checkCompiled(ds.CompileLogchefQL(ctx, src.SourceID(), req))
+}
+
+func checkCompiled(compiled *datasource.CompiledLogchefQL, compileErr error) (*datasource.CompiledLogchefQL, error) {
 	if compiled == nil {
 		if errors.Is(compileErr, datasource.ErrOperationNotSupported) {
 			return nil, ErrLogchefQLNotSupported
@@ -335,7 +347,7 @@ func RunLogchefQL(ctx context.Context, ds *datasource.Service, cfg config.QueryC
 	if err != nil {
 		return nil, nil, err
 	}
-	result, err := QueryLogs(ctx, ds, src, prepared.Params)
+	result, err := QueryLogsForSource(ctx, ds, src, prepared.Source, prepared.Params)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -376,11 +388,12 @@ func TranslateLogchefQL(ctx context.Context, ds *datasource.Service, src access.
 		return nil, err
 	}
 	req.AllowAggregation = true
-	if _, err := logchefQLSource(ctx, ds, src); err != nil {
+	source, err := logchefQLSource(ctx, ds, src)
+	if err != nil {
 		return nil, err
 	}
 
-	compiled, compileErr := ds.CompileLogchefQL(ctx, src.SourceID(), req)
+	compiled, compileErr := ds.CompileLogchefQLForSource(ctx, source, req)
 	if compiled == nil {
 		if errors.Is(compileErr, datasource.ErrOperationNotSupported) {
 			return nil, ErrLogchefQLNotSupported
@@ -490,6 +503,11 @@ func PrepareSourceHistogram(ctx context.Context, ds *datasource.Service, src acc
 	return prepareHistogram(req, target)
 }
 
+// PrepareHistogramForSource is PrepareSourceHistogram for a loaded source.
+func PrepareHistogramForSource(source *models.Source, req models.APIHistogramRequest) (HistogramParams, error) {
+	return prepareHistogram(req, templateTargetForSource(source))
+}
+
 func nativeTemplateTarget(ctx context.Context, ds *datasource.Service, src access.AuthorizedSource) (templateTarget, error) {
 	source, err := ds.LoadSource(ctx, src.SourceID())
 	if errors.Is(err, models.ErrNotFound) {
@@ -498,13 +516,17 @@ func nativeTemplateTarget(ctx context.Context, ds *datasource.Service, src acces
 	if err != nil {
 		return templateTarget{}, err
 	}
+	return templateTargetForSource(source), nil
+}
+
+func templateTargetForSource(source *models.Source) templateTarget {
 	if source.IsVictoriaLogs() {
-		return templateTarget{dialect: template.LogsQL}, nil
+		return templateTarget{dialect: template.LogsQL}
 	}
 	if source.IsLoki() {
-		return templateTarget{dialect: template.LogQL}, nil
+		return templateTarget{dialect: template.LogQL}
 	}
-	return templateTarget{dialect: template.ClickHouseSQL, timestampColumn: source.MetaTSField}, nil
+	return templateTarget{dialect: template.ClickHouseSQL, timestampColumn: source.MetaTSField}
 }
 
 // RunHistogram prepares and runs a histogram. HistogramTimeout covers
