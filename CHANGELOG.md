@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that block GitHub, commands no longer pause for up to 1.5 seconds each time.
 - `logchef find` searches a source that several teams share once, not once per
   team, and fetches samples only for the columns that matched.
+- `logchef find` searches 3 sources at once by default, not 4, to stay within the
+  server's default query limit per user. It names the samples it could not fetch.
 - A VictoriaLogs or Loki source that stays down logs one warning when it fails
   and one line when it recovers, not a warning every 30 seconds. Repeated
   failures are logged at debug level.

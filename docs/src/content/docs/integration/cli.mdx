@@ -648,7 +648,7 @@ logchef find payments-api --team production --since 6h
 | `--column` | | Candidate column to search; repeatable | Common service/job/host/message columns |
 | `--limit` | | Maximum matching sources to print | `10` |
 | `--timeout` | | Seconds each source may take, from its schema read to its samples | `30` |
-| `--concurrency` | | Sources searched at once, 1 to 32 | `4` |
+| `--concurrency` | | Sources searched at once, 1 to 32. The server limits queries per user, by default to 3 | `3` |
 | `--no-samples` | | Skip the per-column sample fetch | `false` |
 | `--output` | | Output format (`text`, `json`, `jsonl`) | `text` |
 
