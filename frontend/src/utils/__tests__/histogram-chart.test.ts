@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildHistogramChartModel,
   buildHistogramTooltip,
+  formatCompactCount,
   formatHistogramTimestamp,
   formatTooltipTimestamp,
   parseGranularityToMilliseconds,
@@ -294,4 +295,16 @@ describe("sanitizeChartColor", () => {
     expect(sanitizeChartColor(null)).toBe("var(--chart-1)");
     expect(sanitizeChartColor(undefined)).toBe("var(--chart-1)");
   });
+});
+
+it.each([
+  [0, "0"],
+  [999, "999"],
+  [999.6, "1K"],
+  [1500, "1.5K"],
+  [999_999, "1M"],
+  [999_999_999, "1B"],
+  [2_500_000_000, "2.5B"],
+])("formatCompactCount(%d) → %s", (value, expected) => {
+  expect(formatCompactCount(value)).toBe(expected);
 });
