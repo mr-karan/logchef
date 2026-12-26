@@ -739,7 +739,7 @@ func newTestDBWithPath(t *testing.T) (db *sqlite.DB, dbPath string) {
 // the store interface does not offer.
 func openRawSQLite(t *testing.T, dbPath string) *sql.DB {
 	t.Helper()
-	raw, err := sql.Open("sqlite", dbPath)
+	raw, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -43,6 +43,8 @@ func backgroundTestStore(t *testing.T, backend string) (store.Store, *sql.DB) {
 		db, err = postgres.New(ctx, postgres.Options{Logger: log, Config: config.PostgresConfig{DSN: address}})
 	} else {
 		db, err = sqlite.New(ctx, sqlite.Options{Logger: log, Config: config.SQLiteConfig{Path: address}})
+		// The store may be writing when a test uses the raw handle.
+		address += "?_pragma=busy_timeout(5000)"
 	}
 	if err != nil {
 		t.Fatal(err)
