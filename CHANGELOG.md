@@ -73,6 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   some logs lack the field. Those logs are counted as `(empty)`.
 - Opening `/logs` or `/settings` shows the Explorer or your profile, not a Not
   Found page.
+- A link with a time range past the year 9999 opens with the default range
+  instead of `NaN` dates and an "Invalid time value" error.
 
 ## [2.9.0] - 2026-12-17
 
