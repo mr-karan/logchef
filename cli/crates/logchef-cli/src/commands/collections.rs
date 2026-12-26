@@ -1,7 +1,6 @@
 use anyhow::{Context, Result};
 use chrono::{Duration, TimeZone, Utc};
 use clap::Args;
-use inquire::Select;
 use logchef_core::Config;
 use logchef_core::api::{
     AggregationInfo, Client, Collection, CollectionQueryContent, Column, QueryRequest, QueryStats,
@@ -9,7 +8,6 @@ use logchef_core::api::{
 };
 use logchef_core::cache::{
     Cache, Identifier, IdentifierMode, parse_identifier, parse_identifier_with_mode,
-    resolve_unique_name,
 };
 use logchef_core::highlight::{
     FormatOptions, HighlightOptions, Highlighter, format_log_entry_with_options,
@@ -18,7 +16,8 @@ use logchef_core::timerange::{TimeInput, resolve_time_range};
 use serde::Serialize;
 
 use crate::cli::{GlobalArgs, OutputVersion};
-use crate::commands::{IdentifierFlags, cache_sources, query, resolve_source, resolve_team};
+use crate::commands::prompt::{pick, prompt_source, prompt_team};
+use crate::commands::{IdentifierFlags, query, resolve_name, resolve_source, resolve_team};
 use crate::session;
 use crate::ui;
 
@@ -150,7 +149,7 @@ pub async fn run(args: CollectionsArgs, global: GlobalArgs) -> Result<()> {
 
     // Resolve team
     let team_id = if is_interactive {
-        prompt_team_interactive(client, &mut cache).await?
+        prompt_team(client, &mut cache).await?
     } else {
         resolve_team(
             client,
@@ -163,7 +162,7 @@ pub async fn run(args: CollectionsArgs, global: GlobalArgs) -> Result<()> {
 
     // Resolve source
     let source_id = if is_interactive {
-        prompt_source_interactive(client, team_id, &mut cache).await?
+        prompt_source(client, team_id, &mut cache).await?
     } else {
         resolve_source(
             client,
@@ -220,12 +219,27 @@ fn select_collection<'a>(
     mode: IdentifierMode,
     output_version: OutputVersion,
 ) -> Result<&'a Collection> {
-    if !output_version.is_v2() && mode == IdentifierMode::Auto {
-        if let Some(found) = collections
+    let by_name = |name: &str| {
+        let matches: Vec<&Collection> = collections
             .iter()
-            .find(|c| c.name.eq_ignore_ascii_case(input))
+            .filter(|c| c.name.eq_ignore_ascii_case(name))
+            .collect();
+        let id = resolve_name(
+            "Collection",
+            name,
+            &matches,
+            |c| c.id,
+            |c| c.name.clone(),
+            output_version,
+        )?;
+        Ok(collections.iter().find(|c| c.id == id).unwrap())
+    };
+    if !output_version.is_v2() && mode == IdentifierMode::Auto {
+        if collections
+            .iter()
+            .any(|c| c.name.eq_ignore_ascii_case(input))
         {
-            return Ok(found);
+            return by_name(input);
         }
         if let Identifier::Id(id) = parse_identifier(input)
             && let Some(found) = collections.iter().find(|c| c.id == id)
@@ -240,15 +254,7 @@ fn select_collection<'a>(
         Identifier::Id(id) => collections.iter().find(|c| c.id == id).ok_or_else(|| {
             logchef_core::Error::not_found(format!("Collection '{}' not found", id)).into()
         }),
-        Identifier::Name(name) => {
-            let matches: Vec<&Collection> = collections
-                .iter()
-                .filter(|c| c.name.eq_ignore_ascii_case(&name))
-                .collect();
-            let id =
-                resolve_unique_name("Collection", &name, &matches, |c| c.id, |c| c.name.clone())?;
-            Ok(collections.iter().find(|c| c.id == id).unwrap())
-        }
+        Identifier::Name(name) => by_name(&name),
     }
 }
 
@@ -580,78 +586,13 @@ fn parse_highlight_args(args: &[String]) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-async fn prompt_team_interactive(client: &Client, cache: &mut Cache) -> Result<i64> {
-    let teams = client.list_teams().await.context("Failed to list teams")?;
-    if teams.is_empty() {
-        anyhow::bail!("No teams available");
-    }
-
-    let options: Vec<String> = teams
-        .iter()
-        .map(|t| format!("{} (ID: {})", t.name, t.id))
-        .collect();
-    let selection = Select::new("Select team:", options)
-        .prompt()
-        .context("Failed to select team")?;
-
-    let team = teams
-        .iter()
-        .find(|t| selection.starts_with(&t.name))
-        .ok_or_else(|| anyhow::anyhow!("Team not found"))?;
-    cache.set_teams(
-        &teams
-            .iter()
-            .map(|t| (t.name.clone(), t.id))
-            .collect::<Vec<_>>(),
-    );
-    Ok(team.id)
-}
-
-async fn prompt_source_interactive(
-    client: &Client,
-    team_id: i64,
-    cache: &mut Cache,
-) -> Result<i64> {
-    let sources = client
-        .list_sources(team_id)
-        .await
-        .context("Failed to list sources")?;
-    if sources.is_empty() {
-        anyhow::bail!("No sources available for this team");
-    }
-
-    let options: Vec<String> = sources.iter().map(|s| s.display_name()).collect();
-    let selection = Select::new("Select source:", options)
-        .prompt()
-        .context("Failed to select source")?;
-
-    let source = sources
-        .iter()
-        .find(|s| selection.starts_with(&s.name))
-        .ok_or_else(|| anyhow::anyhow!("Source not found"))?;
-
-    cache_sources(cache, team_id, &sources);
-
-    Ok(source.id)
-}
-
 fn prompt_collection_interactive(collections: &[Collection]) -> Result<Collection> {
     if collections.is_empty() {
         anyhow::bail!("No collections available for this source");
     }
 
-    let options: Vec<String> = collections
-        .iter()
-        .map(|c| format!("{} [{}]", c.name, collection_query_label(c)))
-        .collect();
-    let selection = Select::new("Select collection:", options)
-        .prompt()
-        .context("Failed to select collection")?;
-
-    let collection = collections
-        .iter()
-        .find(|c| selection.starts_with(&c.name))
-        .ok_or_else(|| anyhow::anyhow!("Collection not found"))?;
-
+    let collection = pick("collection", collections, |c| {
+        format!("{} [{}]", c.name, collection_query_label(c))
+    })?;
     Ok(collection.clone())
 }
