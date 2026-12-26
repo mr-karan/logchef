@@ -245,6 +245,14 @@ func TestGetAlertHistoryFilters(t *testing.T) {
 	if entries := history(map[string]any{"status": "error", "limit": 5})["history"].([]any); len(entries) != 5 || entries[0].(map[string]any)["status"] != "error" {
 		t.Fatalf("status error, limit 5: %v", entries)
 	}
+	for i := range 501 {
+		if _, err := w.db.InsertAlertHistory(t.Context(), alert.ID, "", nil, models.AlertStatusResolved, nil, fmt.Sprintf("resolved %d", i), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entries := history(map[string]any{"status": "error"})["history"].([]any); len(entries) != 10 {
+		t.Fatalf("status error behind 501 newer episodes: %d entries, want 10", len(entries))
+	}
 	if result := callTool(t, w.server(), session(w.member), "get_alert_history", map[string]any{"alert_id": alert.ID, "limit": 500}); !result.IsError {
 		t.Fatalf("limit 500 accepted: %s", result.text())
 	}

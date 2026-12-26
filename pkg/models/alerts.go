@@ -257,6 +257,14 @@ type AlertHistoryEntry struct {
 	Deliveries []DeliverySummary `json:"deliveries,omitempty"`
 }
 
+// AlertHistoryFilter selects the newest Limit entries that started at or after
+// Since and have Status. A zero Since or an empty Status matches every entry.
+type AlertHistoryFilter struct {
+	Since  time.Time
+	Status AlertStatus
+	Limit  int
+}
+
 // CreateAlertRequest defines the payload required to create a new alert rule.
 type CreateAlertRequest struct {
 	SourceID          SourceID               `json:"source_id"`

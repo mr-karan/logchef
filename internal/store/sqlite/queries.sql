@@ -789,10 +789,13 @@ SELECT * FROM alert_history
 WHERE id = ? AND alert_id = ?;
 
 -- name: ListAlertHistory :many
+-- Newest first. An empty since or status disables its filter.
 SELECT * FROM alert_history
-WHERE alert_id = ?
+WHERE alert_id = sqlc.arg(alert_id)
+  AND (CAST(sqlc.arg(since) AS TEXT) = '' OR datetime(triggered_at) >= CAST(sqlc.arg(since) AS TEXT))
+  AND (CAST(sqlc.arg(status) AS TEXT) = '' OR status = CAST(sqlc.arg(status) AS TEXT))
 ORDER BY triggered_at DESC, id DESC
-LIMIT ?;
+LIMIT sqlc.arg(row_limit);
 
 -- name: PruneAlertHistory :exec
 -- Keeps every open episode and the newest N closed rows.

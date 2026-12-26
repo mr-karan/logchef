@@ -290,9 +290,16 @@ func (s *Store) UpdateAlertHistoryPayload(ctx context.Context, historyID int64, 
 
 // ListAlertHistory returns recent history entries for an alert.
 func (s *Store) ListAlertHistory(ctx context.Context, alertID models.AlertID, limit int) ([]*models.AlertHistoryEntry, error) {
+	return s.FilterAlertHistory(ctx, alertID, models.AlertHistoryFilter{Limit: limit})
+}
+
+// FilterAlertHistory returns the newest history entries that match filter.
+func (s *Store) FilterAlertHistory(ctx context.Context, alertID models.AlertID, filter models.AlertHistoryFilter) ([]*models.AlertHistoryEntry, error) {
 	rows, err := s.q.ListAlertHistory(ctx, sqlc.ListAlertHistoryParams{
-		AlertID: int64(alertID),
-		Limit:   int32(limit), //nolint:gosec // G115: query limit, small bounded value
+		AlertID:  int64(alertID),
+		Since:    pgtype.Timestamptz{Time: filter.Since, Valid: !filter.Since.IsZero()},
+		Status:   string(filter.Status),
+		RowLimit: int32(filter.Limit), //nolint:gosec // G115: query limit, small bounded value
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list alert history: %w", err)
