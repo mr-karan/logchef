@@ -38,12 +38,6 @@ export const getTypeColorClass = (field: FieldInfo): string => {
   return 'text-muted-foreground'
 }
 
-export const formatCount = (count: number): string => {
-  if (count >= 1000000) return `${(count / 1000000).toFixed(1)}M`
-  if (count >= 1000) return `${(count / 1000).toFixed(1)}K`
-  return count.toString()
-}
-
 // Past this many distinct values a top-values list is mostly fragments with tiny counts.
 const TOP_VALUES_DISTINCT_LIMIT = 1000
 
