@@ -219,9 +219,9 @@ func TestTestAlertQueryReportsTruncation(t *testing.T) {
 	if addr == "" {
 		t.Skip("set LOGCHEF_TEST_CLICKHOUSE_ADDR to run against ClickHouse")
 	}
+	db := newTestDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	db := newTestDB(t)
 	log := discardLogger()
 	source := &models.Source{Name: "truncation", Connection: models.ConnectionInfo{Host: addr, Database: "system", TableName: "numbers"}}
 	if err := db.CreateSource(ctx, source); err != nil {
