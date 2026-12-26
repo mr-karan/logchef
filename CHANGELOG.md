@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Pages now load without delay on networks that block Google.
 - The CLI waits 6 hours before it retries a failed update check. On networks
   that block GitHub, commands no longer pause for up to 1.5 seconds each time.
+- `logchef find` searches a source that several teams share once, not once per
+  team, and fetches samples only for the columns that matched.
 - A VictoriaLogs or Loki source that stays down logs one warning when it fails
   and one line when it recovers, not a warning every 30 seconds. Repeated
   failures are logged at debug level.

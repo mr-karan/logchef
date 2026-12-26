@@ -110,3 +110,127 @@ fn find_fails_when_no_source_could_be_searched() {
     );
     assert!(err.contains("No source could be searched"), "{err}");
 }
+
+const COLUMNS: [&str; 6] = ["service", "service_name", "job_name", "app", "host", "msg"];
+
+/// Source 1 `shared` of `kind` in teams 1 to 3, with the six default columns.
+/// Only `service` matches, 42 times.
+fn server_with_shared_source(kind: &str) -> FakeServer {
+    let server = FakeServer::start(false);
+    server.stub(
+        "GET",
+        "/api/v1/me/teams",
+        Stub::data(json!([{"id": 1, "name": "a"}, {"id": 2, "name": "b"}, {"id": 3, "name": "c"}])),
+    );
+    let mut shared = source(1, "shared");
+    shared["source_type"] = json!(kind);
+    let columns: Vec<_> = COLUMNS
+        .iter()
+        .map(|name| json!({"name": name, "type": "String"}))
+        .collect();
+    // One row answers the count and every sample query, as each reads only
+    // its own fields.
+    let row = json!({"matches": 42, "service": "checkout-api", "c": 42,
+        "__lc_m0": 42, "__lc_m1": 0, "__lc_m2": 0, "__lc_m3": 0, "__lc_m4": 0, "__lc_m5": 0});
+    for team in 1..=3 {
+        let base = format!("/api/v1/teams/{team}/sources");
+        server.stub("GET", &base, Stub::data(json!([shared.clone()])));
+        server.stub(
+            "GET",
+            &format!("{base}/1/schema"),
+            Stub::data(json!(columns)),
+        );
+        server.stub(
+            "POST",
+            &format!("{base}/1/logs/query"),
+            Stub::data(json!({"logs": [row.clone()], "columns": [], "stats": {}})),
+        );
+    }
+    server
+}
+
+fn find(server: &FakeServer, args: &[&str]) -> std::process::Output {
+    let home = TestHome::new("find-shared");
+    home.write_config(&config_with(&server.url, json!({"token": PAT})));
+    let mut cmd = home.logchef();
+    cmd.args(["find", "checkout"]).args(args);
+    run(cmd)
+}
+
+/// The schema reads and log queries sent through teams 1 to 3.
+fn requests_per_team(server: &FakeServer) -> [(usize, usize); 3] {
+    [1, 2, 3].map(|team| {
+        let base = format!("/api/v1/teams/{team}/sources/1");
+        (
+            server.requests_to("GET", &format!("{base}/schema")).len(),
+            server
+                .requests_to("POST", &format!("{base}/logs/query"))
+                .len(),
+        )
+    })
+}
+
+#[test]
+fn find_searches_a_source_shared_by_three_teams_once() {
+    let server = server_with_shared_source("clickhouse");
+    let out = find(&server, &["--no-samples", "--limit", "2"]);
+    assert_success(&out);
+    let row = |team| {
+        format!(
+            "team={team} source=1 (logs.shared) matches=42 in 24h columns={}\n",
+            COLUMNS.join(",")
+        )
+    };
+    assert_eq!(stdout(&out), row(1) + &row(2));
+    assert_eq!(stderr(&out), "");
+    let requests = requests_per_team(&server);
+    let schemas: usize = requests.iter().map(|r| r.0).sum();
+    let queries: usize = requests.iter().map(|r| r.1).sum();
+    assert_eq!((schemas, queries), (1, 1), "{requests:?}");
+}
+
+#[test]
+fn find_tries_the_next_team_when_one_is_denied() {
+    let server = server_with_shared_source("clickhouse");
+    // Teams are listed at once, so make team 1 the first to answer.
+    for team in 2..=3 {
+        let path = format!("/api/v1/teams/{team}/sources");
+        let stub = server.state().stubs[&("GET".to_string(), path.clone())].clone();
+        server.stub("GET", &path, stub.delay(Duration::from_millis(300)));
+    }
+    server.stub(
+        "GET",
+        "/api/v1/teams/1/sources/1/schema",
+        Stub::json(403, json!({"status": "error", "message": "no access"})),
+    );
+    let out = find(&server, &["--no-samples", "--output", "json"]);
+    assert_success(&out);
+    let rows: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let teams: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["team_id"].clone(), row["team_name"].clone()))
+        .collect();
+    assert_eq!(teams, [(json!(2), json!("b")), (json!(3), json!("c"))]);
+    let err = stderr(&out);
+    assert!(err.contains("source 1 shared (team 1): "), "{err}");
+    assert!(err.contains("no access"), "{err}");
+}
+
+#[test]
+fn find_samples_only_the_columns_that_matched() {
+    for kind in ["clickhouse", "victorialogs"] {
+        let server = server_with_shared_source(kind);
+        let out = find(&server, &["-t", "1", "--output", "json"]);
+        assert_success(&out);
+        let rows: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+        assert_eq!(rows[0]["matches"], 42);
+        assert_eq!(rows[0]["columns"], json!(COLUMNS));
+        assert_eq!(
+            rows[0]["samples"],
+            json!([{"column": "service", "values": [{"value": "checkout-api", "count": 42}]}])
+        );
+        assert_eq!(requests_per_team(&server)[0], (1, 2), "{kind}");
+    }
+}
