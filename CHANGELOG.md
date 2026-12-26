@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Explorer skips the histogram query while the chart is hidden, and loads it for
   the results on screen when you open the chart. Windowed VictoriaLogs searches
   still count while the chart is hidden.
+- Leaving Explorer during a download cancels the export on the server, so the
+  query stops and the next download can start at once. Switching source during
+  a download no longer makes it fail.
 - The web UI serves its Geist font itself and no longer contacts Google Fonts.
   Pages now load without delay on networks that block Google.
 - The CLI waits 6 hours before it retries a failed update check. On networks
