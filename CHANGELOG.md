@@ -32,6 +32,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP tools and AI query generation send JSON without indentation, so models
   read fewer tokens and Ask Chef fits more field values in one tool result.
 
+### Fixed
+
+- Every copy button works when Logchef is opened over plain HTTP, including the
+  one for a new service or API token.
+- A new token stays on screen until you close it with a button. Clicking outside
+  the dialog or pressing Escape no longer hides a secret that is shown only once.
+- Pressing Enter twice, or double-clicking Create, no longer makes a second token
+  or service account.
+
 ## [2.9.0] - 2026-12-17
 
 ### Breaking
