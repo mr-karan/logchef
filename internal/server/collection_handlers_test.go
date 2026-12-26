@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -296,4 +297,79 @@ func TestCollectionTeamRoutesSharingFlow(t *testing.T) {
 	adminTeams := fmt.Sprintf("/api/v1/collections/%d/teams", adminColl.ID)
 	e.expect(adminTok, http.MethodPost, adminTeams, fmt.Sprintf(`{"team_id":%d}`, foreign.ID), http.StatusCreated)
 	e.expect(adminTok, http.MethodPost, adminTeams, `{"team_id":999999}`, http.StatusNotFound)
+}
+
+// brokenCollectionStore fails one call of a member write: the transaction, or
+// the read of the invited user inside it.
+type brokenCollectionStore struct {
+	store.Store
+	fail string
+}
+
+type brokenUserOps struct{ store.StoreOps }
+
+func (brokenUserOps) GetUser(context.Context, models.UserID) (*models.User, error) {
+	return nil, errors.New("disk I/O error")
+}
+
+func (s *brokenCollectionStore) WithTx(ctx context.Context, fn func(store.StoreOps) error) error {
+	switch s.fail {
+	case "transaction":
+		return errors.New("disk I/O error")
+	case "user":
+		return s.Store.WithTx(ctx, func(tx store.StoreOps) error { return fn(brokenUserOps{tx}) })
+	}
+	return s.Store.WithTx(ctx, fn)
+}
+
+func TestCollectionMemberRouteErrors(t *testing.T) {
+	broken := &brokenCollectionStore{}
+	e := newCollectionRouteEnvWithStore(t, func(st store.Store) store.Store {
+		broken.Store = st
+		return broken
+	})
+	owner := mkTestUser(t, e.s.store, "owner@test.dev", models.UserRoleMember)
+	invited := mkTestUser(t, e.s.store, "invited@test.dev", models.UserRoleMember)
+	tok := e.token(owner, collectionsRW...)
+	var coll models.Collection
+	if err := json.Unmarshal(e.expect(tok, http.MethodPost, "/api/v1/collections", `{"name":"Runbook"}`, http.StatusCreated), &coll); err != nil {
+		t.Fatal(err)
+	}
+	members := fmt.Sprintf("/api/v1/collections/%d/members", coll.ID)
+	member := fmt.Sprintf("%s/%d", members, invited.ID)
+	add := fmt.Sprintf(`{"user_id":%d,"role":"member"}`, invited.ID)
+
+	for _, tc := range []struct {
+		name, fail, method, path, body string
+		status                         int
+		message                        string
+	}{
+		{"add without a database", "transaction", http.MethodPost, members, add, http.StatusInternalServerError, "Failed to add member"},
+		{"add when the user cannot be read", "user", http.MethodPost, members, add, http.StatusInternalServerError, "Failed to add member"},
+		{"update without a database", "transaction", http.MethodPut, member, `{"role":"editor"}`, http.StatusInternalServerError, "Failed to update member role"},
+		{"remove without a database", "transaction", http.MethodDelete, member, "", http.StatusInternalServerError, "Failed to remove member"},
+		{"add an unknown user", "", http.MethodPost, members, `{"user_id":999999,"role":"member"}`, http.StatusBadRequest, "user 999999 not found"},
+		{"add with an unknown role", "", http.MethodPost, members, fmt.Sprintf(`{"user_id":%d,"role":"boss"}`, invited.ID), http.StatusBadRequest, "Role must be 'owner', 'editor', or 'member'"},
+		{"update a user who is no member", "", http.MethodPut, member, `{"role":"editor"}`, http.StatusNotFound, core.ErrCollectionMemberNotFound.Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			broken.fail = tc.fail
+			defer func() { broken.fail = "" }()
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := doTest(e.s.app, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var body Response
+			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != tc.status || body.Message != tc.message {
+				t.Errorf("got %d %q, want %d %q", resp.StatusCode, body.Message, tc.status, tc.message)
+			}
+		})
+	}
 }

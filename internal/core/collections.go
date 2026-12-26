@@ -336,7 +336,10 @@ func AddCollectionMember(ctx context.Context, db store.Store, log *slog.Logger, 
 			return ErrPersonalCollectionImmutable
 		}
 		if _, err := tx.GetUser(ctx, targetUserID); err != nil {
-			return fmt.Errorf("user %d not found", targetUserID)
+			if models.IsNotFound(err) {
+				return &ValidationError{Field: "user_id", Message: fmt.Sprintf("user %d not found", targetUserID)}
+			}
+			return err
 		}
 		_, err = tx.GetCollectionMember(ctx, collectionID, targetUserID)
 		if err == nil || !models.IsNotFound(err) {

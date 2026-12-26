@@ -94,6 +94,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cleanup was skipped until the list could be read again.
 - Editing a dashboard panel during a refresh no longer lets the old query's
   result replace the new one.
+- When the metadata database fails, the service account and collection member
+  requests answer with a server error. Before, they said the account was not
+  found, or showed the raw database error.
 
 ## [2.9.0] - 2026-12-17
 
