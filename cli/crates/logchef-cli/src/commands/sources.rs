@@ -1,12 +1,11 @@
 use anyhow::{Context, Result};
 use clap::Args;
-use inquire::Select;
 use logchef_core::Config;
-use logchef_core::api::Client;
 use logchef_core::cache::Cache;
 use serde::Serialize;
 
 use crate::cli::GlobalArgs;
+use crate::commands::prompt::prompt_team;
 use crate::commands::resolve_team;
 use crate::session;
 use crate::ui;
@@ -53,7 +52,7 @@ pub async fn run(args: SourcesArgs, global: GlobalArgs) -> Result<()> {
     let is_interactive = args.team.is_none() && default_team.is_none() && crate::ui::interactive();
 
     let team_id = if is_interactive {
-        prompt_team_interactive(client, &mut cache).await?
+        prompt_team(client, &mut cache).await?
     } else {
         resolve_team(
             client,
@@ -131,33 +130,6 @@ pub async fn run(args: SourcesArgs, global: GlobalArgs) -> Result<()> {
     }
 
     Ok(())
-}
-
-async fn prompt_team_interactive(client: &Client, cache: &mut Cache) -> Result<i64> {
-    let teams = client.list_teams().await.context("Failed to list teams")?;
-    if teams.is_empty() {
-        anyhow::bail!("No teams available");
-    }
-
-    let options: Vec<String> = teams
-        .iter()
-        .map(|t| format!("{} (ID: {})", t.name, t.id))
-        .collect();
-    let selection = Select::new("Select team:", options)
-        .prompt()
-        .context("Failed to select team")?;
-
-    let team = teams
-        .iter()
-        .find(|t| selection.starts_with(&t.name))
-        .ok_or_else(|| anyhow::anyhow!("Team not found"))?;
-    cache.set_teams(
-        &teams
-            .iter()
-            .map(|t| (t.name.clone(), t.id))
-            .collect::<Vec<_>>(),
-    );
-    Ok(team.id)
 }
 
 fn truncate_str(s: &str, max_len: usize) -> String {

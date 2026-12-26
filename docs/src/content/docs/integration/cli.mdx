@@ -1330,6 +1330,8 @@ The `--source` flag accepts multiple formats:
 - **Table reference**: `logs.app` (as shown in UI, case-insensitive)
 - **Numeric ID**: `11`
 
+Names match in full, not by prefix. If two names differ only in case, the exact spelling wins. When several names match and none is exact, the CLI uses the first and prints a warning; with `--output-version 2` it fails and lists them.
+
 Lookups are cached locally (`~/.cache/logchef/`) for 10 minutes.
 :::
 

@@ -15,6 +15,7 @@ pub mod find;
 pub mod histogram;
 pub mod history;
 pub mod open;
+pub(crate) mod prompt;
 pub mod query;
 pub mod reports;
 pub mod saved_queries;
@@ -134,9 +135,39 @@ pub(crate) fn cache_sources(cache: &mut Cache, team_id: i64, sources: &[Source])
     cache.set_sources(team_id, &cache_entries);
 }
 
-/// Selects a team ID by case-insensitive name from an already-fetched list.
-/// Under output v1, keeps legacy first-match semantics; under v2, rejects
-/// ambiguous names with exit 6 and candidate IDs.
+/// Selects the ID of the entry that `name` refers to, from the entries that
+/// match it ignoring case. The exact spelling wins. When several match and none
+/// is exact, v2 fails with exit 6 and candidate IDs, and v1 takes the first
+/// and says so on stderr.
+pub(crate) fn resolve_name<T>(
+    resource: &str,
+    name: &str,
+    matches: &[&T],
+    id_of: impl Fn(&T) -> i64,
+    name_of: impl Fn(&T) -> String,
+    output_version: OutputVersion,
+) -> Result<i64> {
+    match resolve_unique_name(resource, name, matches, id_of, name_of) {
+        Err(logchef_core::Error::AmbiguousIdentifier { candidates, .. })
+            if !output_version.is_v2() =>
+        {
+            let labels: Vec<String> = candidates
+                .iter()
+                .map(|c| format!("{} (ID {})", c.name, c.id))
+                .collect();
+            eprintln!(
+                "warning: {resource} name '{name}' matches {} entries. Using {}, not {}. Pass the ID to choose.",
+                labels.len(),
+                labels[0],
+                labels[1..].join(", ")
+            );
+            Ok(candidates[0].id)
+        }
+        result => Ok(result?),
+    }
+}
+
+/// Selects a team ID by name from an already-fetched list.
 pub(crate) fn select_team_id(
     teams: &[Team],
     name: &str,
@@ -146,18 +177,45 @@ pub(crate) fn select_team_id(
         .iter()
         .filter(|team| team.name.eq_ignore_ascii_case(name))
         .collect();
-    if !output_version.is_v2() {
-        return matches.first().map(|team| team.id).ok_or_else(|| {
-            logchef_core::Error::not_found(format!("Team '{name}' not found")).into()
-        });
-    }
-    Ok(resolve_unique_name(
+    resolve_name(
         "Team",
         name,
         &matches,
         |team| team.id,
         |team| team.name.clone(),
-    )?)
+        output_version,
+    )
+}
+
+/// Selects a source ID by name, or else by target ref, from an
+/// already-fetched list.
+pub(crate) fn select_source_id(
+    sources: &[Source],
+    name: &str,
+    output_version: OutputVersion,
+) -> Result<i64> {
+    let mut matches: Vec<_> = sources
+        .iter()
+        .filter(|source| source.name.eq_ignore_ascii_case(name))
+        .collect();
+    if matches.is_empty() {
+        matches = sources
+            .iter()
+            .filter(|source| {
+                source
+                    .target_ref()
+                    .is_some_and(|target| target.eq_ignore_ascii_case(name))
+            })
+            .collect();
+    }
+    resolve_name(
+        "Source",
+        name,
+        &matches,
+        |source| source.id,
+        |source| source.name.clone(),
+        output_version,
+    )
 }
 
 /// Resolves a team identifier (ID or name) to a team ID, populating the cache
@@ -219,33 +277,7 @@ pub(crate) async fn resolve_source(
                 .await
                 .context("Failed to list sources")?;
             cache_sources(cache, team_id, &sources);
-            let mut matches: Vec<_> = sources
-                .iter()
-                .filter(|source| source.name.eq_ignore_ascii_case(&name))
-                .collect();
-            if matches.is_empty() {
-                matches = sources
-                    .iter()
-                    .filter(|source| {
-                        source
-                            .target_ref()
-                            .map(|target| target.eq_ignore_ascii_case(&name))
-                            .unwrap_or(false)
-                    })
-                    .collect();
-            }
-            if !output_version.is_v2() {
-                return matches.first().map(|source| source.id).ok_or_else(|| {
-                    logchef_core::Error::not_found(format!("Source '{name}' not found")).into()
-                });
-            }
-            Ok(resolve_unique_name(
-                "Source",
-                &name,
-                &matches,
-                |source| source.id,
-                |source| source.name.clone(),
-            )?)
+            select_source_id(&sources, &name, output_version)
         }
     }
 }
