@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP tools and AI query generation send JSON without indentation, so models
   read fewer tokens and Ask Chef fits more field values in one tool result.
 
+### Fixed
+
+- MCP and Ask Chef say that `get_log_context` works on ClickHouse and Loki
+  sources only. On a VictoriaLogs source the error names `query_logchefql` with
+  a short time range as the alternative.
+
 ## [2.9.0] - 2026-12-17
 
 ### Breaking
