@@ -13,6 +13,7 @@ import (
 	"github.com/mr-karan/logchef/pkg/models"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"golang.org/x/sync/errgroup"
 )
 
 // ExtendedColumnInfo provides detailed column metadata, including nullability,
@@ -42,15 +43,6 @@ type TableInfo struct {
 // GetTableInfo retrieves detailed metadata about a table, including handling
 // for Distributed tables by inspecting the underlying local table.
 func (c *Client) GetTableInfo(ctx context.Context, database, table string) (*TableInfo, error) {
-	return c.getTableInfo(ctx, database, table, make(map[[2]string]bool))
-}
-
-func (c *Client) getTableInfo(ctx context.Context, database, table string, visited map[[2]string]bool) (*TableInfo, error) {
-	key := [2]string{database, table}
-	if visited[key] {
-		return nil, fmt.Errorf("cyclic Distributed table reference: %s.%s", database, table)
-	}
-	visited[key] = true
 	start := time.Now()
 	defer func() {
 		c.logger.Debug("table info query completed",
@@ -60,50 +52,46 @@ func (c *Client) getTableInfo(ctx context.Context, database, table string, visit
 		)
 	}()
 
-	// First, get the base info (engine, columns, create statement) for the specified table.
-	baseInfo, err := c.getBaseTableInfo(ctx, database, table)
+	info, err := c.getBaseTableInfo(ctx, database, table)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get base table info: %w", err)
 	}
-
-	// If it's a Distributed engine table, fetch metadata from the underlying local table.
-	if baseInfo.Engine == "Distributed" && len(baseInfo.EngineParams) >= 3 {
-		return c.handleDistributedTable(ctx, baseInfo, visited), nil
+	if isDistributed(info) {
+		info.SortKeys = c.localSortKeys(ctx, info)
 	}
-
-	// If it's a MergeTree family table, attempt to get sorting keys.
-	if strings.Contains(baseInfo.Engine, "MergeTree") {
-		sortKeys, err := c.getSortKeys(ctx, database, table)
-		if err != nil {
-			// Log failure but don't fail the entire operation.
-			c.logger.Warn("failed to get sort keys", "error", err, "database", database, "table", table)
-		} else {
-			baseInfo.SortKeys = sortKeys
-		}
-	}
-
-	return baseInfo, nil
+	return info, nil
 }
 
 // getBaseTableInfo retrieves the fundamental metadata for a table from system tables.
 func (c *Client) getBaseTableInfo(ctx context.Context, database, table string) (*TableInfo, error) {
-	engine, params, createQuery, err := c.getTableEngine(ctx, database, table)
-	if err != nil {
-		return nil, err // Error getting engine details is fatal here.
+	var (
+		info       *TableInfo
+		extColumns []ExtendedColumnInfo
+		extErr     error
+	)
+	// A failed engine query is fatal and cancels the columns query. A failed
+	// columns query has a fallback, so it must not cancel the engine query.
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.Go(func() (err error) {
+		info, err = c.getTableEngine(groupCtx, database, table)
+		return err
+	})
+	group.Go(func() error {
+		extColumns, extErr = c.getExtendedColumns(groupCtx, database, table)
+		return nil
+	})
+	if err := group.Wait(); err != nil {
+		return nil, err
 	}
 
-	// Extended column info is optional; log errors but don't fail.
-	// Try to get extended columns, but handle version compatibility gracefully.
-	extColumns, err := c.getExtendedColumns(ctx, database, table)
 	var columns []models.ColumnInfo
-	if err != nil {
+	if extErr != nil {
 		c.logger.Warn("failed to get extended column info",
-			"error", err,
+			"error", extErr,
 			"database", database,
 			"table", table,
 		)
-		// Set to nil to indicate extended columns are not available
-		extColumns = nil
+		var err error
 		columns, err = c.getColumns(ctx, database, table)
 		if err != nil {
 			return nil, err
@@ -114,18 +102,9 @@ func (c *Client) getBaseTableInfo(ctx context.Context, database, table string) (
 			columns[i] = models.ColumnInfo{Name: col.Name, Type: col.Type}
 		}
 	}
-	columns = withColumnDescriptions(columns, extColumns)
-
-	return &TableInfo{
-		Database:     database,
-		Name:         table,
-		Engine:       engine,
-		EngineParams: params,
-		CreateQuery:  createQuery,
-		Columns:      columns,
-		ExtColumns:   extColumns,
-		// SortKeys added later if applicable.
-	}, nil
+	info.Columns = withColumnDescriptions(columns, extColumns)
+	info.ExtColumns = extColumns
+	return info, nil
 }
 
 // getExtendedColumns retrieves detailed column metadata from system.columns.
@@ -168,17 +147,19 @@ func (c *Client) getExtendedColumns(ctx context.Context, database, table string)
 	return columns, nil
 }
 
-// getTableEngine retrieves the table engine, full engine string, and CREATE statement.
-func (c *Client) getTableEngine(ctx context.Context, database, table string) (engine string, engineParams []string, createQuery string, err error) {
+// getTableEngine retrieves what system.tables holds about a table: its engine,
+// CREATE statement and, for the MergeTree family, sort keys.
+func (c *Client) getTableEngine(ctx context.Context, database, table string) (*TableInfo, error) {
 	query := `
-		SELECT engine, engine_full, create_table_query
+		SELECT engine, engine_full, create_table_query, sorting_key
 		FROM system.tables
 		WHERE database = ? AND name = ?
 	`
-	var engineFull string
-	err = c.queryMetadata(ctx, query, func(rows driver.Rows) error {
+	info := &TableInfo{Database: database, Name: table}
+	var engineFull, sortingKey string
+	err := c.queryMetadata(ctx, query, func(rows driver.Rows) error {
 		if rows.Next() {
-			if scanErr := rows.Scan(&engine, &engineFull, &createQuery); scanErr != nil {
+			if scanErr := rows.Scan(&info.Engine, &engineFull, &info.CreateQuery, &sortingKey); scanErr != nil {
 				return fmt.Errorf("failed to scan table engine: %w", scanErr)
 			}
 		} else {
@@ -190,13 +171,16 @@ func (c *Client) getTableEngine(ctx context.Context, database, table string) (en
 		return rows.Err()
 	}, database, table)
 	if err != nil {
-		return "", nil, "", fmt.Errorf("failed to query table engine: %w", err)
+		return nil, fmt.Errorf("failed to query table engine: %w", err)
 	}
 
-	if strings.HasPrefix(engine, "Distributed") {
-		engineParams = parseEngineParams(engineFull)
+	if strings.HasPrefix(info.Engine, "Distributed") {
+		info.EngineParams = parseEngineParams(engineFull)
 	}
-	return engine, engineParams, createQuery, nil
+	if strings.Contains(info.Engine, "MergeTree") {
+		info.SortKeys = ParseSortKeys(sortingKey)
+	}
+	return info, nil
 }
 
 // getColumns retrieves basic column name and type information.
@@ -224,31 +208,6 @@ func (c *Client) getColumns(ctx context.Context, database, table string) ([]mode
 	return columns, nil
 }
 
-// getSortKeys retrieves the sorting key expression for MergeTree family tables.
-func (c *Client) getSortKeys(ctx context.Context, database, table string) ([]string, error) {
-	// This query assumes the table engine is MergeTree compatible.
-	query := `
-		SELECT sorting_key
-		FROM system.tables
-		WHERE database = ? AND name = ?
-	`
-	var sortKeys string
-	err := c.queryMetadata(ctx, query, func(rows driver.Rows) error {
-		if rows.Next() {
-			if err := rows.Scan(&sortKeys); err != nil {
-				return fmt.Errorf("failed to scan sort keys: %w", err)
-			}
-		}
-		return rows.Err()
-	}, database, table)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query sort keys: %w", err)
-	}
-
-	// Parse the potentially complex sorting_key string into individual column names.
-	return ParseSortKeys(sortKeys), nil
-}
-
 // queryMetadata keeps consumption and closing inside the query metrics lifecycle.
 func (c *Client) queryMetadata(ctx context.Context, query string, consume func(driver.Rows) error, args ...any) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(DefaultQueryTimeout)*time.Second+queryTimeoutGrace)
@@ -270,51 +229,36 @@ func (c *Client) queryMetadata(ctx context.Context, query string, consume func(d
 	})
 }
 
-// handleDistributedTable fetches metadata from the underlying local table
-// referenced by a Distributed table engine.
-func (c *Client) handleDistributedTable(ctx context.Context, base *TableInfo, visited map[[2]string]bool) *TableInfo {
-	if len(base.EngineParams) < 3 {
-		c.logger.Warn("distributed table has insufficient engine parameters", "params", base.EngineParams)
-		return base
+// isDistributed reports whether info names the local table behind it.
+func isDistributed(info *TableInfo) bool {
+	return info.Engine == "Distributed" && len(info.EngineParams) >= 3
+}
+
+// localSortKeys returns the sort keys of the local table behind a Distributed
+// table, which can itself be Distributed. It returns nil when it cannot read
+// that table or the references form a cycle.
+func (c *Client) localSortKeys(ctx context.Context, info *TableInfo) []string {
+	visited := make(map[[2]string]bool)
+	for isDistributed(info) {
+		visited[[2]string{info.Database, info.Name}] = true
+		cluster, localDB, localTable := info.EngineParams[0], info.EngineParams[1], info.EngineParams[2]
+		var err error
+		if visited[[2]string{localDB, localTable}] {
+			err = fmt.Errorf("cyclic Distributed table reference: %s.%s", localDB, localTable)
+		} else {
+			info, err = c.getTableEngine(ctx, localDB, localTable)
+		}
+		if err != nil {
+			c.logger.Warn("failed to get underlying table info for distributed table",
+				"error", err,
+				"cluster", cluster,
+				"local_db", localDB,
+				"local_table", localTable,
+			)
+			return nil
+		}
 	}
-
-	// Extract cluster, local database, and local table names from engine parameters.
-	cluster := base.EngineParams[0]
-	localDB := base.EngineParams[1]
-	localTable := base.EngineParams[2]
-
-	c.logger.Debug("resolving distributed table metadata",
-		"distributed_table", fmt.Sprintf("%s.%s", base.Database, base.Name),
-		"cluster", cluster,
-		"local_db", localDB,
-		"local_table", localTable,
-	)
-
-	// Recursively get info for the underlying local table.
-	underlyingInfo, err := c.getTableInfo(ctx, localDB, localTable, visited)
-	if err != nil {
-		// If fetching underlying info fails, log a warning and return the original distributed table info.
-		c.logger.Warn("failed to get underlying table info for distributed table",
-			"error", err,
-			"cluster", cluster,
-			"local_db", localDB,
-			"local_table", localTable,
-		)
-		return base
-	}
-
-	// Construct the final TableInfo, merging distributed table identity
-	// with the structure (columns, sort keys) of the underlying local table.
-	return &TableInfo{
-		Database:     base.Database,     // Keep original DB name.
-		Name:         base.Name,         // Keep original table name.
-		Engine:       base.Engine,       // Keep "Distributed" engine type.
-		EngineParams: base.EngineParams, // Keep distributed engine parameters.
-		CreateQuery:  base.CreateQuery,  // Keep distributed CREATE statement.
-		Columns:      base.Columns,
-		ExtColumns:   base.ExtColumns,
-		SortKeys:     underlyingInfo.SortKeys,
-	}
+	return info.SortKeys
 }
 
 func withColumnDescriptions(columns []models.ColumnInfo, extColumns []ExtendedColumnInfo) []models.ColumnInfo {
