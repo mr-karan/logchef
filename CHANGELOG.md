@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seconds. It used to say 300.
 - The variable settings show the current value of a number variable set to 0. It
   used to be blank.
+- The date and time picker for variables does not apply a day that does not exist,
+  such as 31 February, or an hour such as 25:00. It used to change them to a
+  later date without a warning.
 
 ## [2.9.0] - 2026-12-17
 
