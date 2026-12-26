@@ -520,7 +520,8 @@ func (s *Server) setupRoutes() {
 
 	// --- Team Source Operations (requires team membership) ---
 	// These endpoints allow team members to interact with a specific source linked to their team
-	teamSourceOps := api.Group("/teams/:teamID/sources/:sourceID", s.requireAuth, s.requireTeamMember)
+	// No handlers here: teamSources already runs its own for every path below it.
+	teamSourceOps := teamSources.Group("/:sourceID")
 	// Get detailed source info including connection status and schema
 	teamSourceOps.Get("/", s.requireTeamHasSource(models.TokenScopeSourcesRead), s.handleGetTeamSource)
 	teamSourceOps.Get("/stats", s.requireTeamHasSource(models.TokenScopeSourcesRead), s.handleGetSourceStats)

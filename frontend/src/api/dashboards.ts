@@ -1,5 +1,6 @@
 import { apiClient, type RequestOptions } from "./apiUtils";
 import type { HistogramResponse, QuerySuccessResponse } from "./explore";
+import type { APIResponse } from "./types";
 import type { QueryResponse as LogchefqlQueryResponse, TranslateResponse } from "./logchefql";
 
 // Panel query languages accepted by the panel blob. Mirrors pkg/models QueryLanguage.
@@ -312,26 +313,44 @@ export interface TranslateRequestBody {
   query_language?: PanelQueryLanguage;
 }
 
+/** `cacheAgeSeconds` is the age of the server cache entry behind the response, absent when there is none. */
+export type PanelResponse<T> = APIResponse<T> & { cacheAgeSeconds?: number };
+
+async function postPanelQuery<T>(url: string, body: unknown, signal?: AbortSignal): Promise<PanelResponse<T>> {
+  let cacheAgeSeconds: number | undefined;
+  const response = await apiClient.post<T>(url, body, {
+    signal,
+    timeout: PANEL_TIMEOUT_SECONDS,
+    suppressErrorToast: true,
+    onHeaders: (headers) => {
+      const status = headers["x-logchef-cache"];
+      if (status === "HIT") cacheAgeSeconds = Number(headers["age"]);
+      else if (status === "MISS" || status === "COALESCED") cacheAgeSeconds = 0;
+    },
+  });
+  return { ...response, cacheAgeSeconds };
+}
+
 export const dashboardPanelApi = {
   histogram: (teamId: number, sourceId: number, body: HistogramRequestBody, signal?: AbortSignal) =>
-    apiClient.post<HistogramResponse>(
+    postPanelQuery<HistogramResponse>(
       `/teams/${teamId}/sources/${sourceId}/logs/histogram`,
       body,
-      { signal, timeout: PANEL_TIMEOUT_SECONDS, suppressErrorToast: true }
+      signal
     ),
 
   logsQuery: (teamId: number, sourceId: number, body: SqlQueryRequestBody, signal?: AbortSignal) =>
-    apiClient.post<QuerySuccessResponse>(
+    postPanelQuery<QuerySuccessResponse>(
       `/teams/${teamId}/sources/${sourceId}/logs/query`,
       body,
-      { signal, timeout: PANEL_TIMEOUT_SECONDS, suppressErrorToast: true }
+      signal
     ),
 
   logchefqlQuery: (teamId: number, sourceId: number, body: LogchefqlQueryRequestBody, signal?: AbortSignal) =>
-    apiClient.post<LogchefqlQueryResponse>(
+    postPanelQuery<LogchefqlQueryResponse>(
       `/teams/${teamId}/sources/${sourceId}/logchefql/query`,
       body,
-      { signal, timeout: PANEL_TIMEOUT_SECONDS, suppressErrorToast: true }
+      signal
     ),
 
   translate: (teamId: number, sourceId: number, body: TranslateRequestBody, signal?: AbortSignal) =>
