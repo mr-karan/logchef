@@ -1117,6 +1117,7 @@
   "alerts.wholeResult": "Risultato intero",
   "alerts.groupsFiring": "{count} in allerta",
   "alerts.stateNoData": "Nessun dato",
+  "alerts.thresholdRequired": "Inserisci un valore di soglia.",
   "alerts.noDataPolicy": "Quando la query non restituisce righe",
   "alerts.noDataPolicyZero": "Confronta 0 con la soglia",
   "alerts.noDataPolicyNoData": "Segnala assenza di dati",

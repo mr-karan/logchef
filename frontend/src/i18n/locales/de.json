@@ -1117,6 +1117,7 @@
   "alerts.wholeResult": "Gesamtes Ergebnis",
   "alerts.groupsFiring": "{count} ausgelöst",
   "alerts.stateNoData": "Keine Daten",
+  "alerts.thresholdRequired": "Gib einen Schwellenwert ein.",
   "alerts.noDataPolicy": "Wenn die Abfrage keine Zeilen liefert",
   "alerts.noDataPolicyZero": "0 mit dem Schwellenwert vergleichen",
   "alerts.noDataPolicyNoData": "Keine Daten melden",

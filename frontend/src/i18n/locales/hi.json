@@ -1117,6 +1117,7 @@
   "alerts.wholeResult": "पूरा परिणाम",
   "alerts.groupsFiring": "{count} फायरिंग",
   "alerts.stateNoData": "कोई डेटा नहीं",
+  "alerts.thresholdRequired": "सीमा मान दर्ज करें।",
   "alerts.noDataPolicy": "जब क्वेरी कोई पंक्ति न लौटाए",
   "alerts.noDataPolicyZero": "0 की थ्रेशोल्ड से तुलना करें",
   "alerts.noDataPolicyNoData": "कोई डेटा नहीं की सूचना दें",
