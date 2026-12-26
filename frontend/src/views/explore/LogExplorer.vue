@@ -43,7 +43,7 @@ import type { SaveQueryFormData } from "@/views/explore/types";
 import type { SavedQuery } from "@/api/savedQueries";
 import type { FilterCondition } from "@/api/logchefql";
 import { copyText } from "@/utils/clipboard";
-import { addSelectField, appendCondition, buildCondition, fieldPath, filteredColumns, removeColumnConditions, type FilterOperator } from "@/utils/logchefql/filters";
+import { addSelectField, appendCondition, buildCondition, buildStoredValueCondition, fieldPath, filteredColumns, removeColumnConditions, type FilterOperator } from "@/utils/logchefql/filters";
 import { appendLogsqlFilter, buildLogsqlFilter, logsqlField } from "@/utils/logsql/filters";
 import { logsqlFilterFields } from "@/utils/logsql/fields";
 import { epochMs, toRfc3339 } from "@/utils/timeWindow";
@@ -736,8 +736,8 @@ const handleAddFieldFilter = async (field: string, value: string, operator: '=' 
     return;
   }
 
-  const filterValue = /^\d+$/.test(value) ? Number(value) : value;
-  exploreStore.setLogchefqlCode(appendCondition(exploreStore.logchefqlCode ?? '', buildCondition(field, operator, filterValue)));
+  const columnType = availableFields.value.find((column) => column.name === field)?.type;
+  exploreStore.setLogchefqlCode(appendCondition(exploreStore.logchefqlCode ?? '', buildStoredValueCondition(field, operator, value, columnType)));
   
   // Switch to LogchefQL mode if not already
   if (activeMode.value !== 'logchefql') {
