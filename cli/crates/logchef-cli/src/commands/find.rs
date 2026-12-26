@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use chrono::Utc;
 use clap::Args;
 use logchef_core::api::{Client, Column, QueryResponse, Source, SqlQueryRequest, Team};
 use logchef_core::cache::{Cache, Identifier, parse_identifier};
@@ -6,6 +7,7 @@ use logchef_core::timerange::resolve_timezone;
 use logchef_core::{Config, Error};
 use serde::Serialize;
 use std::future::Future;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -20,6 +22,8 @@ const DEFAULT_COLUMNS: &[&str] = &["service", "service_name", "job_name", "app",
 /// informative than a GROUP BY of unique strings.
 const SAMPLE_ONLY_COLUMNS: &[&str] = &["msg", "message", "body"];
 const SAMPLE_VALUE_TRUNCATE: usize = 80;
+const LOOKBACK_FORMAT: &str =
+    "use a number and a unit (s, m, h, d, w or y), for example 30s, 15m or 7d";
 
 #[derive(Args)]
 #[command(after_help = "EXAMPLES:
@@ -50,9 +54,10 @@ pub struct FindArgs {
     #[arg(long, short = 'S')]
     source: Option<String>,
 
-    /// Lookback window (e.g., 15m, 1h, 24h).
+    /// Lookback window: a number and s, m, h, d, w or y (e.g., 30s, 15m, 24h, 1y).
+    /// A number alone is minutes.
     #[arg(long, short = 's', default_value = "24h")]
-    since: String,
+    since: Lookback,
 
     /// Candidate columns to search. Can be passed multiple times.
     #[arg(long = "column", value_name = "COLUMN")]
@@ -119,6 +124,60 @@ struct SampleValue {
     count: Option<i64>,
 }
 
+/// The `--since` window, checked when the arguments are parsed.
+#[derive(Clone, Debug)]
+struct Lookback {
+    /// As the user typed it.
+    text: String,
+    amount: i64,
+    /// The unit in LogsQL and in ClickHouse SQL.
+    unit: (&'static str, &'static str),
+}
+
+impl FromStr for Lookback {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let trimmed = text.trim();
+        let digits = trimmed.trim_end_matches(|c: char| !c.is_ascii_digit());
+        let (unit, seconds) = match &trimmed[digits.len()..] {
+            "s" => (("s", "SECOND"), 1),
+            "" | "m" => (("m", "MINUTE"), 60),
+            "h" => (("h", "HOUR"), 3600),
+            "d" => (("d", "DAY"), 86_400),
+            "w" => (("w", "WEEK"), 7 * 86_400),
+            "y" => (("y", "YEAR"), 366 * 86_400),
+            _ => return Err(LOOKBACK_FORMAT.into()),
+        };
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(LOOKBACK_FORMAT.into());
+        }
+        // A ClickHouse DateTime wraps around before 1970.
+        let now = Utc::now().timestamp();
+        let amount = digits
+            .parse::<i64>()
+            .ok()
+            .filter(|n| n.checked_mul(seconds).is_some_and(|s| s < now))
+            .ok_or("the window starts before 1970")?;
+        Ok(Self {
+            text: text.to_string(),
+            amount,
+            unit,
+        })
+    }
+}
+
+impl Lookback {
+    fn clickhouse(&self) -> String {
+        format!("INTERVAL {} {}", self.amount, self.unit.1)
+    }
+
+    /// The window as a LogsQL `_time:` filter takes it.
+    fn logsql(&self) -> String {
+        format!("{}{}", self.amount, self.unit.0)
+    }
+}
+
 /// Why a team or source was not searched.
 #[derive(Clone, Debug, PartialEq)]
 enum Skip {
@@ -149,7 +208,7 @@ struct Probe {
 /// What every source probe searches for.
 struct Search {
     pattern: String,
-    since: String,
+    since: Lookback,
     candidates: Vec<String>,
     query_timeout: u32,
     samples: bool,
@@ -516,7 +575,7 @@ async fn probe_source(
         table: target,
         matches,
         columns: searchable,
-        lookback: search.since.clone(),
+        lookback: search.since.text.clone(),
         samples,
         failed_samples,
     }))
@@ -632,7 +691,7 @@ fn find_sql(
     timestamp_field: &str,
     columns: &[String],
     pattern: &str,
-    since: &str,
+    since: &Lookback,
     per_column: bool,
 ) -> String {
     let predicates = columns
@@ -651,15 +710,13 @@ fn find_sql(
             counts += &format!(", countIf({predicate}) AS {}", column_counter(i));
         }
     }
-    let (num, unit) = clickhouse_interval(since);
     format!(
-        "SELECT {} FROM {} WHERE ({}) AND {} >= now() - INTERVAL {} {}",
+        "SELECT {} FROM {} WHERE ({}) AND {} >= now() - {}",
         counts,
         table,
         predicates.join(" OR "),
         sql_identifier(timestamp_field),
-        num,
-        unit
+        since.clickhouse()
     )
 }
 
@@ -673,7 +730,7 @@ async fn fetch_samples(
     matched_columns: &[String],
     schema: &[Column],
     pattern: &str,
-    since: &str,
+    since: &Lookback,
     timeout: u32,
 ) -> (Vec<ColumnSamples>, Vec<String>) {
     let mut out = Vec::new();
@@ -748,9 +805,8 @@ fn extract_sample_values(
 /// window is a LogsQL `_time:<lookback>` filter and the substring match uses a
 /// RE2 `(?i)` regexp filter per column, OR-combined. VL-specific limits: the
 /// match is a regexp scan over the raw field value (no ClickHouse
-/// `positionCaseInsensitive`), and the lookback granularity is whatever
-/// `_time:` accepts (s/m/h/d/w/y — anything else falls back to 24h).
-fn vl_find_query(columns: &[String], pattern: &str, since: &str, per_column: bool) -> String {
+/// `positionCaseInsensitive`).
+fn vl_find_query(columns: &[String], pattern: &str, since: &Lookback, per_column: bool) -> String {
     let mut counts = "count() as matches".to_string();
     if per_column {
         for (i, column) in columns.iter().enumerate() {
@@ -760,7 +816,7 @@ fn vl_find_query(columns: &[String], pattern: &str, since: &str, per_column: boo
     }
     format!(
         "_time:{} {} | stats {}",
-        vl_lookback(since),
+        since.logsql(),
         vl_pattern_filter(columns, pattern),
         counts
     )
@@ -773,12 +829,12 @@ async fn vl_fetch_samples(
     source_id: i64,
     matched_columns: &[String],
     pattern: &str,
-    since: &str,
+    since: &Lookback,
     timeout: u32,
 ) -> (Vec<ColumnSamples>, Vec<String>) {
     let mut out = Vec::new();
     let mut failed = Vec::new();
-    let lookback = vl_lookback(since);
+    let lookback = since.logsql();
     for column in matched_columns {
         let with_count = !is_sample_only_column(column);
         let filter = vl_pattern_filter(std::slice::from_ref(column), pattern);
@@ -872,33 +928,19 @@ fn vl_field(name: &str) -> String {
     }
 }
 
-/// Sanitizes a lookback string for a LogsQL `_time:` filter, which accepts
-/// s/m/h/d/w/y suffixes. Anything else falls back to 24h.
-fn vl_lookback(since: &str) -> String {
-    let t = since.trim();
-    let valid = t.len() >= 2
-        && t.ends_with(|c: char| "smhdwy".contains(c))
-        && t[..t.len() - 1].chars().all(|c| c.is_ascii_digit());
-    if valid {
-        t.to_string()
-    } else {
-        "24h".to_string()
-    }
-}
-
 fn sample_sql(
     table: &str,
     timestamp_field: &str,
     column: &str,
     pattern: &str,
-    since: &str,
+    since: &Lookback,
 ) -> String {
-    let (num, unit) = clickhouse_interval(since);
+    let interval = since.clickhouse();
     let ts = sql_identifier(timestamp_field);
     let col = sql_identifier(column);
     let pat = sql_string(pattern);
     let where_clause = format!(
-        "positionCaseInsensitive(toString({col}), '{pat}') > 0 AND {ts} >= now() - INTERVAL {num} {unit}",
+        "positionCaseInsensitive(toString({col}), '{pat}') > 0 AND {ts} >= now() - {interval}",
     );
 
     if is_sample_only_column(column) {
@@ -946,22 +988,6 @@ fn truncate(s: String, max: usize) -> String {
     let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
     out.push('…');
     out
-}
-
-fn clickhouse_interval(since: &str) -> (i64, &'static str) {
-    let trimmed = since.trim();
-    let (num, unit) = if trimmed.ends_with('m') {
-        (trimmed.trim_end_matches('m'), "MINUTE")
-    } else if trimmed.ends_with('h') {
-        (trimmed.trim_end_matches('h'), "HOUR")
-    } else if trimmed.ends_with('d') {
-        (trimmed.trim_end_matches('d'), "DAY")
-    } else if trimmed.ends_with('w') {
-        (trimmed.trim_end_matches('w'), "WEEK")
-    } else {
-        (trimmed, "MINUTE")
-    };
-    (num.parse().unwrap_or(24), unit)
 }
 
 fn sql_identifier(value: &str) -> String {
@@ -1056,6 +1082,10 @@ mod tests {
         );
     }
 
+    fn lookback(text: &str) -> Lookback {
+        text.parse().unwrap()
+    }
+
     #[test]
     fn builds_find_sql() {
         let sql = find_sql(
@@ -1063,7 +1093,7 @@ mod tests {
             "_timestamp",
             &["service".to_string()],
             "api",
-            "2h",
+            &lookback("2h"),
             false,
         );
         assert!(sql.contains("positionCaseInsensitive(toString(`service`), 'api') > 0"));
@@ -1072,14 +1102,14 @@ mod tests {
 
     #[test]
     fn sample_sql_uses_group_by_for_label_columns() {
-        let sql = sample_sql("logs.app", "_timestamp", "service", "api", "1h");
+        let sql = sample_sql("logs.app", "_timestamp", "service", "api", &lookback("1h"));
         assert!(sql.contains("GROUP BY `service`"));
         assert!(sql.contains("ORDER BY c DESC LIMIT 3"));
     }
 
     #[test]
     fn sample_sql_uses_single_row_for_msg() {
-        let sql = sample_sql("logs.app", "_timestamp", "msg", "api", "1h");
+        let sql = sample_sql("logs.app", "_timestamp", "msg", "api", &lookback("1h"));
         assert!(sql.contains("SELECT `msg` FROM logs.app"));
         assert!(sql.ends_with("LIMIT 1"));
         assert!(!sql.contains("GROUP BY"));
@@ -1092,20 +1122,6 @@ mod tests {
         let t = truncate(long, 10);
         assert_eq!(t.chars().count(), 10);
         assert!(t.ends_with('…'));
-    }
-
-    #[test]
-    fn clickhouse_interval_parses_units() {
-        assert_eq!(clickhouse_interval("15m"), (15, "MINUTE"));
-        assert_eq!(clickhouse_interval("3h"), (3, "HOUR"));
-        assert_eq!(clickhouse_interval("7d"), (7, "DAY"));
-        assert_eq!(clickhouse_interval("2w"), (2, "WEEK"));
-    }
-
-    #[test]
-    fn clickhouse_interval_falls_back_to_default_for_garbage() {
-        // No unit + non-numeric value falls back to 24-minute default.
-        assert_eq!(clickhouse_interval("garbage"), (24, "MINUTE"));
     }
 
     #[test]
@@ -1155,11 +1171,11 @@ mod tests {
     fn vl_find_query_bounds_time_and_ors_columns() {
         let columns = ["service".to_string(), "msg".to_string()];
         assert_eq!(
-            vl_find_query(&columns, "api", "1h", false),
+            vl_find_query(&columns, "api", &lookback("1h"), false),
             "_time:1h (service:~\"(?i)api\" OR msg:~\"(?i)api\") | stats count() as matches"
         );
         assert_eq!(
-            vl_find_query(&columns, "api", "1h", true),
+            vl_find_query(&columns, "api", &lookback("1h"), true),
             "_time:1h (service:~\"(?i)api\" OR msg:~\"(?i)api\") | stats count() as matches, \
              count() if (service:~\"(?i)api\") as __lc_m0, count() if (msg:~\"(?i)api\") as __lc_m1"
         );
@@ -1172,14 +1188,6 @@ mod tests {
         assert_eq!(vl_regex_literal_ci("a.b"), "(?i)a\\\\.b");
         // A double quote must be escaped for the string literal.
         assert_eq!(vl_regex_literal_ci("a\"b"), "(?i)a\\\"b");
-    }
-
-    #[test]
-    fn vl_lookback_sanitizes_units() {
-        assert_eq!(vl_lookback("15m"), "15m");
-        assert_eq!(vl_lookback("2w"), "2w");
-        assert_eq!(vl_lookback("garbage"), "24h");
-        assert_eq!(vl_lookback(""), "24h");
     }
 
     #[test]
