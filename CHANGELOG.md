@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP tools and AI query generation send JSON without indentation, so models
   read fewer tokens and Ask Chef fits more field values in one tool result.
 
+### Fixed
+
+- The server still removes expired sessions and expired sign-in data of
+  connected apps when it cannot read the list of expired exports. Before, that
+  cleanup was skipped until the list could be read again.
+
 ## [2.9.0] - 2026-12-17
 
 ### Breaking
