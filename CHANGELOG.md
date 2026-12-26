@@ -62,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CLI commands piped into a reader that stops early, such as
   `logchef query … | head -1`, end quietly instead of with a panic message.
   The exit status is 141, as for other command-line tools.
+- The CLI's text output shows a list as `tags=["a",1]`, not in an internal
+  notation. `logchef saved-queries … --show-sql` shows why a query cannot be
+  translated in the server's words.
 
 ## [2.9.0] - 2026-12-17
 

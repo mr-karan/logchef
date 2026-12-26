@@ -429,3 +429,26 @@ fn a_trailing_line_comment_keeps_the_since_filter_live() {
         "time condition is inside the comment: {query}"
     );
 }
+
+#[test]
+fn show_sql_prints_the_translation_error_as_text() {
+    let server = FakeServer::start(false);
+    server.state().saved_query = json!({
+        "id": 7, "source_id": 2, "name": "Window", "query_language": "logchefql",
+        "editor_mode": "builder",
+        "query_content": json!({"version": 2, "content": "level=", "limit": 10}).to_string()
+    });
+    server.state().translate_responses.push_back(json!({
+        "valid": false,
+        "error": {"code": "UNEXPECTED_END", "message": "expected a value after =", "position": {"line": 1, "column": 7}}
+    }));
+    let home = TestHome::new("show-sql-error");
+    home.write_config(&config_with(&server.url, json!({"token": PAT})));
+    let mut cmd = home.logchef();
+    cmd.args(["saved-queries", "7", "-t", "1", "-S", "2", "--show-sql"]);
+    let out = run(cmd);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("expected a value after ="), "{stderr}");
+    assert!(!stderr.contains("QueryParseError"), "{stderr}");
+}
