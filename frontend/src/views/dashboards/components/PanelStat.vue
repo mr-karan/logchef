@@ -118,6 +118,6 @@ function keydown(event: KeyboardEvent) {
 
 <style scoped>
 .panel-stat { --vis-tooltip-background-color: var(--popover); --vis-tooltip-text-color: var(--popover-foreground); --vis-tooltip-border-color: var(--border); display: flex; flex-direction: column; gap: 0.5rem; align-items: center; justify-content: center; width: 100%; height: 100%; padding: 0.5rem; container-type: inline-size; overflow: hidden; position: relative; }
-.panel-stat__value { font-size: clamp(1.75rem, 6cqw, 3rem); font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--foreground); letter-spacing: -0.02em; overflow-wrap: anywhere; }
-.panel-stat__measure { position: absolute; visibility: hidden; white-space: nowrap; font-size: 1.75rem; font-weight: 650; }
+.panel-stat__value { font-size: clamp(1.75rem, 6cqw, 3rem); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--foreground); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.panel-stat__measure { position: absolute; visibility: hidden; white-space: nowrap; font-size: 1.75rem; font-weight: 700; }
 </style>

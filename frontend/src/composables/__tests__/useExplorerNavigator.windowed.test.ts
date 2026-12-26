@@ -557,6 +557,37 @@ describe("Explorer history navigation", () => {
     expect(histogram.histogramData).toHaveLength(1);
   });
 
+  it("fetches no histogram while the chart is hidden, then fetches the shown run's once when it opens", async () => {
+    const { store, nav } = await mountExplorer(evidenceA);
+    await settle();
+    const runs = useExploreRuns();
+    const histogram = useExploreHistogramStore();
+    const fetchHistogram = vi.mocked(exploreApi.getHistogramData);
+    fetchHistogram.mockReturnValue(ok({ data: [{ bucket: "2026-10-19T04:00:00Z", log_count: 3 }], granularity: "1m" }) as never);
+    fetchHistogram.mockClear();
+
+    runs.setHistogramVisible(false);
+    for (const code of ['first="yes"', 'second="yes"']) {
+      vi.mocked(logchefqlApi.query).mockReturnValueOnce(ok({ ...noLogs, generated_sql: `SQL for ${code}` }) as never);
+      store.setLogchefqlCode(code);
+      nav.run();
+      await settle();
+    }
+    runs.setGroupByField("level");
+    expect(fetchHistogram).not.toHaveBeenCalled();
+    expect(histogram.histogramData).toEqual([]);
+
+    runs.setHistogramVisible(true);
+    expect(histogram.isLoadingHistogram).toBe(true);
+    await flush();
+    expect(histogram.histogramData).toHaveLength(1);
+    expect(fetchHistogram.mock.lastCall?.[1]).toMatchObject({ query_text: 'SQL for second="yes"', group_by: "level" });
+
+    runs.setHistogramVisible(false);
+    runs.setHistogramVisible(true);
+    expect(fetchHistogram).toHaveBeenCalledTimes(1);
+  });
+
   it("clears sidebar values when a same-source link shows nothing", async () => {
     const { router, query, pinia } = await mountExplorer(evidenceA);
     await settle();
