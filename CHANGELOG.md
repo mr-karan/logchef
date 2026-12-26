@@ -99,6 +99,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   found, or showed the raw database error.
 - A LogchefQL variable right after a backslash in quotes keeps its value. Before,
   `"\{{name}}"` turned a value such as `name` into a line break and `ame`.
+- CSV downloads and report attachments write large decimal numbers in full, such
+  as `123456789`. They used to be written as `1.23456789e+08`.
 
 ## [2.9.0] - 2026-12-17
 
