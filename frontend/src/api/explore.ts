@@ -319,6 +319,13 @@ export const exploreApi = {
     );
   },
 
+  cancelExportJob: (sourceId: number, exportId: string, teamId: number) =>
+    apiClient.post<null>(
+      `/teams/${teamId}/sources/${sourceId}/logs/query/${encodeURIComponent(exportId)}/cancel`,
+      {},
+      { suppressErrorToast: true }
+    ),
+
   createQueryShare: (sourceId: number, payload: QuerySharePayload, teamId: number) => {
     if (!teamId) {
       throw new Error("Team ID is required for sharing queries");
