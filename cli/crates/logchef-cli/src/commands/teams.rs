@@ -86,13 +86,13 @@ pub async fn run(args: TeamsArgs, global: GlobalArgs) -> Result<()> {
                     .map(|v| v.to_string())
                     .unwrap_or_else(|| "-".to_string());
                 let desc = row.description.as_deref().unwrap_or("");
-                let desc_truncated = truncate_str(desc, 38);
+                let desc_truncated = ui::truncate(desc, 38);
 
                 println!(
                     "{:<4} {:<24} {:<12} {:<8} {}",
                     row.id,
-                    truncate_str(&row.name, 24),
-                    truncate_str(role, 12),
+                    ui::truncate(&row.name, 24),
+                    ui::truncate(role, 12),
                     members,
                     desc_truncated
                 );
@@ -102,12 +102,4 @@ pub async fn run(args: TeamsArgs, global: GlobalArgs) -> Result<()> {
     }
 
     Ok(())
-}
-
-fn truncate_str(s: &str, max_len: usize) -> String {
-    if s.len() > max_len {
-        format!("{}...", &s[..max_len.saturating_sub(3)])
-    } else {
-        s.to_string()
-    }
 }

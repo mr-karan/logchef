@@ -56,6 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `logchef find --since 30s` and `--since 1y` searched the last 24 minutes of
   ClickHouse sources. `find` now searches the window you give, in seconds up to
   years, and stops with an error when it cannot read the value.
+- The `teams`, `sources`, `collections`, `saved-queries`, `history` and
+  `config list` tables no longer crash on long names or descriptions with
+  non-English letters. Shortened text now ends in `…`.
 
 ## [2.9.0] - 2026-12-17
 
