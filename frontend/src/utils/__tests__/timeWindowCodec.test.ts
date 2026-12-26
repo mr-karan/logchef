@@ -38,6 +38,13 @@ describe("URL codec", () => {
     expect(decodeWindowFromUrl({})).toBeNull();
   });
 
+  it("rejects a window past the year 9999, which RFC 3339 cannot write", () => {
+    const last = at("9999-12-31T23:59:59.999Z");
+    expect(decodeWindowFromUrl({ start: "0", end: String(last) })).toEqual(absolute(0, last));
+    expect(decodeWindowFromUrl({ start: "0", end: String(last + 1) })).toBeNull();
+    expect(decodeWindowFromUrl({ start: "9999999999999999", end: "99999999999999999" })).toBeNull();
+  });
+
   it("round-trips a DST fold window to the same instants", () => {
     const encoded = encodeWindowForUrl(FOLD);
     expect(decodeWindowFromUrl(encoded)).toEqual(FOLD);
