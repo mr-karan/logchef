@@ -355,11 +355,14 @@ func TestEmailRecipientUserIsReadAtSendTime(t *testing.T) {
 
 // blockingSender holds every send until its context ends. It counts the
 // sends of each row that began while the run was live, and the sends that a
-// drain started after its run had ended.
+// drain started after its run had ended. It ends the run once every worker
+// holds a send.
 type blockingSender struct {
-	mu    sync.Mutex
-	calls map[int64]int
-	dead  int
+	mu     sync.Mutex
+	calls  map[int64]int
+	dead   int
+	held   int
+	endRun context.CancelFunc
 }
 
 func (b *blockingSender) Send(ctx context.Context, _ *models.NotificationDestination, _ string, deliveryID int64, _ Message) error {
@@ -368,6 +371,10 @@ func (b *blockingSender) Send(ctx context.Context, _ *models.NotificationDestina
 		b.dead++
 	} else {
 		b.calls[deliveryID]++
+		b.held++
+		if b.held == sendWorkers {
+			b.endRun()
+		}
 	}
 	b.mu.Unlock()
 	<-ctx.Done()
@@ -385,7 +392,8 @@ func TestCancelledDrainSpendsNoUnsentAttempt(t *testing.T) {
 	e.enqueue(t, recipients...)
 	for range maxAttempts + 1 {
 		e.due(t)
-		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		ctx, cancel := context.WithCancel(t.Context())
+		sender.held, sender.endRun = 0, cancel
 		_ = e.drainer.Drain(ctx)
 		cancel()
 	}
@@ -405,6 +413,37 @@ func TestCancelledDrainSpendsNoUnsentAttempt(t *testing.T) {
 		if row.ReservedUntil != nil {
 			t.Errorf("row %d is still reserved after the run ended", id)
 		}
+	}
+}
+
+// endingStore ends the run as soon as a delivery's reservation was read.
+type endingStore struct {
+	store.Store
+	endRun context.CancelFunc
+}
+
+func (s *endingStore) GetDelivery(ctx context.Context, id int64) (*models.NotificationDelivery, error) {
+	row, err := s.Store.GetDelivery(ctx, id)
+	s.endRun()
+	return row, err
+}
+
+// TestRunEndingAfterReservationCheckSpendsNoAttempt: a run that ends between
+// the reservation check and the send hands the row back with its attempt.
+func TestRunEndingAfterReservationCheckSpendsNoAttempt(t *testing.T) {
+	sender := &blockingSender{calls: map[int64]int{}}
+	dest := &models.NotificationDestination{Name: "hook", Type: models.DestinationTypeWebhook, Config: models.DestinationConfig{PayloadVersion: 1}, Secret: "https://hooks.example.com/x", IsActive: true}
+	e := newQueueEnv(t, dest, map[models.DestinationType]Sender{models.DestinationTypeWebhook: sender})
+	e.enqueue(t, "")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	e.drainer.db = &endingStore{Store: e.db, endRun: cancel}
+	_ = e.drainer.Drain(ctx)
+	if sender.dead != 0 {
+		t.Errorf("%d sends started after their run had ended", sender.dead)
+	}
+	if row := e.row(t, 1); row.Attempts != 0 || row.Status != models.DeliveryPending || row.ReservedUntil != nil {
+		t.Errorf("row = %+v, want it pending and released with no attempt spent", row)
 	}
 }
 

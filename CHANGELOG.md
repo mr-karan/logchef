@@ -126,6 +126,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   full timestamps.
 - The TTL and data retention of a ClickHouse source leave out `TO DISK` and
   `TO VOLUME` rules, which move data, and no longer include table settings.
+- A chat or webhook notification keeps all five tries when the server stops just
+  before it is sent. It could lose one without sending anything.
 
 ## [2.9.0] - 2026-12-17
 
