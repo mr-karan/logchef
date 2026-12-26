@@ -35,8 +35,11 @@ const (
 	// over.
 	reservationLease = 2 * time.Minute
 	sendTimeout      = 60 * time.Second
-	batchSize        = 50
-	sendWorkers      = 4
+	// sendGrace is how long a send in flight may go on after its run ended.
+	// It fits in the 5 seconds that the app gives its jobs to stop.
+	sendGrace   = 3 * time.Second
+	batchSize   = 50
+	sendWorkers = 4
 	// maxAttempts is the reservations a row gets before it fails.
 	maxAttempts = 5
 	// keepFinished is how long sent, failed and unknown rows are kept.
@@ -151,10 +154,12 @@ type Drainer struct {
 	// lastPrune is when this drainer last pruned without an error. The drain
 	// job runs one at a time, so it needs no lock.
 	lastPrune time.Time
-	// lease and sendTimeout are the reservation and per-send deadline; tests
-	// shorten them.
+	// lease, sendTimeout and sendGrace are the reservation, the per-send
+	// deadline and the time a send gets after its run ended; tests shorten
+	// them.
 	lease       time.Duration
 	sendTimeout time.Duration
+	sendGrace   time.Duration
 }
 
 func NewDrainer(opts DrainerOptions) *Drainer {
@@ -168,6 +173,7 @@ func NewDrainer(opts DrainerOptions) *Drainer {
 		owner:       owner,
 		lease:       reservationLease,
 		sendTimeout: sendTimeout,
+		sendGrace:   sendGrace,
 	}
 }
 
@@ -364,8 +370,12 @@ func (d *Drainer) attempt(ctx context.Context, log *slog.Logger, dest *models.No
 			return errReservationLost
 		}
 	}
-	sendCtx, cancel := context.WithTimeout(ctx, d.sendTimeout)
+	// A send cut off by a shutdown is sent again later, although the receiver
+	// may already have the message, so a send in flight gets sendGrace to end.
+	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.sendTimeout)
 	defer cancel()
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(d.sendGrace, cancel) })
+	defer stop()
 	return sender.Send(sendCtx, dest, row.Recipient, row.ID, msg)
 }
 
