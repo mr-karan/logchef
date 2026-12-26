@@ -7218,31 +7218,23 @@ const pruneAuditEvents = `-- name: PruneAuditEvents :execrows
 DELETE FROM audit_events
 WHERE id IN (
     SELECT id FROM audit_events
-    WHERE (CAST(?1 AS TEXT) <> '' AND occurred_at < CAST(?1 AS TEXT))
-       OR (CAST(?2 AS TEXT) <> ''
-           AND (occurred_at < CAST(?3 AS TEXT)
-             OR (occurred_at = CAST(?3 AS TEXT) AND id <= ?2)))
+    WHERE occurred_at <= CAST(?1 AS TEXT)
+      AND (occurred_at < CAST(?1 AS TEXT) OR id <= CAST(?2 AS TEXT))
     ORDER BY occurred_at ASC, id ASC
-    LIMIT ?4
+    LIMIT ?3
 )
 `
 
 type PruneAuditEventsParams struct {
-	Before    string `json:"before"`
-	BoundID   string `json:"bound_id"`
-	BoundAt   string `json:"bound_at"`
+	CutAt     string `json:"cut_at"`
+	CutID     string `json:"cut_id"`
 	BatchSize int64  `json:"batch_size"`
 }
 
-// Deletes up to batch_size of the oldest events that are older than before or
-// at or below the row-count boundary. An empty argument disables its rule.
+// Deletes up to batch_size of the oldest events at or below the position
+// (cut_at, cut_id).
 func (q *Queries) PruneAuditEvents(ctx context.Context, arg PruneAuditEventsParams) (int64, error) {
-	result, err := q.exec(ctx, q.pruneAuditEventsStmt, pruneAuditEvents,
-		arg.Before,
-		arg.BoundID,
-		arg.BoundAt,
-		arg.BatchSize,
-	)
+	result, err := q.exec(ctx, q.pruneAuditEventsStmt, pruneAuditEvents, arg.CutAt, arg.CutID, arg.BatchSize)
 	if err != nil {
 		return 0, err
 	}

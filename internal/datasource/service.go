@@ -344,7 +344,17 @@ func ValidateAlertQuery(source *models.Source, language models.QueryLanguage, qu
 }
 
 func (s *Service) QueryLogs(ctx context.Context, sourceID models.SourceID, req QueryRequest) (*models.QueryResult, error) {
-	source, provider, err := s.sourceWithConnection(ctx, sourceID)
+	source, err := s.loadSource(ctx, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	return s.QueryLogsForSource(ctx, source, req)
+}
+
+// QueryLogsForSource is QueryLogs for a source the caller already loaded.
+// Callers share source across goroutines, so nothing on this path changes it.
+func (s *Service) QueryLogsForSource(ctx context.Context, source *models.Source, req QueryRequest) (*models.QueryResult, error) {
+	source, provider, err := s.connectSource(ctx, source)
 	if err != nil {
 		return nil, err
 	}
@@ -377,8 +387,8 @@ type LogStreamer interface {
 // QueryLogsStream streams the query result for sources whose provider supports
 // it. Sources whose provider does not implement LogStreamer report
 // ErrOperationNotSupported; callers should fall back to QueryLogs.
-func (s *Service) QueryLogsStream(ctx context.Context, sourceID models.SourceID, req QueryRequest, w StreamWriter) (models.QueryStats, error) {
-	source, provider, err := s.sourceWithConnection(ctx, sourceID)
+func (s *Service) QueryLogsStream(ctx context.Context, source *models.Source, req QueryRequest, w StreamWriter) (models.QueryStats, error) {
+	source, provider, err := s.connectSource(ctx, source)
 	if err != nil {
 		return models.QueryStats{}, err
 	}
@@ -401,7 +411,15 @@ func (s *Service) GetSourceSchema(ctx context.Context, sourceID models.SourceID)
 }
 
 func (s *Service) Histogram(ctx context.Context, sourceID models.SourceID, req HistogramRequest) (*HistogramResult, error) {
-	source, provider, err := s.sourceWithConnection(ctx, sourceID)
+	source, err := s.loadSource(ctx, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	return s.HistogramForSource(ctx, source, req)
+}
+
+func (s *Service) HistogramForSource(ctx context.Context, source *models.Source, req HistogramRequest) (*HistogramResult, error) {
+	source, provider, err := s.connectSource(ctx, source)
 	if err != nil {
 		return nil, err
 	}
@@ -523,7 +541,15 @@ type LogchefQLCompiler interface {
 }
 
 func (s *Service) CompileLogchefQL(ctx context.Context, sourceID models.SourceID, req LogchefQLCompileRequest) (*CompiledLogchefQL, error) {
-	source, provider, err := s.sourceWithConnection(ctx, sourceID)
+	source, err := s.loadSource(ctx, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	return s.CompileLogchefQLForSource(ctx, source, req)
+}
+
+func (s *Service) CompileLogchefQLForSource(ctx context.Context, source *models.Source, req LogchefQLCompileRequest) (*CompiledLogchefQL, error) {
+	source, provider, err := s.connectSource(ctx, source)
 	if err != nil {
 		return nil, err
 	}
@@ -781,7 +807,15 @@ func (s *Service) sourceAndProvider(ctx context.Context, sourceID models.SourceI
 }
 
 func (s *Service) sourceWithConnection(ctx context.Context, sourceID models.SourceID) (*models.Source, Provider, error) {
-	source, provider, err := s.sourceAndProvider(ctx, sourceID)
+	source, err := s.loadSource(ctx, sourceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.connectSource(ctx, source)
+}
+
+func (s *Service) connectSource(ctx context.Context, source *models.Source) (*models.Source, Provider, error) {
+	provider, err := s.ProviderForSource(source)
 	if err != nil {
 		return nil, nil, err
 	}

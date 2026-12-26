@@ -846,3 +846,150 @@ func TestDashboardListConcurrentOldWriter(t *testing.T) {
 		})
 	}
 }
+
+// dashboardAccessStore counts the reads that decide which panels a viewer
+// sees, and fails them on request.
+type dashboardAccessStore struct {
+	store.StoreOps
+	roleReads, linkReads int
+	rolesErr             error
+	failLinkRead         int // 1-based link read that fails; 0 fails none
+}
+
+func (s *dashboardAccessStore) ListTeamsForUser(ctx context.Context, userID models.UserID) ([]*models.UserTeamDetails, error) {
+	s.roleReads++
+	if s.rolesErr != nil {
+		return nil, s.rolesErr
+	}
+	return s.StoreOps.ListTeamsForUser(ctx, userID)
+}
+
+func (s *dashboardAccessStore) TeamHasSource(ctx context.Context, teamID models.TeamID, sourceID models.SourceID) (bool, error) {
+	s.linkReads++
+	if s.linkReads == s.failLinkRead {
+		return false, errStoreDown
+	}
+	return s.StoreOps.TeamHasSource(ctx, teamID, sourceID)
+}
+
+var errStoreDown = errors.New("store down")
+
+// TestViewDashboardReadsAccessOnce opens a 20-panel dashboard that repeats
+// five (team, source) pairs: each viewer's team roles are read once and each
+// pair they can reach is checked once, and a failed read never returns panels.
+func TestViewDashboardReadsAccessOnce(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	log := discardLogger()
+	ctx := context.Background()
+
+	outsider := newTestUser(t, db, "outsider@test.dev", "Outsider")
+	memberA := newTestUser(t, db, "a@test.dev", "Member A")
+	memberAB := newTestUser(t, db, "ab@test.dev", "Member AB")
+	creator := newTestUser(t, db, "creator@test.dev", "Creator")
+	admin := newTestUser(t, db, "admin@test.dev", "Admin")
+	admin.Role = models.UserRoleAdmin
+	if err := db.UpdateUser(ctx, admin); err != nil {
+		t.Fatalf("UpdateUser(admin): %v", err)
+	}
+
+	teamA, srcA := seedTeamWithSource(t, db, "team-a", memberA, memberAB)
+	teamB, srcB := seedTeamWithSource(t, db, "team-b", memberAB)
+	teamC, srcC := seedTeamWithSource(t, db, "team-c", creator)
+	seedTeamWithSource(t, db, "team-d", outsider)
+	gone := newTestSource(t, db, "gone-src")
+	if _, err := AddTeamSource(ctx, db, log, access.SystemPrincipal(), teamA.ID, gone.ID, nil); err != nil {
+		t.Fatalf("AddTeamSource: %v", err)
+	}
+	if err := db.RemoveTeamSource(ctx, teamA.ID, gone.ID); err != nil {
+		t.Fatalf("RemoveTeamSource: %v", err)
+	}
+
+	const linkedA, unlinkedA, linkedB, foreignB, linkedC = 0, 1, 2, 3, 4
+	pairs := []struct {
+		team   models.TeamID
+		source models.SourceID
+	}{
+		linkedA:   {teamA.ID, srcA.ID},
+		unlinkedA: {teamA.ID, gone.ID},
+		linkedB:   {teamB.ID, srcB.ID},
+		foreignB:  {teamB.ID, srcA.ID}, // linked to team A only
+		linkedC:   {teamC.ID, srcC.ID},
+	}
+	const panelCount = 20
+	var layout, panels []string
+	for i := range panelCount {
+		pair := pairs[i%len(pairs)]
+		layout = append(layout, fmt.Sprintf(`{"id":"p%d","x":0,"y":%d,"w":6,"h":2}`, i, i*2))
+		panels = append(panels, fmt.Sprintf(
+			`{"id":"p%d","title":"t","type":"stat","team_id":%d,"source_id":%d,"query":"q%d","query_language":"logchefql"}`,
+			i, pair.team, pair.source, i))
+	}
+	dash := &models.Dashboard{
+		Name:       "wide",
+		PanelsJSON: json.RawMessage(`{"version":1,"layout":[` + strings.Join(layout, ",") + `],"panels":[` + strings.Join(panels, ",") + `]}`),
+		CreatedBy:  &creator.ID,
+	}
+	if err := db.CreateDashboard(ctx, dash); err != nil {
+		t.Fatalf("CreateDashboard: %v", err)
+	}
+	dash = mustLoad(t, db, dash.ID)
+
+	for _, tc := range []struct {
+		name                 string
+		p                    access.Principal
+		forbidden            bool
+		open                 []int // indexes into pairs
+		roleReads, linkReads int
+	}{
+		{name: "non-member", p: access.SessionPrincipal(outsider), forbidden: true, roleReads: 1},
+		{name: "member of one team", p: access.SessionPrincipal(memberA), open: []int{linkedA}, roleReads: 1, linkReads: 2},
+		{name: "member of two teams", p: access.SessionPrincipal(memberAB), open: []int{linkedA, linkedB}, roleReads: 1, linkReads: 4},
+		{name: "creator", p: access.SessionPrincipal(creator), open: []int{linkedC}, roleReads: 1, linkReads: 1},
+		{name: "global admin", p: access.SessionPrincipal(admin), open: []int{linkedA, unlinkedA, linkedB, foreignB, linkedC}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			counting := &dashboardAccessStore{StoreOps: db}
+			resp, err := ViewDashboard(ctx, counting, tc.p, schema1Client(t), dash)
+			if counting.roleReads != tc.roleReads || counting.linkReads != tc.linkReads {
+				t.Errorf("reads = %d roles + %d links, want %d + %d", counting.roleReads, counting.linkReads, tc.roleReads, tc.linkReads)
+			}
+			if tc.forbidden {
+				if !errors.Is(err, ErrDashboardForbidden) || resp != nil {
+					t.Fatalf("ViewDashboard = %+v, %v; want ErrDashboardForbidden", resp, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ViewDashboard: %v", err)
+			}
+			got := decodePanels(t, resp.Panels)
+			if len(got) != panelCount {
+				t.Fatalf("response has %d panels, want %d", len(got), panelCount)
+			}
+			for i := range panelCount {
+				id, query := fmt.Sprintf("p%d", i), fmt.Sprintf("q%d", i)
+				locked := !slices.Contains(tc.open, i%len(pairs))
+				if locked {
+					query = ""
+				}
+				if got[id].Locked != locked || got[id].Query != query {
+					t.Errorf("panel %s = %+v, want locked %v and query %q", id, got[id], locked, query)
+				}
+			}
+		})
+	}
+
+	for name, failing := range map[string]*dashboardAccessStore{
+		"roles":       {StoreOps: db, rolesErr: errStoreDown},
+		"first link":  {StoreOps: db, failLinkRead: 1},
+		"second link": {StoreOps: db, failLinkRead: 2},
+	} {
+		t.Run("failed read of "+name, func(t *testing.T) {
+			resp, err := ViewDashboard(ctx, failing, access.SessionPrincipal(memberAB), schema1Client(t), dash)
+			if !errors.Is(err, errStoreDown) || resp != nil {
+				t.Errorf("ViewDashboard = %+v, %v; want the store error and no response", resp, err)
+			}
+		})
+	}
+}
