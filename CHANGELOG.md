@@ -116,6 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   billion shows as `1.0B`.
 - A dashboard chart with only negative values ends at zero. It used to leave an
   empty band above it.
+- MCP and Ask Chef say that `get_log_context` works on ClickHouse and Loki
+  sources only. On a VictoriaLogs source the error names `query_logchefql` with
+  a short time range as the alternative.
 
 ## [2.9.0] - 2026-12-17
 

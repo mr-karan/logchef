@@ -175,6 +175,16 @@ func TestToolCallsThatFailRecordTheError(t *testing.T) {
 		})
 	}
 
+	t.Run("unsupported log context names an alternative", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		source := w.victoriaLogsSource(t, newReadsBackend(t))
+		result := callTool(t, w.server(), session(w.member), "get_log_context", map[string]any{"team_id": w.team, "source_id": source.ID, "timestamp": 1790850000000})
+		if !result.IsError || !strings.Contains(result.text(), "query_logchefql") {
+			t.Fatalf("get_log_context on VictoriaLogs = %s, want an error that names query_logchefql", result.text())
+		}
+	})
+
 	t.Run("unauthorized", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t)
