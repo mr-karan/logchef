@@ -62,20 +62,27 @@ func validateTeamCreation(name, description string) error {
 	return nil
 }
 
+// TeamUpdate holds the fields UpdateTeam may change. A nil field keeps its value.
+type TeamUpdate struct {
+	// Name keeps its value when empty too.
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+}
+
 // validateTeamUpdate validates parameters for updating a team.
-func validateTeamUpdate(updateData models.Team) error {
+func validateTeamUpdate(update TeamUpdate) error {
 	// Name validation (if provided)
-	if updateData.Name != "" {
-		if len(updateData.Name) < 2 || len(updateData.Name) > 50 {
+	if update.Name != nil && *update.Name != "" {
+		if len(*update.Name) < 2 || len(*update.Name) > 50 {
 			return &ValidationError{Field: "name", Message: "team name must be between 2 and 50 characters"}
 		}
-		if !isValidTeamName(updateData.Name) { // Assumes isValidTeamName is in validation.go
+		if !isValidTeamName(*update.Name) { // Assumes isValidTeamName is in validation.go
 			return &ValidationError{Field: "name", Message: "team name contains invalid characters"}
 		}
 	}
 	// Description validation (if provided)
 	// Allow empty description, just check length
-	if len(updateData.Description) > 500 {
+	if update.Description != nil && len(*update.Description) > 500 {
 		return &ValidationError{Field: "description", Message: "description must not exceed 500 characters"}
 	}
 	return nil
@@ -162,10 +169,10 @@ func CreateTeam(ctx context.Context, db store.StoreOps, log *slog.Logger, name, 
 // and returns the team before and after the update, both read under the row
 // lock of the write. record, when set, runs last in the transaction with the
 // same teams.
-func UpdateTeam(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, updateData models.Team,
+func UpdateTeam(ctx context.Context, db store.Store, log *slog.Logger, teamID models.TeamID, update TeamUpdate,
 	record func(tx store.StoreOps, before, after *models.Team) error,
 ) (before, after *models.Team, err error) {
-	if err := validateTeamUpdate(updateData); err != nil {
+	if err := validateTeamUpdate(update); err != nil {
 		return nil, nil, err
 	}
 
@@ -181,19 +188,19 @@ func UpdateTeam(ctx context.Context, db store.Store, log *slog.Logger, teamID mo
 		before, after = &prior, existing
 
 		updated := false
-		if updateData.Name != "" && updateData.Name != existing.Name {
-			conflictingTeam, err := tx.GetTeamByName(ctx, updateData.Name)
+		if update.Name != nil && *update.Name != "" && *update.Name != existing.Name {
+			conflictingTeam, err := tx.GetTeamByName(ctx, *update.Name)
 			if err == nil && conflictingTeam.ID != existing.ID {
-				return fmt.Errorf("%w: team with name '%s' already exists", ErrTeamAlreadyExists, updateData.Name)
+				return fmt.Errorf("%w: team with name '%s' already exists", ErrTeamAlreadyExists, *update.Name)
 			}
 			if err != nil && !models.IsNotFound(err) {
 				return fmt.Errorf("error checking for conflicting name: %w", err)
 			}
-			existing.Name = updateData.Name
+			existing.Name = *update.Name
 			updated = true
 		}
-		if updateData.Description != existing.Description { // Update description even if empty
-			existing.Description = updateData.Description
+		if update.Description != nil && *update.Description != existing.Description { // Update description even if empty
+			existing.Description = *update.Description
 			updated = true
 		}
 		if updated {

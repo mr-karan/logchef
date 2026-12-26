@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Sources, Teams, People, Service Tokens, Dashboards and Alerts pages show an
   error with a Retry button when their list fails to load. They used to say that
   nothing exists yet.
+- Renaming a team through the API with only `name` keeps its description. It used
+  to be erased. Send an empty `description` to clear it.
 
 ## [2.9.0] - 2026-12-17
 
