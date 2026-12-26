@@ -89,6 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the dialog or pressing Escape no longer hides a secret that is shown only once.
 - Pressing Enter twice, or double-clicking Create, no longer makes a second token
   or service account.
+- The server still removes expired sessions and expired sign-in data of
+  connected apps when it cannot read the list of expired exports. Before, that
+  cleanup was skipped until the list could be read again.
 
 ## [2.9.0] - 2026-12-17
 
