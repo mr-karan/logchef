@@ -14,6 +14,7 @@ import (
 	ch "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/gofiber/fiber/v3"
 
+	"github.com/mr-karan/logchef/internal/clickhouse"
 	"github.com/mr-karan/logchef/internal/config"
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/datasource"
@@ -24,6 +25,7 @@ func TestHistogramAdmissionLifecycle(t *testing.T) {
 	s := newDashboardTestServer(t)
 	s.config = &config.Config{}
 	s.datasources = datasource.NewService(s.store, s.log)
+	s.datasources.Register(datasource.NewClickHouseProvider(clickhouse.NewManager(s.log), s.log))
 	s.config.Query.MaxConcurrentPerUser = 1
 	s.config.DashboardCache.MaxConcurrentFills = 1
 	source := &models.Source{Name: "histogram-admission", Connection: models.ConnectionInfo{
@@ -43,7 +45,7 @@ func TestHistogramAdmissionLifecycle(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := s.executeHistogram(ctx, QueryClassHistogram, src, params); !errors.Is(err, context.Canceled) {
+	if _, err := s.executeHistogram(ctx, QueryClassHistogram, src, source, params); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled execution: %v", err)
 	}
 
@@ -53,7 +55,7 @@ func TestHistogramAdmissionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.executeHistogram(context.Background(), QueryClassHistogram, src, params); !errors.Is(err, core.ErrSourceNotFound) {
+	if _, err := s.executeHistogram(context.Background(), QueryClassHistogram, src, source, params); !errors.Is(err, core.ErrSourceNotFound) {
 		t.Fatalf("preview query blocked the histogram beside it: %v", err)
 	}
 	queryTracker.RemoveQuery(previewID)
@@ -71,7 +73,7 @@ func TestHistogramAdmissionLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { queryTracker.RemoveQuery(queryID) })
-			_, err = s.executeHistogram(context.Background(), tc.class, src, params)
+			_, err = s.executeHistogram(context.Background(), tc.class, src, source, params)
 			if _, ok := errors.AsType[*QueryAdmissionError](err); !ok {
 				t.Fatalf("%s class did not bound itself: %v", tc.class, err)
 			}
@@ -80,7 +82,7 @@ func TestHistogramAdmissionLifecycle(t *testing.T) {
 
 	// A failed datasource lookup must release admission for the next attempt.
 	for range 2 {
-		_, err := s.executeHistogram(context.Background(), QueryClassHistogram, src, params)
+		_, err := s.executeHistogram(context.Background(), QueryClassHistogram, src, source, params)
 		if !errors.Is(err, core.ErrSourceNotFound) {
 			t.Fatalf("datasource failure did not release admission: %v", err)
 		}
