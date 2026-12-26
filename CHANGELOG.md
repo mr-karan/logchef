@@ -65,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The CLI's text output shows a list as `tags=["a",1]`, not in an internal
   notation. `logchef saved-queries … --show-sql` shows why a query cannot be
   translated in the server's words.
+- Clicking a value made only of digits in the Explorer sidebar filters on that
+  exact value. Before, `0123` became `123` and long IDs were rounded, so the
+  filter found the wrong logs or none.
 
 ## [2.9.0] - 2026-12-17
 
