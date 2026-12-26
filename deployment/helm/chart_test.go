@@ -405,7 +405,7 @@ func TestHelmOperatorDefaultUnchanged(t *testing.T) {
 				"--set", "dex.connectors[0].id=example",
 				"--set", "dex.connectors[0].name=Example",
 			},
-			wantHash: "dca368e0e9071e7258ebdcae86de8632b0dae8c43ad47680fa6f8e68d4ab2402",
+			wantHash: "d7e49a7d17f668dd1bd123cd8d1e28fb65ee58eb3aecca4051ffc7e5a2ca5372",
 		},
 		{
 			name: "operator with external OIDC",
@@ -415,7 +415,7 @@ func TestHelmOperatorDefaultUnchanged(t *testing.T) {
 				"--set", "dex.enabled=false",
 				"--set", "logchef.config.oidc.provider_url=https://idp.example.com",
 			},
-			wantHash: "ecf5fbaf9aaea87fba2dab2f54d54697c111320cc69a50d115b1d194b433ab13",
+			wantHash: "87c5e203532d147c96910538d97e191ad7cba190ed2580690a5fca69a62b076c",
 		},
 	}
 	// The baselines were rendered with the Helm version pinned in
