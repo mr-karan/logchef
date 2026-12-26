@@ -10,7 +10,7 @@ export function chartTicks(low: number, high: number, count: boolean): number[] 
   const power = 10 ** Math.floor(Math.log10(rough));
   const factor = [1, 2, 2.5, 5, 10].find(n => n * power >= rough && (!count || Number.isInteger(n * power))) ?? 10;
   const step = count ? Math.max(1, factor * power) : factor * power;
-  const first = Math.floor(low / step), last = Math.ceil((high || step) / step);
+  const first = Math.floor(low / step), last = Math.ceil((low || high ? high : step) / step);
   return Array.from({ length: last - first + 1 }, (_, i) => (first + i) * step);
 }
 

@@ -114,6 +114,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shortened counts in Explorer, in autocomplete and in the CLI histogram move to
   the next unit when they round up. 999,999 shows as `1.0M`, not `1000.0K`, and a
   billion shows as `1.0B`.
+- A dashboard chart with only negative values ends at zero. It used to leave an
+  empty band above it.
 
 ## [2.9.0] - 2026-12-17
 
