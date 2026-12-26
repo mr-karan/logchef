@@ -45,6 +45,8 @@ import { DASHBOARD_CLIENT_FEATURES } from "@/api/dashboards";
 import type { Dashboard, DashboardLockedPanel, DashboardPanel, DashboardPanels, DashboardQueryPanel } from "@/api/dashboards";
 import { epochMs } from "@/utils/timeWindow";
 import { frameCellText, reduceStat } from "@/utils/panelFrame";
+import { metaApi, type MetaResponse } from "@/api/meta";
+import { useMetaStore } from "@/stores/meta";
 import { usePreferencesStore } from "@/stores/preferences";
 import { emptyDashboardPanels, tabLayout } from "@/utils/dashboardPanels";
 
@@ -1518,6 +1520,79 @@ describe("panel time", () => {
     expect(requestFor(mocks.logsQuery, boundText)).toMatchObject({ start_time: "2026-10-01T00:00:00.000Z", end_time: "2026-10-02T00:00:00.000Z" });
     expect(requestFor(mocks.logsQuery, pinnedText)).toMatchObject({ start_time: "2026-11-06T00:00:00.000Z", end_time: "2026-11-12T10:15:00.000Z" });
     expect(store.getPanelState("bound").range).toMatchObject({ start: Date.parse("2026-10-01T00:00:00Z") });
+  });
+
+  describe("auto-refresh inside a cache bucket", () => {
+    const MINUTE = 60_000;
+    const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
+    const fills = { SNAPPED: 0, TODAY: 0, UNCACHED: undefined, FAILED: 0 } as Record<string, number | undefined>;
+
+    async function loadCached(...texts: string[]) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-12T10:01:00Z"));
+      vi.spyOn(metaApi, "getMeta").mockResolvedValue({
+        status: "success",
+        data: { version: "test", dashboard_cache: { enabled: true, default_ttl_seconds: 600, max_ttl_seconds: 3600 } } as MetaResponse,
+      });
+      await useMetaStore().loadMeta();
+      mocks.logsQuery.mockImplementation(async (_team, _source, body) => {
+        if (body.query_text === "FAILED") throw { error_type: "DatabaseError", message: "down" };
+        return { status: "success", data: { data: [{ n: 1 }], columns: [] }, cacheAgeSeconds: fills[body.query_text] };
+      });
+      const store = await load(...texts.map((text) => sql(text, { text, ...(text === "TODAY" ? { range: "today" } : {}) })));
+      mocks.logsQuery.mockClear();
+      return store;
+    }
+    const sent = () => mocks.logsQuery.mock.calls.map((call) => call[2].query_text);
+    async function tick(store: ReturnType<typeof useDashboardsStore>) {
+      mocks.logsQuery.mockClear();
+      expect(store.autoRefresh()).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve));
+      return sent();
+    }
+
+    it("requests only the panels whose result can have changed", async () => {
+      const store = await loadCached("SNAPPED", "TODAY", "UNCACHED", "FAILED");
+      const shown = store.getPanelState("SNAPPED");
+
+      advance(MINUTE);
+      expect(await tick(store)).toEqual(["TODAY", "UNCACHED", "FAILED"]);
+      expect(store.getPanelState("SNAPPED")).toEqual(shown);
+      expect(store.appliedRange).toEqual(shown.range);
+
+      advance(8 * MINUTE);
+      expect(await tick(store)).toContain("SNAPPED");
+      expect(store.getPanelState("SNAPPED").range?.end).toBe(Date.parse("2026-11-12T10:10:00Z"));
+    });
+
+    it("always runs a manual refresh and a changed range", async () => {
+      const store = await loadCached("SNAPPED");
+      await store.refreshAllPanels();
+      expect(sent()).toEqual(["SNAPPED"]);
+      store.setWindow({ kind: "relative", spec: "1h" });
+      expect(await tick(store)).toEqual(["SNAPPED"]);
+    });
+
+    it("runs a fixed range again once the server's cache entry has expired", async () => {
+      const store = await loadCached("SNAPPED");
+      store.setWindow(absolute("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z"));
+      fills.SNAPPED = 300;
+      await store.refreshAllPanels();
+      fills.SNAPPED = 0;
+      advance(4 * MINUTE);
+      expect(await tick(store)).toEqual([]);
+      advance(MINUTE);
+      expect(await tick(store)).toEqual(["SNAPPED"]);
+    });
+
+    it("runs a panel whose query or team changed in the draft", async () => {
+      const store = await loadCached("SNAPPED");
+      await store.enterEdit();
+      expect(await tick(store)).toEqual([]);
+      store.updateDraftPanel("SNAPPED", { team_id: 2 });
+      expect(await tick(store)).toEqual(["SNAPPED"]);
+      expect(mocks.logsQuery.mock.lastCall?.[0]).toBe(2);
+    });
   });
 
   it("reads a dashboard that stores the panel_time feature, so it runs and stays editable", async () => {

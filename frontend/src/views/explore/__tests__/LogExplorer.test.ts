@@ -10,6 +10,7 @@ import { logchefqlApi, type QueryResponse } from "@/api/logchefql";
 import { exploreApi } from "@/api/explore";
 import { savedViewsApi, type SavedView, type SavedViewList } from "@/api/savedViews";
 import { useAuthStore } from "@/stores/auth";
+import { useContextStore } from "@/stores/context";
 import { useExploreRuns } from "@/stores/exploreRuns";
 import { contextRouterGuard } from "@/router/contextGuard";
 import { i18n } from "@/i18n";
@@ -36,6 +37,7 @@ const source: Source = {
   is_connected: true,
   columns: [{ name: "timestamp", type: "DateTime64(3)" }, { name: "host", type: "Int64" }],
 };
+const otherSource: Source = { ...source, id: 4, name: "refund-logs" };
 const logs = {
   logs: [{ timestamp: "2026-11-22 11:09:23.182", host: 2 }, { timestamp: "2026-11-22 11:08:41.182", host: 1 }],
   columns: [{ name: "timestamp", type: "DateTime64(3)" }, { name: "host", type: "Int64" }],
@@ -59,8 +61,8 @@ describe("LogExplorer", () => {
   async function mountExplorer(location: Record<string, string>, views = noViews, result: QueryResponse = logs) {
     vi.spyOn(teamsApi, "getTeam").mockImplementation(id => ok({ ...team, id, created_by: "1" }));
     vi.spyOn(teamsApi, "listUserTeams").mockReturnValue(ok([team]) as never);
-    vi.spyOn(sourcesApi, "listTeamSources").mockReturnValue(ok([source]) as never);
-    vi.spyOn(sourcesApi, "getTeamSource").mockReturnValue(ok(source) as never);
+    vi.spyOn(sourcesApi, "listTeamSources").mockReturnValue(ok([source, otherSource]) as never);
+    vi.spyOn(sourcesApi, "getTeamSource").mockImplementation((_team, id) => ok(id === otherSource.id ? otherSource : source) as never);
     vi.spyOn(sourcesApi, "getFieldValues").mockImplementation(async (_team, _source, fieldName, fieldType) => ({
       status: "success",
       data: { field_name: fieldName, field_type: fieldType, is_low_cardinality: true, values: [{ value: "1", count: 4 }, { value: "2", count: 3 }], total_distinct: 2 },
@@ -221,5 +223,34 @@ describe("LogExplorer", () => {
     await vi.waitFor(() => expect(router.currentRoute.value.query.view).toBeUndefined());
     expect(router.currentRoute.value.query).toMatchObject({ q: "status=500 and host=2", t: "3d" });
     expect(query.mock.calls.length).toBe(runs);
+  });
+
+  describe("a running download", () => {
+    async function startDownload() {
+      const { host, router } = await mountExplorer({ q: "status=500", t: "7d" });
+      vi.spyOn(exploreApi, "createExportJob").mockReturnValue(ok({ id: "job-1", status: "running" }) as never);
+      const poll = vi.spyOn(exploreApi, "getExportJob").mockReturnValue(ok({ id: "job-1", status: "running" }) as never);
+      const cancel = vi.spyOn(exploreApi, "cancelExportJob").mockReturnValue(ok(null) as never);
+      host.querySelector<HTMLButtonElement>(`button[aria-label='Download results']`)?.click();
+      await vi.waitFor(() => expect(poll).toHaveBeenCalled());
+      return { poll, cancel, router };
+    }
+
+    it("is polled on the source it started on after the user switches source", async () => {
+      const { poll, cancel, router } = await startDownload();
+      await router.push({ path: "/logs/explore", query: { team: "1", source: "4" } });
+      await vi.waitFor(() => expect(useContextStore().sourceId).toBe(4));
+      const polls = poll.mock.calls.length;
+      await vi.waitFor(() => expect(poll.mock.calls.length).toBeGreaterThan(polls), { timeout: 3000 });
+      expect(poll).toHaveBeenLastCalledWith(3, "job-1", 1);
+      expect(cancel).not.toHaveBeenCalled();
+    });
+
+    it("is cancelled on the server when the explorer closes", async () => {
+      const { cancel } = await startDownload();
+      unmount?.();
+      unmount = undefined;
+      await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith(3, "job-1", 1), { timeout: 3000 });
+    });
   });
 });
