@@ -572,6 +572,9 @@ func TestIntegrationOptimizedStreamValues(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := encoder.Encode(map[string]string{"_time": formatAPITime(end.Add(-time.Minute)), "_msg": "log without the fields", "test_run": runID}); err != nil {
+		t.Fatal(err)
+	}
 	response, err := http.Post(strings.TrimRight(baseURL, "/")+"/insert/jsonline?_time_field=_time&_msg_field=_msg&_stream_fields=kubernetes.namespace", "application/stream+json", &body)
 	if err != nil {
 		t.Fatal(err)
@@ -591,12 +594,22 @@ func TestIntegrationOptimizedStreamValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if values.TotalDistinct != 121 || len(values.Values) != 3 || values.Values[0].Value != "z-hot" || values.Values[0].Count != 5 {
+	if values.TotalDistinct != 122 || len(values.Values) != 3 || values.Values[0].Value != "z-hot" || values.Values[0].Count != 5 {
 		t.Fatalf("cap lost real frequencies or distinct count: %+v", values)
 	}
 	hits, err := provider.GetFieldValues(context.Background(), source, datasource.FieldValuesRequest{FieldName: "hits", StartTime: start, EndTime: end, Limit: 3, QueryText: "*", Language: models.QueryLanguageLogsQL})
-	if err != nil || len(hits.Values) != 1 || hits.Values[0].Value != "real field" || hits.Values[0].Count != 125 {
+	wantHits := []datasource.FieldValueInfo{{Value: "real field", Count: 125}, {Value: "", Count: 1}}
+	if err != nil || !reflect.DeepEqual(hits.Values, wantHits) {
 		t.Fatalf("field alias collision: %+v, %v", hits, err)
+	}
+	plainSource := mustSource(t, models.VictoriaLogsConnectionInfo{BaseURL: baseURL, Scope: models.VictoriaLogsScope{Query: "test_run:=" + runID}})
+	plain, err := provider.GetFieldValues(context.Background(), plainSource, datasource.FieldValuesRequest{FieldName: "hits", StartTime: start, EndTime: end, Limit: 3, QueryText: "*", Language: models.QueryLanguageLogsQL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(plain.Values, func(a, b datasource.FieldValueInfo) int { return int(b.Count - a.Count) })
+	if !reflect.DeepEqual(plain.Values, wantHits) {
+		t.Fatalf("without the optimizer: %+v, want %+v", plain.Values, wantHits)
 	}
 	filter, err := json.Marshal(map[string][]string{"kubernetes.namespace": {"z-hot"}})
 	if err != nil {
@@ -1503,4 +1516,65 @@ func TestWindowLimiterLifecycle(t *testing.T) {
 		close(stop)
 		churn.Wait()
 	})
+}
+
+// VictoriaLogs leaves an empty field out of a grouped row, and returns it from
+// the field_values endpoint as an empty value.
+func TestFieldValuesCountLogsWithoutTheField(t *testing.T) {
+	end := time.Now().UTC()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/select/logsql/field_values" {
+			_, _ = io.WriteString(w, `{"values":[{"value":"","hits":9},{"value":"u1","hits":3}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"_logchef_hits":"9"}`+"\n"+`{"user_id":"u1","_logchef_hits":"3"}`+"\n")
+	}))
+	defer server.Close()
+	want := []datasource.FieldValueInfo{{Value: "", Count: 9}, {Value: "u1", Count: 3}}
+	for name, optimizer := range map[string]*models.VictoriaLogsOptimizer{"plain": nil, "optimized": {Enabled: true}} {
+		t.Run(name, func(t *testing.T) {
+			source := mustSource(t, models.VictoriaLogsConnectionInfo{BaseURL: server.URL, Optimizer: optimizer})
+			values, err := newTestProvider(server).GetFieldValues(t.Context(), source, datasource.FieldValuesRequest{FieldName: "user_id", StartTime: end.Add(-time.Hour), EndTime: end, Limit: 10, QueryText: "*", Language: models.QueryLanguageLogsQL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if values.TotalDistinct != 2 || !reflect.DeepEqual(values.Values, want) {
+				t.Fatalf("got %+v, want %+v", values, want)
+			}
+		})
+	}
+}
+
+// count_uniq ignores logs without the field, so past the cap they are counted apart.
+func TestFieldValuesPastTheCapCountTheEmptyValue(t *testing.T) {
+	end := time.Now().UTC()
+	missing := "0"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Error(err)
+			return
+		}
+		if strings.Contains(r.Form.Get("query"), `count_uniq("user_id")`) {
+			_, _ = io.WriteString(w, `{"total":"150","missing":"`+missing+`"}`+"\n")
+			return
+		}
+		for i := range 100 {
+			_, _ = fmt.Fprintf(w, `{"user_id":"u%d","_logchef_hits":"3"}`+"\n", i)
+		}
+	}))
+	defer server.Close()
+	source := mustSource(t, models.VictoriaLogsConnectionInfo{BaseURL: server.URL, Optimizer: &models.VictoriaLogsOptimizer{Enabled: true, SidebarValuesCap: 100}})
+	for _, tc := range []struct {
+		missing string
+		want    int64
+	}{{"0", 150}, {"2", 151}} {
+		missing = tc.missing
+		values, err := newTestProvider(server).GetFieldValues(t.Context(), source, datasource.FieldValuesRequest{FieldName: "user_id", StartTime: end.Add(-time.Hour), EndTime: end, Limit: 10, QueryText: "*", Language: models.QueryLanguageLogsQL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if values.TotalDistinct != tc.want {
+			t.Fatalf("%s logs without the field: %d distinct values, want %d", tc.missing, values.TotalDistinct, tc.want)
+		}
+	}
 }
