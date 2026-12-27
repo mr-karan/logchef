@@ -671,6 +671,7 @@
   "explore.viewIncludeColumns": "Columns and widths",
   "explore.viewIncludeSort": "Sort",
   "explore.viewIncludeDisplayMode": "Display mode",
+  "explore.viewIncludeGroupBy": "Histogram grouping",
   "explore.viewIncludeFilter": "Filter",
   "explore.viewIncludeTimeRange": "Time range",
   "explore.viewDefault": "Default",

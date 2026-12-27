@@ -78,13 +78,13 @@ const name = ref('')
 const description = ref('')
 const scope = ref<SavedViewScope>('personal')
 // Filter and time range start unchecked: most layouts apply to any query.
-const include = ref({ columns: true, sort: true, displayMode: true, filter: false, timeRange: false })
+const include = ref({ columns: true, sort: true, displayMode: true, groupBy: true, filter: false, timeRange: false })
 
 function openSave() {
   name.value = ''
   description.value = ''
   scope.value = 'personal'
-  include.value = { columns: true, sort: true, displayMode: true, filter: false, timeRange: false }
+  include.value = { columns: true, sort: true, displayMode: true, groupBy: true, filter: false, timeRange: false }
   saveOpen.value = true
 }
 
@@ -96,7 +96,7 @@ async function save() {
       name: name.value.trim(),
       description: description.value.trim(),
       scope: scope.value,
-      definition: store.newDefinition(include.value, { displayMode: props.displayMode, filter: shownFilter.value, timeRange: shownTimeRange.value }),
+      definition: store.newDefinition(include.value, { displayMode: props.displayMode, groupBy: runs.groupBy, filter: shownFilter.value, timeRange: shownTimeRange.value }),
     })
     if (!created) return
     saveOpen.value = false
@@ -206,6 +206,10 @@ const groupLabel: Record<SavedViewScope, string> = {
           <label class="flex items-center gap-2 text-sm">
             <Checkbox :model-value="include.displayMode" @update:model-value="value => (include.displayMode = value === true)" />
             {{ t('explore.viewIncludeDisplayMode') }}
+          </label>
+          <label v-if="runs.groupBy !== null" class="flex items-center gap-2 text-sm">
+            <Checkbox :model-value="include.groupBy" data-testid="view-include-group-by" @update:model-value="value => (include.groupBy = value === true)" />
+            {{ t('explore.viewIncludeGroupBy') }}
           </label>
           <label class="flex items-center gap-2 text-sm" :class="{ 'opacity-50': shownFilter === null }">
             <Checkbox :model-value="include.filter && shownFilter !== null" :disabled="shownFilter === null" data-testid="view-include-filter" @update:model-value="value => (include.filter = value === true)" />

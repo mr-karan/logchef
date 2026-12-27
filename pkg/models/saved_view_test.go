@@ -14,6 +14,7 @@ func TestParseSavedViewDefinitionAcceptsTheRFCExample(t *testing.T) {
   "columns": [{ "name": "timestamp", "width": 190 }, { "name": "level" }, { "name": "msg", "width": 640 }],
   "sort": [{ "column": "timestamp", "desc": true }],
   "display_mode": "table",
+  "group_by": "level",
   "filter": "level = \"error\"",
   "time_range": "1h"
 }`
@@ -23,12 +24,13 @@ func TestParseSavedViewDefinitionAcceptsTheRFCExample(t *testing.T) {
 	}
 	w190, w640 := 190, 640
 	mode := DisplayModeTable
-	filter, tr := `level = "error"`, "1h"
+	groupBy, filter, tr := "level", `level = "error"`, "1h"
 	want := SavedViewDefinition{
 		Version:     1,
 		Columns:     []SavedViewColumn{{Name: "timestamp", Width: &w190}, {Name: "level"}, {Name: "msg", Width: &w640}},
 		Sort:        []SavedViewSort{{Column: "timestamp", Desc: true}},
 		DisplayMode: &mode,
+		GroupBy:     &groupBy,
 		Filter:      &filter,
 		TimeRange:   &tr,
 	}
@@ -94,6 +96,11 @@ func TestParseSavedViewDefinitionRules(t *testing.T) {
 		{"display_mode compact", `{"version":1,"display_mode":"compact"}`, true},
 		{"display_mode json", `{"version":1,"display_mode":"json"}`, true},
 		{"display_mode other", `{"version":1,"display_mode":"grid"}`, false},
+
+		{"group_by empty, no grouping", `{"version":1,"group_by":""}`, true},
+		{"group_by 512 bytes", `{"version":1,"group_by":` + quoted(strings.Repeat("a", 512)) + `}`, true},
+		{"group_by 513 bytes", `{"version":1,"group_by":` + quoted(strings.Repeat("a", 513)) + `}`, false},
+		{"group_by not a string", `{"version":1,"group_by":["level"]}`, false},
 
 		{"filter 8192 bytes", `{"version":1,"filter":` + quoted(strings.Repeat("a", 8192)) + `}`, true},
 		{"filter 8193 bytes", `{"version":1,"filter":` + quoted(strings.Repeat("a", 8193)) + `}`, false},

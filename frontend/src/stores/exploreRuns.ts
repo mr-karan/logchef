@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, markRaw, ref, shallowReactive, shallowRef } from "vue";
+import { computed, markRaw, ref, shallowReactive, shallowRef, watch } from "vue";
 import { exploreApi, type AggregationInfo, type ColumnInfo, type QueryStats, type QueryWarning } from "@/api/explore";
 import { logchefqlApi, type FilterCondition, type TemplateVariable } from "@/api/logchefql";
 import { asClickHouseConnection, getLokiSelector, getVictoriaLogsOptimizer, type Source } from "@/api/sources";
@@ -120,8 +120,8 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
   const here = shallowRef<Here>({ opened: null, current: null, shown: null });
   let lastId = 0;
   const isHistogramVisible = ref(true);
-  // The run the histogram was last fetched for. A run that shows while the chart is hidden is fetched when it opens.
-  let charted: Execution | null = null;
+  // The run and grouping the histogram was last fetched for. What changes while the chart is hidden is fetched when it opens.
+  let charted: { execution: Execution; groupBy: string } | null = null;
 
   const current = computed(() => here.value.current);
   const shown = computed(() => here.value.shown);
@@ -136,7 +136,6 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
     here.value.current?.search?.stop();
     here.value.shown?.search?.stop();
     histogram.clearHistogramData();
-    histogram.setGroupByField(null);
     here.value = { opened, current: null, shown: null };
   }
 
@@ -308,15 +307,14 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
     here.value.shown?.search?.stop();
     here.value = { ...here.value, shown: execution };
     histogram.clearHistogramData();
-    if (execution.search) histogram.setGroupByField(null);
-    else fetchHistogram(execution);
+    if (!execution.search) fetchHistogram(execution);
     // Variables have no setter that saves them, so a run that shows results saves the draft.
     explore.persistDraft();
     execution.onShown?.(execution);
   }
 
   function fetchHistogram(execution: Execution) {
-    charted = isHistogramVisible.value ? execution : null;
+    charted = isHistogramVisible.value ? { execution, groupBy: histogram.groupByField } : null;
     if (!charted || !histogramEligible(execution.source, execution.query.mode, !!execution.results?.aggregation)) return histogram.clearHistogramData();
     void histogram.fetchHistogramData({
       teamId: execution.teamId,
@@ -331,13 +329,23 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
 
   function setHistogramVisible(visible: boolean) {
     isHistogramVisible.value = visible;
-    if (visible && shown.value && !shown.value.search && charted !== shown.value) fetchHistogram(shown.value);
+    refreshHistogram();
   }
 
-  function setGroupByField(field: string | null) {
-    histogram.setGroupByField(field);
-    if (shown.value && !shown.value.search) fetchHistogram(shown.value);
+  // Fetches the shown run's histogram again unless the chart already holds it with this grouping.
+  function refreshHistogram() {
+    const execution = shown.value;
+    if (!isHistogramVisible.value || !execution || execution.search) return;
+    if (charted?.execution === execution && charted.groupBy === histogram.groupByField) return;
+    fetchHistogram(execution);
   }
+
+  // A pick in the chart, a view and a reset can each change the grouping. It
+  // runs after the change settles, when a location that opened has no shown run.
+  watch(() => histogram.groupByField, refreshHistogram);
+
+  // A windowed search counts without a grouping.
+  const groupBy = computed(() => ((shown.value ?? current.value)?.search ? null : histogram.groupByField));
 
   return {
     current,
@@ -355,6 +363,6 @@ export const useExploreRuns = defineStore("exploreRuns", () => {
     stop,
     page,
     setHistogramVisible,
-    setGroupByField,
+    groupBy,
   };
 });

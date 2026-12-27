@@ -3,7 +3,6 @@ import { useI18n } from "vue-i18n";
 
 import { computed } from 'vue'
 import { useExploreStore } from '@/stores/explore'
-import { useExploreHistogramStore } from '@/stores/exploreHistogram'
 import { useExploreRuns } from '@/stores/exploreRuns'
 import LogHistogram from '@/components/visualizations/LogHistogram.vue'
 import { cn } from '@/lib/utils'
@@ -20,13 +19,12 @@ const emit = defineEmits<{
 }>()
 
 const exploreStore = useExploreStore()
-const histogram = useExploreHistogramStore()
 const runs = useExploreRuns()
 const windowed = computed(() => runs.shown?.search)
 
 // Reactive computed properties
 const isExecutingQuery = computed(() => runs.isRunning)
-const groupByField = computed(() => histogram.groupByField === '__none__' ? undefined : histogram.groupByField)
+const groupByField = computed(() => runs.groupBy || undefined)
 const sourceId = computed(() => exploreStore.sourceId)
 const isHistogramEligible = computed(() => runs.isHistogramEligible)
 
