@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer than 2 seconds runs in slots of its own, as many as
   `[alerts] max_concurrent_evaluations`, so a replica can run up to twice that
   many evaluations at once while rules are slow.
+- A ClickHouse live tail whose filter matches nothing no longer rereads its
+  whole session on every poll. While a tail is idle, a row that arrives much
+  later than usual can take a few more polls to appear: up to 4 seconds more for
+  a row 30 seconds late, up to 32 seconds for one 2 minutes late.
 - The server starts without waiting for VictoriaLogs and Loki sources. Before,
   each source that did not answer delayed the UI, API, alerts and health
   endpoint by 5 seconds. A source shows as disconnected until its first health
@@ -21,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Explorer histogram no longer draws a thin bar for a group that has no logs
+  in a time bucket.
 - A restart no longer cuts off a notification that is being sent. The server
   gives it up to 3 seconds to finish. Before, the receiver could get the same
   alert twice.
