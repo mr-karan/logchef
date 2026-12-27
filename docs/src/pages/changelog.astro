@@ -829,11 +829,50 @@ const unreleasedShots = [
       <p>What's new in Logchef.</p>
     </header>
 
+    <article class="version" id="v2.11.0">
+      <div class="version-header">
+        <a class="version-tag" href="#v2.11.0">v2.11.0</a>
+        <span class="version-date">Dec 27, 2026</span>
+        <span class="version-badge">Latest</span>
+        <a href="https://github.com/mr-karan/logchef/releases/tag/v2.11.0" class="version-link" target="_blank" rel="noopener">Release notes &rarr;</a>
+      </div>
+
+      <p class="release-intro">
+        This release has no database migration, so you can go back to v2.10.0 on the same metadata database. Explorer histograms now start grouped by severity, which makes the histogram query heavier, and a server can evaluate up to twice as many alert rules at once while some are slow. The <a href="https://github.com/mr-karan/logchef/releases/tag/v2.11.0">release notes</a> say what to check before you upgrade.
+      </p>
+
+      <div class="change-section">
+        <div class="change-type added">Added</div>
+        <ul class="change-list">
+          <li>The Explorer remembers the histogram's <strong>Group By</strong> field for each source. Saved views and share links can hold it too.</li>
+        </ul>
+      </div>
+
+      <div class="change-section">
+        <div class="change-type changed">Changed</div>
+        <ul class="change-list">
+          <li>The histogram groups by the source's severity field until you pick something else, on ClickHouse and VictoriaLogs.</li>
+          <li>Alert rules that take longer than 2 seconds no longer delay the others.</li>
+          <li>The server starts without waiting for VictoriaLogs and Loki sources.</li>
+          <li>An idle ClickHouse live tail reads much less.</li>
+        </ul>
+      </div>
+
+      <div class="change-section">
+        <div class="change-type fixed">Fixed</div>
+        <ul class="change-list">
+          <li>A live tail of a burst shows no row twice, and a Grafana Loki live tail uses a bounded amount of memory.</li>
+          <li>A restart gives a notification that is being sent up to 3 seconds to finish, and repeats an alert evaluation that it cut off.</li>
+          <li>The histogram draws no thin bar for a group that has no logs in a time bucket.</li>
+          <li>The Silences, Destinations and Reports pages show an error with a Retry button when their list fails to load.</li>
+        </ul>
+      </div>
+    </article>
+
     <article class="version" id="v2.10.0">
       <div class="version-header">
         <a class="version-tag" href="#v2.10.0">v2.10.0</a>
         <span class="version-date">Dec 26, 2026</span>
-        <span class="version-badge">Latest</span>
         <a href="https://github.com/mr-karan/logchef/releases/tag/v2.10.0" class="version-link" target="_blank" rel="noopener">Release notes &rarr;</a>
       </div>
 
