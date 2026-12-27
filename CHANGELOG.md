@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-26
+
+### Check before you upgrade
+
+- **No database migration.** The metadata database stays at version 62 (SQLite)
+  or 36 (Postgres), so you can go back to 2.9.0 on the same database.
+- **Look for alert rules with a threshold of 0 that nobody meant to set.** Saving
+  a rule with an empty threshold used to store 0. The upgrade does not change
+  stored rules. In the web UI, look for a 0 in the **Condition** column of
+  **Alert Rules**, or run this on the metadata database:
+  `SELECT id, name, threshold_operator FROM alerts WHERE threshold_value = 0`.
+  The API still stores 0 when `threshold_value` is missing.
+- **A restart can send an alert twice.** If Logchef stops while it sends an alert
+  to a webhook, it sends that alert again after about 30 seconds. Both copies
+  have the same `Logchef-Delivery-Id` header, so a receiver can drop the second.
+  Earlier versions do this too.
+- **Scripts that rename teams:** `PUT /api/v1/teams/{id}` without `description`
+  now keeps the description. Send an empty `description` to clear it.
+- **Scripts that read the audit log:** a LogchefQL query with a syntax error no
+  longer writes a `query.run` event.
+- **Scripts that use the CLI**, when you move to CLI 0.7.0:
+  - `logchef find` stops with exit code 2 when it cannot read `--since`. It used
+    to search a different window.
+  - A command whose reader stops early, such as `logchef query … | head -1`,
+    exits with 141.
+  - When names differ only in case, the CLI takes the exact spelling. If none
+    matches exactly, output version 1 warns and takes the first match, and output
+    version 2 stops with exit code 6.
+  - The SQL that `logchef query --dry-run` prints for ClickHouse ends with a
+    `LIMIT`.
+
 ### Changed
 
 - Dashboard auto-refresh pauses while the browser tab is hidden and refreshes
@@ -22,20 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a download no longer makes it fail.
 - The web UI serves its Geist font itself and no longer contacts Google Fonts.
   Pages now load without delay on networks that block Google.
-- The CLI waits 6 hours before it retries a failed update check. On networks
-  that block GitHub, commands no longer pause for up to 1.5 seconds each time.
-- `logchef find` searches a source that several teams share once, not once per
-  team, and fetches samples only for the columns that matched.
-- `logchef find` searches 3 sources at once by default, not 4, to stay within the
-  server's default query limit per user. It names the samples it could not fetch.
 - A VictoriaLogs or Loki source that stays down logs one warning when it fails
   and one line when it recovers, not a warning every 30 seconds. Repeated
   failures are logged at debug level.
-- `logchef query --dry-run` no longer runs the query. It asks the server only to
-  translate the LogchefQL. ClickHouse SQL now ends with the `LIMIT` from
-  `--limit`.
-- The CLI accepts gzip responses, so query results and `sql --stream` rows use
-  less bandwidth. CSV export downloads and live tail stay uncompressed.
 - Pressing Run in the Explorer sends one request for a LogchefQL query, not a
   syntax check and then the query. Failed LogchefQL queries show their error
   without the "LogchefQL query error:" prefix.
@@ -47,24 +67,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The CLI's prompts for a team, source or collection could use a different one
-  whose name is the start of the name you picked: picking `api-prod` could query
-  `api`. They now use the entry you pick.
-- When two teams, sources or saved queries have names that differ only in case,
-  the CLI picks the one spelled exactly as you typed it. If none is, output
-  version 1 still uses the first match, and now prints a warning that names it.
-- `logchef find --since 30s` and `--since 1y` searched the last 24 minutes of
-  ClickHouse sources. `find` now searches the window you give, in seconds up to
-  years, and stops with an error when it cannot read the value.
-- The `teams`, `sources`, `collections`, `saved-queries`, `history` and
-  `config list` tables no longer crash on long names or descriptions with
-  non-English letters. Shortened text now ends in `…`.
-- CLI commands piped into a reader that stops early, such as
-  `logchef query … | head -1`, end quietly instead of with a panic message.
-  The exit status is 141, as for other command-line tools.
-- The CLI's text output shows a list as `tags=["a",1]`, not in an internal
-  notation. `logchef saved-queries … --show-sql` shows why a query cannot be
-  translated in the server's words.
 - Clicking a value made only of digits in the Explorer sidebar filters on that
   exact value. Before, `0123` became `123` and long IDs were rounded, so the
   filter found the wrong logs or none.
@@ -76,8 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A link with a time range past the year 9999 opens with the default range
   instead of `NaN` dates and an "Invalid time value" error.
 - Saving an alert with an empty threshold no longer stores 0. The form asks for
-  a value, and a typed 0 still works. Check rules with a threshold of 0 that you
-  did not set.
+  a value, and a typed 0 still works.
 - The Sources, Teams, People, Service Tokens, Dashboards and Alerts pages show an
   error with a Retry button when their list fails to load. They used to say that
   nothing exists yet.
@@ -128,6 +129,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TO VOLUME` rules, which move data, and no longer include table settings.
 - A chat or webhook notification keeps all five tries when the server stops just
   before it is sent. It could lose one without sending anything.
+
+### CLI 0.7.0
+
+The CLI has its own release and works with older servers.
+
+- The CLI waits 6 hours before it retries a failed update check. On networks
+  that block GitHub, commands no longer pause for up to 1.5 seconds each time.
+- `logchef find` searches a source that several teams share once, not once per
+  team, and fetches samples only for the columns that matched.
+- `logchef find` searches 3 sources at once by default, not 4, to stay within the
+  server's default query limit per user. It names the samples it could not fetch.
+- `logchef query --dry-run` no longer runs the query. It asks the server only to
+  translate the LogchefQL. ClickHouse SQL now ends with the `LIMIT` from
+  `--limit`.
+- The CLI accepts gzip responses, so query results and `sql --stream` rows use
+  less bandwidth. CSV export downloads and live tail stay uncompressed.
+- The CLI's prompts for a team, source or collection could use a different one
+  whose name is the start of the name you picked: picking `api-prod` could query
+  `api`. They now use the entry you pick.
+- When two teams, sources or saved queries have names that differ only in case,
+  the CLI picks the one spelled exactly as you typed it. If none is, output
+  version 1 still uses the first match, and now prints a warning that names it.
+- `logchef find --since 30s` and `--since 1y` searched the last 24 minutes of
+  ClickHouse sources. `find` now searches the window you give, in seconds up to
+  years, and stops with an error when it cannot read the value.
+- The `teams`, `sources`, `collections`, `saved-queries`, `history` and
+  `config list` tables no longer crash on long names or descriptions with
+  non-English letters. Shortened text now ends in `…`.
+- CLI commands piped into a reader that stops early, such as
+  `logchef query … | head -1`, end quietly instead of with a panic message.
+  The exit status is 141, as for other command-line tools.
+- The CLI's text output shows a list as `tags=["a",1]`, not in an internal
+  notation. `logchef saved-queries … --show-sql` shows why a query cannot be
+  translated in the server's words.
 
 ## [2.9.0] - 2026-12-17
 
@@ -3108,7 +3143,8 @@ Initial public release.
 - Embedded web UI
 - Prometheus metrics endpoint
 
-[Unreleased]: https://github.com/mr-karan/logchef/compare/v2.9.0...HEAD
+[Unreleased]: https://github.com/mr-karan/logchef/compare/v2.10.0...HEAD
+[2.10.0]: https://github.com/mr-karan/logchef/compare/v2.9.0...v2.10.0
 [2.9.0]: https://github.com/mr-karan/logchef/compare/v2.8.3...v2.9.0
 [2.8.3]: https://github.com/mr-karan/logchef/compare/v2.8.2...v2.8.3
 [2.8.2]: https://github.com/mr-karan/logchef/compare/v2.8.1...v2.8.2
