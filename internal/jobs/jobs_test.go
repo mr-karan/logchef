@@ -606,6 +606,48 @@ func TestRunThatOutranItsSlotStartsOver(t *testing.T) {
 	}
 }
 
+// A run that called KeepSlot in time is not cancelled when it outlasts
+// SlowAfter with the slow lane full. A call that comes too late returns an
+// error, and the tick starts over whatever error the handler returns.
+func TestKeepSlot(t *testing.T) {
+	for _, early := range []bool{true, false} {
+		t.Run(fmt.Sprintf("early=%t", early), func(t *testing.T) {
+			db, _ := openSQLite(t)
+			upsert(t, db, Spec{Kind: "keep", Key: "a", Schedule: Every(time.Hour), Misfire: RunOnce, Enabled: true})
+			const slowAfter = 20 * time.Millisecond
+			r := newRunner(db)
+			r.Register(KindSpec{Kind: "keep", Timeout: time.Minute, Concurrency: 1, SlowAfter: slowAfter, Handler: func(ctx context.Context, _ Job) error {
+				if !early {
+					<-ctx.Done()
+					if KeepSlot(ctx) == nil {
+						t.Error("KeepSlot after the cancel returned no error")
+					}
+					return errors.New("a driver's own error")
+				}
+				if err := KeepSlot(ctx); err != nil {
+					return err
+				}
+				select {
+				case <-ctx.Done():
+				case <-time.After(10 * slowAfter):
+				}
+				return ctx.Err()
+			}})
+			r.kinds[0].begin(&activeRun{slow: true, started: time.Now()})
+			r.Start(context.Background())
+			defer stop(t, r)
+			waitFor(t, func() bool { return leaseCleared(t, db, "keep", "a") })
+			want := "ok"
+			if !early {
+				want = "lost"
+			}
+			if got := getJob(t, db, "keep", "a").LastStatus; got != want {
+				t.Errorf("status = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // Quick runs add no claim of the slow lane: only polls look for slow jobs
 // when none are known to be due.
 func TestQuickRunsDoNotClaimTheSlowLane(t *testing.T) {

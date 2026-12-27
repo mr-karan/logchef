@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An alert evaluation that a restart cuts off while it saves its result runs again
+  after the restart. Before, that evaluation was skipped.
 - The Explorer histogram no longer draws a thin bar for a group that has no logs
   in a time bucket.
 - A restart no longer cuts off a notification that is being sent. The server

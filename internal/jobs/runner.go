@@ -75,7 +75,24 @@ func Hold(ctx context.Context, tx store.JobStore, job Job) error {
 // the runner stops. A handler that gives up because the runner stopped
 // returns its context's error, possibly wrapped, and the runner hands the
 // tick to another process. Any other error is recorded as a failed run.
+//
+// In a kind with SlowAfter, the runner may also cancel the context to start
+// the tick over, until the handler calls KeepSlot.
 type HandlerFunc func(ctx context.Context, job Job) error
+
+type keepSlotKey struct{}
+
+// KeepSlot tells the runner that the rest of the run is short and must not be
+// started over. A handler of a kind with SlowAfter calls it before its first
+// write. An error means that the tick already starts over: the handler
+// returns it and writes nothing. After nil, only the kind's Timeout or the
+// end of the runner cancels the run. Outside a runner it does nothing.
+func KeepSlot(ctx context.Context) error {
+	if keep, ok := ctx.Value(keepSlotKey{}).(func() error); ok {
+		return keep()
+	}
+	return nil
+}
 
 // KindSpec is registered once per process, at startup.
 type KindSpec struct {
@@ -85,9 +102,9 @@ type KindSpec struct {
 	Concurrency int           // runs of this kind at once, per process
 	// SlowAfter keeps slow runs from holding up the others. A run that takes
 	// longer moves to a second set of Concurrency slots; when that set is
-	// full, its context is cancelled and the same tick starts over there. A
-	// job whose last run took that long starts there at once. Zero gives the
-	// kind one set of slots.
+	// full, its context is cancelled and the same tick starts over there,
+	// unless the handler has called KeepSlot. A job whose last run took that
+	// long starts there at once. Zero gives the kind one set of slots.
 	SlowAfter time.Duration
 }
 
@@ -205,7 +222,11 @@ type kindRunner struct {
 type activeRun struct {
 	started time.Time
 	cancel  context.CancelCauseFunc
-	slow    bool // guarded by kindRunner.mu
+
+	// Guarded by kindRunner.mu.
+	slow   bool
+	kept   bool // the handler called KeepSlot in time
+	outran bool // cancelled with errOutranSlot
 }
 
 // errOutranSlot cancels a run that reached SlowAfter with no slow slot free.
@@ -242,7 +263,19 @@ func (k *kindRunner) end(run *activeRun) {
 	delete(k.active, run)
 }
 
-// clearSlow takes the runs that reached SlowAfter out of the quick lane.
+// keep is KeepSlot for one run.
+func (k *kindRunner) keep(run *activeRun) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if run.outran {
+		return errOutranSlot
+	}
+	run.kept = true
+	return nil
+}
+
+// clearSlow takes the runs that reached SlowAfter out of the quick lane. A
+// run that called KeepSlot stays there when the slow lane is full.
 func (k *kindRunner) clearSlow() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -250,9 +283,11 @@ func (k *kindRunner) clearSlow() {
 		if run.slow || time.Since(run.started) < k.spec.SlowAfter {
 			continue
 		}
-		if k.freeLocked(true) > 0 {
+		switch {
+		case k.freeLocked(true) > 0:
 			run.slow = true
-		} else {
+		case !run.kept:
+			run.outran = true
 			run.cancel(errOutranSlot)
 			k.slowDue = true
 		}
@@ -516,13 +551,16 @@ func (r *Runner) run(runCtx context.Context, k *kindRunner, row *models.Schedule
 	}
 
 	started := time.Now()
-	stopped, err := call(runCtx, k.spec, job)
+	keep := func() error { return k.keep(active) }
+	stopped, err := call(context.WithValue(runCtx, keepSlotKey{}, keep), k.spec, job)
 	metrics.ObserveJobRunDuration(kind, time.Since(started))
 	switch {
 	case errors.Is(err, ErrGone):
 		r.deleteGone(runCtx, log, job)
-	case stopped && errors.Is(context.Cause(runCtx), errOutranSlot):
-		log.Info("job outran its slot; its tick starts over among the slow jobs", "slow_after", k.spec.SlowAfter)
+	case err != nil && errors.Is(context.Cause(runCtx), errOutranSlot):
+		// Any error counts: a driver may report an interrupted statement with
+		// an error of its own.
+		log.Info("job outran its slot; its tick starts over among the slow jobs", "slow_after", k.spec.SlowAfter, "error", err)
 		// The tick stays due. The recorded finish is what makes the next claim
 		// see a slow job.
 		result.NextRunAt, result.Status, result.Error = row.NextRunAt, "lost", errOutranSlot.Error()
