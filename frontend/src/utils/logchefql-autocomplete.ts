@@ -8,6 +8,7 @@
  * Pipe: fields to select, or an aggregation such as `count() by service`
  */
 
+import { scaleCount } from "@/utils/format"
 import { aggregationOutline, pipeTail } from "@/utils/logchefql/aggregation"
 
 // --- Types ---
@@ -47,9 +48,9 @@ export function isNumericFieldType(type: string): boolean {
 // --- Formatting ---
 
 export function formatCountShort(count: number): string {
-  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`
-  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}K`
-  return count.toString()
+  if (count < 1000) return count.toString()
+  const { value, unit } = scaleCount(count)
+  return `${value.toFixed(1)}${unit}`
 }
 
 export function formatFieldDetail(type: string, totalDistinct: number | null): string {

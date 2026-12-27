@@ -10,6 +10,7 @@ import (
 
 	"github.com/mr-karan/logchef/internal/audit"
 	"github.com/mr-karan/logchef/internal/clickhouse"
+	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/metrics"
 	"github.com/mr-karan/logchef/pkg/models"
@@ -142,6 +143,12 @@ func (s *Server) endQueryRun(c fiber.Ctx, run *queryRun, chainErr error, panicke
 		return
 	}
 	queryErr, _ := c.Locals(queryErrorKey{}).(error)
+	// LogchefQL text that does not parse ran no query, so it records nothing.
+	if reqErr, ok := errors.AsType[*core.QueryRequestError](queryErr); ok && reqErr.LogchefQLSyntax {
+		run.finished = true
+		s.queryRunFinished()
+		return
+	}
 	s.finishQueryRun(run, queryOutcome{err: queryErr, status: responseStatus(c, chainErr)})
 }
 

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { addSelectField, appendCondition, buildCondition, containsTerm, fieldPath, filterChoices, filteredColumns, isLongValue, removeColumnConditions } from './filters'
+import { addSelectField, appendCondition, buildCondition, buildStoredValueCondition, containsTerm, fieldPath, filterChoices, filteredColumns, isLongValue, removeColumnConditions } from './filters'
 
 describe('buildCondition', () => {
   it('escapes backslashes before quotes so an escaped JSON line survives', () => {
@@ -35,6 +35,20 @@ describe('contains filters', () => {
     expect(containsTerm(line, '  batch 42 ')).toBe('batch 42')
     expect(containsTerm(line)).toBe('processed batch 42 for account placeholder after retrying')
     expect(containsTerm('first line\nsecond line')).toBe('first line')
+  })
+})
+
+describe('buildStoredValueCondition', () => {
+  it.each([
+    ['Int64', 'id=0123'],
+    ['LowCardinality(Nullable(UInt64))', 'id=0123'],
+    ['String', 'id="0123"'],
+    ['UInt128', 'id="0123"'],
+    ['Decimal(38, 0)', 'id="0123"'],
+    ['Float64', 'id="0123"'],
+    [undefined, 'id="0123"'],
+  ])('keeps the digits for %s', (type, condition) => {
+    expect(buildStoredValueCondition('id', '=', '0123', type)).toBe(condition)
   })
 })
 

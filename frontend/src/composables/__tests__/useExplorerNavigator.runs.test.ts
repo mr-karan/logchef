@@ -516,30 +516,6 @@ describe("Explorer history navigation", () => {
     await running;
   });
 
-  it("holds the editor while a Run validates, and runs only the text it validated", async () => {
-    const { router, store, query, nav, isRunning } = await mountExplorer();
-    await settle();
-    await expectOneRun(query, () => router.push({ path: "/logs/explore", query: evidenceA }));
-    const validation = deferred();
-    vi.mocked(logchefqlApi.validate).mockImplementation(async () => {
-      await validation.done;
-      return ok({ valid: true }) as never;
-    });
-    store.setLogchefqlCode('validated="yes"');
-
-    await expectOneRun(query, async () => {
-      nav.run();
-      await vi.waitFor(() => expect(logchefqlApi.validate).toHaveBeenCalled());
-      expect(isRunning()).toBe(true);
-      // A field click edits the query without the editor.
-      store.setLogchefqlCode('validated="yes" and');
-      validation.release();
-    });
-    expect(query.mock.lastCall?.[2]).toMatchObject({ query: 'validated="yes"' });
-    expect(router.currentRoute.value.query.q).toBe('validated="yes"');
-    expect(store.logchefqlCode).toBe('validated="yes" and');
-  });
-
   it.each([
     ["New query", ({ nav }: Mounted) => nav.newQuery()],
     ["a window change", ({ nav }: Mounted) => nav.setWindow({ kind: "relative", spec: "1h" })],
@@ -549,11 +525,9 @@ describe("Explorer history navigation", () => {
     const { router, store, query, nav, banner } = explorer;
     await settle();
     await expectOneRun(query, () => router.push({ path: "/logs/explore", query: evidenceA }));
-    vi.mocked(logchefqlApi.validate).mockReturnValue(
-      ok({ valid: false, error: { code: "PARSE_ERROR", message: "Missing boolean operator" } }) as never,
-    );
+    query.mockRejectedValueOnce({ status: "error", message: "Missing boolean operator", error_type: "ValidationError" });
     store.setLogchefqlCode('level="error" service="x"');
-    await expectNoRun(query, async () => nav.run());
+    await expectOneRun(query, async () => nav.run());
     expect(banner()).toBe("Missing boolean operator");
 
     await expectOneRun(query, async () => next(explorer));

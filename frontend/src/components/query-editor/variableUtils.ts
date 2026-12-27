@@ -27,7 +27,7 @@ export function getPlaceholderForType(type: string): string {
 }
 
 export function formatVariableValue(variable: VariableState): string {
-  if (!variable.value) return ''
+  if (!hasVariableValue(variable)) return ''
 
   // Handle array values (multi-select)
   if (Array.isArray(variable.value)) {

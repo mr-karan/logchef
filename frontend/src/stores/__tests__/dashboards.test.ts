@@ -45,6 +45,8 @@ import { DASHBOARD_CLIENT_FEATURES } from "@/api/dashboards";
 import type { Dashboard, DashboardLockedPanel, DashboardPanel, DashboardPanels, DashboardQueryPanel } from "@/api/dashboards";
 import { epochMs } from "@/utils/timeWindow";
 import { frameCellText, reduceStat } from "@/utils/panelFrame";
+import { metaApi, type MetaResponse } from "@/api/meta";
+import { useMetaStore } from "@/stores/meta";
 import { usePreferencesStore } from "@/stores/preferences";
 import { emptyDashboardPanels, tabLayout } from "@/utils/dashboardPanels";
 
@@ -1460,6 +1462,74 @@ describe("dashboards store — tabs", () => {
     await vi.waitFor(() => expect(store.getPanelState("a1").status).toBe("empty"));
   });
 
+  describe("an edit while a refresh is running", () => {
+    /** Loads the dashboard, enters edit and refreshes with every request held. */
+    async function refreshing(today: number) {
+      const store = await loadEditableDashboard(tabbed(today));
+      await store.enterEdit();
+      await vi.waitFor(() => expect(store.getPanelState("a1").status).toBe("empty"));
+      vi.clearAllMocks();
+      const answer = new Map<string, () => void>();
+      mocks.logsQuery.mockImplementation((_team: number, _source: number, body: { query_text: string }) =>
+        new Promise((resolve) => answer.set(body.query_text, () => resolve({
+          status: "success", data: { data: [{ q: body.query_text }], columns: [{ name: "q", type: "String" }] },
+        }))));
+      const refresh = store.refreshAllPanels();
+      await vi.waitFor(() => expect(answer.has("a1")).toBe(true));
+      const shown = (id: string) => {
+        const { status, frame } = store.getPanelState(id);
+        return status === "success" ? frame?.rawRows[0]?.q : status;
+      };
+      return { store, answer, refresh, shown };
+    }
+
+    it("keeps the new query's result when the old one answers last", async () => {
+      const { store, answer, shown } = await refreshing(1);
+      store.updateDraftPanel("a1", { query: { text: "a1-edited" } });
+      await vi.waitFor(() => expect(answer.has("a1-edited")).toBe(true));
+      answer.get("a1-edited")!();
+      await vi.waitFor(() => expect(shown("a1")).toBe("a1-edited"));
+      answer.get("a1")!();
+      await tick();
+      expect(shown("a1")).toBe("a1-edited");
+    });
+
+    it("does not send the old query of a panel that still waits for its turn", async () => {
+      const { store, answer, refresh, shown } = await refreshing(12);
+      expect(requested()).not.toContain("a12");
+      store.updateDraftPanel("a12", { query: { text: "a12-edited" } });
+      await vi.waitFor(() => expect(answer.has("a12-edited")).toBe(true));
+      answer.get("a12-edited")!();
+      const settled = refresh.then(() => true);
+      while (!(await Promise.race([settled, tick().then(() => false)]))) for (const send of answer.values()) send();
+      expect(requested()).not.toContain("a12");
+      expect(shown("a12")).toBe("a12-edited");
+    });
+
+    it("leaves a panel without a source empty", async () => {
+      const { store, answer, shown } = await refreshing(1);
+      store.updateDraftPanel("a1", { source_id: 0 });
+      answer.get("a1")!();
+      await tick();
+      expect(shown("a1")).toBe("idle");
+    });
+
+    it("shows the saved query's result after the edit is discarded", async () => {
+      const { store, answer, shown } = await refreshing(1);
+      store.updateDraftPanel("a1", { query: { text: "a1-edited" } });
+      void store.refreshAllPanels();
+      await vi.waitFor(() => expect(requested().filter((q) => q === "a1-edited")).toHaveLength(2));
+      const edited = answer.get("a1-edited")!;
+      answer.delete("a1");
+      await store.cancelEdit();
+      edited();
+      await vi.waitFor(() => expect(answer.has("a1")).toBe(true));
+      answer.get("a1")!();
+      await tick();
+      expect(shown("a1")).toBe("a1");
+    });
+  });
+
   it("discarding a visualization-only edit sends no request", async () => {
     const store = await loadEditableDashboard(tabbed());
     await store.enterEdit();
@@ -1518,6 +1588,79 @@ describe("panel time", () => {
     expect(requestFor(mocks.logsQuery, boundText)).toMatchObject({ start_time: "2026-10-01T00:00:00.000Z", end_time: "2026-10-02T00:00:00.000Z" });
     expect(requestFor(mocks.logsQuery, pinnedText)).toMatchObject({ start_time: "2026-11-06T00:00:00.000Z", end_time: "2026-11-12T10:15:00.000Z" });
     expect(store.getPanelState("bound").range).toMatchObject({ start: Date.parse("2026-10-01T00:00:00Z") });
+  });
+
+  describe("auto-refresh inside a cache bucket", () => {
+    const MINUTE = 60_000;
+    const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
+    const fills = { SNAPPED: 0, TODAY: 0, UNCACHED: undefined, FAILED: 0 } as Record<string, number | undefined>;
+
+    async function loadCached(...texts: string[]) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-12T10:01:00Z"));
+      vi.spyOn(metaApi, "getMeta").mockResolvedValue({
+        status: "success",
+        data: { version: "test", dashboard_cache: { enabled: true, default_ttl_seconds: 600, max_ttl_seconds: 3600 } } as MetaResponse,
+      });
+      await useMetaStore().loadMeta();
+      mocks.logsQuery.mockImplementation(async (_team, _source, body) => {
+        if (body.query_text === "FAILED") throw { error_type: "DatabaseError", message: "down" };
+        return { status: "success", data: { data: [{ n: 1 }], columns: [] }, cacheAgeSeconds: fills[body.query_text] };
+      });
+      const store = await load(...texts.map((text) => sql(text, { text, ...(text === "TODAY" ? { range: "today" } : {}) })));
+      mocks.logsQuery.mockClear();
+      return store;
+    }
+    const sent = () => mocks.logsQuery.mock.calls.map((call) => call[2].query_text);
+    async function tick(store: ReturnType<typeof useDashboardsStore>) {
+      mocks.logsQuery.mockClear();
+      expect(store.autoRefresh()).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve));
+      return sent();
+    }
+
+    it("requests only the panels whose result can have changed", async () => {
+      const store = await loadCached("SNAPPED", "TODAY", "UNCACHED", "FAILED");
+      const shown = store.getPanelState("SNAPPED");
+
+      advance(MINUTE);
+      expect(await tick(store)).toEqual(["TODAY", "UNCACHED", "FAILED"]);
+      expect(store.getPanelState("SNAPPED")).toEqual(shown);
+      expect(store.appliedRange).toEqual(shown.range);
+
+      advance(8 * MINUTE);
+      expect(await tick(store)).toContain("SNAPPED");
+      expect(store.getPanelState("SNAPPED").range?.end).toBe(Date.parse("2026-11-12T10:10:00Z"));
+    });
+
+    it("always runs a manual refresh and a changed range", async () => {
+      const store = await loadCached("SNAPPED");
+      await store.refreshAllPanels();
+      expect(sent()).toEqual(["SNAPPED"]);
+      store.setWindow({ kind: "relative", spec: "1h" });
+      expect(await tick(store)).toEqual(["SNAPPED"]);
+    });
+
+    it("runs a fixed range again once the server's cache entry has expired", async () => {
+      const store = await loadCached("SNAPPED");
+      store.setWindow(absolute("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z"));
+      fills.SNAPPED = 300;
+      await store.refreshAllPanels();
+      fills.SNAPPED = 0;
+      advance(4 * MINUTE);
+      expect(await tick(store)).toEqual([]);
+      advance(MINUTE);
+      expect(await tick(store)).toEqual(["SNAPPED"]);
+    });
+
+    it("runs a panel whose query or team changed in the draft", async () => {
+      const store = await loadCached("SNAPPED");
+      await store.enterEdit();
+      expect(await tick(store)).toEqual([]);
+      store.updateDraftPanel("SNAPPED", { team_id: 2 });
+      expect(await tick(store)).toEqual(["SNAPPED"]);
+      expect(mocks.logsQuery.mock.lastCall?.[0]).toBe(2);
+    });
   });
 
   it("reads a dashboard that stores the panel_time feature, so it runs and stays editable", async () => {

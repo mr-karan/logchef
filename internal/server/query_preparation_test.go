@@ -30,6 +30,7 @@ func TestQueryPreparationErrorStatus(t *testing.T) {
 				s := newDashboardTestServer(t)
 				s.config = &config.Config{Query: config.QueryConfig{DefaultTimeoutSeconds: 10}}
 				s.datasources = datasource.NewService(s.store, s.log)
+				s.datasources.Register(&fakeClickHouseCompiler{})
 				source := &models.Source{Name: "preparation", SourceType: models.SourceTypeClickHouse}
 				if err := s.store.CreateSource(t.Context(), source); err != nil {
 					t.Fatal(err)

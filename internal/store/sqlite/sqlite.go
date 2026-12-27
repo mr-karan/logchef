@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/mr-karan/logchef/internal/config"
@@ -49,6 +50,11 @@ type DB struct {
 	log          *slog.Logger
 	inTx         bool // true on a tx-scoped handle; guards against nested WithTx
 }
+
+// SkipPrepare makes New leave its statements unprepared, so each query parses its
+// SQL when it runs. Only sqlitetest sets it: preparing every statement for both
+// pools took most of the time of a short test under the race detector.
+var SkipPrepare atomic.Bool
 
 // Options holds configuration for creating a new DB instance.
 type Options struct {
@@ -98,13 +104,17 @@ func New(ctx context.Context, opts Options) (*DB, error) {
 
 	// Prepare all statements once so hot read/write queries reuse cached
 	// *sql.Stmt handles instead of re-parsing SQL on every call.
-	readQueries, err := sqlc.Prepare(ctx, readDB)
+	prepare := sqlc.Prepare
+	if SkipPrepare.Load() {
+		prepare = func(_ context.Context, db sqlc.DBTX) (*sqlc.Queries, error) { return sqlc.New(db), nil }
+	}
+	readQueries, err := prepare(ctx, readDB)
 	if err != nil {
 		readDB.Close()
 		writeDB.Close()
 		return nil, fmt.Errorf("preparing read statements: %w", err)
 	}
-	writeQueries, err := sqlc.Prepare(ctx, writeDB)
+	writeQueries, err := prepare(ctx, writeDB)
 	if err != nil {
 		_ = readQueries.Close()
 		readDB.Close()

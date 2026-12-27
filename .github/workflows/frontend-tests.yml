@@ -23,19 +23,37 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-
+    name: test (${{ matrix.shard }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
-      - name: Checkout code
+      - &checkout
+        name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Setup Bun
+      - &setup-bun
+        name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
 
-      - name: Install dependencies
+      - &install
+        name: Install dependencies
         working-directory: frontend
         run: bun install --frozen-lockfile
+
+      - name: Run tests
+        working-directory: frontend
+        run: bun run test --shard=${{ matrix.shard }}/3
+
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *setup-bun
+      - *install
 
       - name: Run linter
         working-directory: frontend
@@ -44,10 +62,6 @@ jobs:
       - name: Run TypeScript checks
         working-directory: frontend
         run: bun run typecheck
-
-      - name: Run tests
-        working-directory: frontend
-        run: bun run test:ci
 
       - name: Build frontend
         working-directory: frontend

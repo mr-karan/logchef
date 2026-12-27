@@ -171,7 +171,7 @@ func formatSchemaForAI(source *models.Source) (string, error) {
 			Note: "The columns above are sort keys. Queries filtered by these columns will be faster.",
 		})
 	}
-	schemaJSON, err := json.MarshalIndent(columns, "", "  ")
+	schemaJSON, err := json.Marshal(columns)
 	if err != nil {
 		return "", fmt.Errorf("encoding AI schema: %w", err)
 	}

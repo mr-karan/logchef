@@ -169,10 +169,14 @@ export function frameWithKinds(frame: PanelFrame, overrides: Record<string, Conf
   return { ...frame, columns, rows, notices: [...frame.notices.filter((n) => !n.includes("invalid cell(s)") && !n.startsWith("Column \"")), ...notices] };
 }
 
+export function isTimestamp(value: string): boolean {
+  return rfc3339.test(value) && Number.isFinite(Date.parse(value));
+}
+
 export function suggestKind(values: unknown[]): ColumnKind {
   const cells = values.filter((v) => v !== "" && v !== null && v !== undefined);
   if (!cells.length) return "category";
-  if (cells.every((v) => typeof v === "string" && rfc3339.test(v) && Number.isFinite(Date.parse(v)))) return "time";
+  if (cells.every((v) => typeof v === "string" && isTimestamp(v))) return "time";
   if (cells.every((v) => typeof v === "string" && /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(v) && (v.replace(/[^\d]/g, "").replace(/^0+/, "").length <= 15))) return "number";
   return "category";
 }

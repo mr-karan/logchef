@@ -23,6 +23,7 @@ func testAudit(t *testing.T, ctx context.Context, s store.Store) {
 	t.Run("WithTx", func(t *testing.T) { testAuditWithTx(t, ctx, s) })
 	// Prune deletes the oldest rows of the whole table, so it runs last.
 	t.Run("PruneBounds", func(t *testing.T) { testAuditPruneBounds(t, ctx, s) })
+	t.Run("PruneBothRules", func(t *testing.T) { testAuditPruneBothRules(t, ctx, s) })
 	t.Run("Prune", func(t *testing.T) { testAuditPrune(t, ctx, s) })
 }
 
@@ -361,6 +362,44 @@ func testAuditPruneBounds(t *testing.T, ctx context.Context, s store.Store) {
 	}
 	if n, err := s.PruneAuditEvents(ctx, newest.Add(500*time.Microsecond), 0, 10); err != nil || n != 1 {
 		t.Fatalf("prune just after the newest event deleted %d / %v, want 1", n, err)
+	}
+}
+
+// testAuditPruneBothRules checks that an event goes when either rule covers
+// it, also when the row-count boundary falls among events of one timestamp.
+func testAuditPruneBothRules(t *testing.T, ctx context.Context, s store.Store) {
+	first := time.Date(1999, 1, 1, 0, 0, 0, 0, time.UTC)
+	tied := first.Add(time.Minute)
+	for _, tc := range []struct {
+		name   string
+		before time.Time
+		beyond int // how many of the oldest events max rows covers
+		want   int // how many of the four oldest events go
+	}{
+		{"count covers more", first.Add(time.Second), 3, 3},
+		{"count covers part of the events at before", tied, 3, 3},
+		{"age covers more", tied.Add(time.Second), 2, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids := []string{insertAudit(t, ctx, s, auditEvent(t, "setting.update", first)).ID}
+			for range 3 {
+				ids = append(ids, insertAudit(t, ctx, s, auditEvent(t, "setting.update", tied)).ID)
+			}
+			total, err := s.CountAuditEvents(ctx, models.AuditFilter{}, 1_000_000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := s.PruneAuditEvents(ctx, tc.before, total-tc.beyond, 10); err != nil || n != tc.want {
+				t.Errorf("deleted %d / %v, want %d", n, err, tc.want)
+			}
+			old := models.AuditFilter{To: tied.Add(time.Hour), Ascending: true}
+			if left := auditIDs(listAudit(t, ctx, s, old)); !slices.Equal(left, ids[tc.want:]) {
+				t.Errorf("left %v, want %v", left, ids[tc.want:])
+			}
+			if _, err := s.PruneAuditEvents(ctx, tied.Add(time.Hour), 0, 10); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

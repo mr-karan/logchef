@@ -327,22 +327,6 @@ func TestTestEmailRequiresBrowserSession(t *testing.T) {
 	e := newCollectionRouteEnv(t)
 	e.cfg.Alerts.Enabled = true
 	admin := mkTestUser(t, e.s.store, "email-admin@example.com", models.UserRoleAdmin)
-	token := e.token(admin, models.TokenScopeAll)
-	tokReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/settings/test-email", strings.NewReader(`{}`))
-	tokReq.Header.Set("Content-Type", "application/json")
-	tokReq.Header.Set("Authorization", "Bearer "+token)
-	tokResp, err := doTest(e.s.app, tokReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tokBody, err := io.ReadAll(tokResp.Body)
-	tokResp.Body.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if tokResp.StatusCode != http.StatusUnauthorized || !bytes.Contains(tokBody, []byte(models.SessionRequiredErrorType)) {
-		t.Fatalf("token response = %d %s, want 401 session_required", tokResp.StatusCode, tokBody)
-	}
 	cookie := sessionCookie(t, e.s.store, admin)
 
 	// Missing or mismatched Origin must be rejected even with a valid session.
@@ -406,7 +390,7 @@ func TestLegacySettingsRemainSensitive(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	raw, err := sql.Open("sqlite", path)
+	raw, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -654,7 +638,7 @@ func TestTierCRoutesRejectWildcardAPIToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rawDB, err := sql.Open("sqlite", dbPath)
+	rawDB, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}

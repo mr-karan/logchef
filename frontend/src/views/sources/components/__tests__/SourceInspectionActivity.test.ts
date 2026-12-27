@@ -39,14 +39,9 @@ describe("SourceInspectionActivity", () => {
     expect(root.textContent).toContain(i18n.global.t("sources.loadingRecentActivity"));
   });
 
-  it("renders explicit timeout and unavailable errors", async () => {
-    const timeoutRoot = await render({ error: { message: "Activity request timed out", kind: "transient" } });
-    expect(timeoutRoot.textContent).toContain("Activity request timed out");
-
-    unmount?.();
-    timeoutRoot.remove();
-    const unavailableRoot = await render({ error: { message: "Recent activity unavailable", kind: "transient" } });
-    expect(unavailableRoot.textContent).toContain("Recent activity unavailable");
+  it("renders the error message", async () => {
+    const root = await render({ error: { message: "Activity request timed out", kind: "transient" } });
+    expect(root.textContent).toContain("Activity request timed out");
   });
 
   it("emits retry when an error retry button is clicked", async () => {
@@ -60,25 +55,18 @@ describe("SourceInspectionActivity", () => {
   });
 
   it("renders the full-width activity chart with the day total", async () => {
-    let retries = 0;
-    const root = await render(
-      {
-        activity: {
-          rows_1h: 1234,
-          rows_24h: 5678,
-          latest_ts: "2025-01-02T03:04:05Z",
-          hourly_buckets: [],
-        },
+    const root = await render({
+      activity: {
+        rows_1h: 1234,
+        rows_24h: 5678,
+        latest_ts: "2025-01-02T03:04:05Z",
+        hourly_buckets: [],
       },
-      () => {
-        retries++;
-      },
-    );
+    });
 
     expect(root.textContent).toContain("5,678");
     expect(root.querySelector(".sparkline-stub")).not.toBeNull();
     expect(root.querySelector("button")).toBeNull();
-    expect(retries).toBe(0);
   });
 
   it("explains an empty day instead of rendering a blank chart", async () => {

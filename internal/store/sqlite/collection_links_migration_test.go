@@ -3,7 +3,6 @@ package sqlite
 import (
 	"database/sql"
 	"os"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -19,15 +18,12 @@ const beforeLinkKindVersion = 38
 // admin added into a shared collection stay managed, every other link
 // becomes a pin. It then reverts and re-applies the migration.
 func TestCollectionItemKindMigration(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "links.db"))
+	db, err := sql.Open("sqlite", snapshot(t, beforeLinkKindVersion))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	defer db.Close()
 	m := newMigrator(t, db)
-	if err := m.Migrate(beforeLinkKindVersion); err != nil {
-		t.Fatalf("migrate to v%d: %v", beforeLinkKindVersion, err)
-	}
 
 	mustExec(t, db, `INSERT INTO users (id, email, full_name, role, status) VALUES
 		(1, 'creator@test.dev', 'Creator', 'member', 'active'),

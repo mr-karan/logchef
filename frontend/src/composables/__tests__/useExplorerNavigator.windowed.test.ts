@@ -4,7 +4,7 @@ import { sourcesApi } from "@/api/sources";
 import { logchefqlApi } from "@/api/logchefql";
 import { exploreApi } from "@/api/explore";
 import { savedQueriesApi, type ResolvedSavedQuery } from "@/api/savedQueries";
-import { streamWindowedQuery, type WindowedEvent } from "@/api/windowed";
+import { streamWindowedQuery, WindowedHTTPError, type WindowedEvent } from "@/api/windowed";
 import { useContextStore } from "@/stores/context";
 import { useExploreRuns } from "@/stores/exploreRuns";
 import { useSourcesStore } from "@/stores/sources";
@@ -64,6 +64,17 @@ describe("Explorer history navigation", () => {
     const request = searchRequests().at(-1);
     expect(request).toMatchObject({ query_language: language });
     expect(request?.interval).toBe(interval);
+  });
+
+  it("types only real timestamps as dates in a windowed result", async () => {
+    const log = { _time: searchWindows[0].start, pod: "svc-12", build: "2026", seen_at: "2026-09-01T00:01:30.123456789+05:30" };
+    await mountExplorer(windowedLink, () => streamWindows(() => [
+      shownPage[0], { type: "rows", window: searchWindows[0], status: "complete", logs: [log], complete: false }, shownPage[2],
+    ]));
+    await settle();
+    expect(Object.fromEntries((useExploreRuns().shown?.results?.columns ?? []).map((column) => [column.name, column.type]))).toEqual({
+      _time: "DateTime64", pod: "String", build: "String", seen_at: "DateTime64",
+    });
   });
 
   it("records, filters the sidebar with and replays a windowed Run stopped after it showed rows", async () => {
@@ -370,54 +381,21 @@ describe("Explorer history navigation", () => {
     }
   });
 
-  it.each(["fails", "is stopped"])("pages the shown windowed results after a Run that %s validating", async (outcome) => {
+  it("refuses Load older while a navigation loads, which then runs", async () => {
     const explorer = await mountExplorer(windowedLink, pagedSearch);
-    const { store, nav, rows } = explorer;
-    await settle();
-    const panel = mountPanel(explorer);
-    try {
-      const validated = deferred();
-      vi.mocked(logchefqlApi.validate).mockImplementation(async () => {
-        await validated.done;
-        return ok({ valid: false, error: { message: "bad" } }) as never;
-      });
-      store.setLogchefqlCode("level=");
-      nav.run();
-      if (outcome === "is stopped") nav.cancel();
-      validated.release();
-      await settle();
-
-      await panel.click("Load older");
-      await vi.waitFor(() => expect(rows().map((row) => row._msg)).toEqual(["newer", "older"]));
-    } finally {
-      panel.unmount();
-    }
-  });
-
-  it.each([["a Run validates", 'level="error"'], ["a navigation loads", 'level="saved"']])("refuses Load older while %s, which then runs", async (pending, ran) => {
-    const explorer = await mountExplorer(windowedLink, pagedSearch);
-    const { router, store, nav } = explorer;
+    const { router } = explorer;
     await settle();
     const panel = mountPanel(explorer);
     try {
       const released = deferred();
-      if (pending === "a Run validates") {
-        vi.mocked(logchefqlApi.validate).mockImplementation(async () => {
-          await released.done;
-          return ok({ valid: true }) as never;
-        });
-        store.setLogchefqlCode(ran);
-        nav.run();
-      } else {
-        vi.spyOn(savedQueriesApi, "resolve").mockImplementation(async () => {
-          await released.done;
-          return ok({ ...savedOnOtherSource, source_id: windowedSource.id, query_content: savedContent(ran) }) as never;
-        });
-        await router.push({ path: "/logs/explore", query: { team: "1", source: windowedLink.source, id: "42" } });
-      }
+      vi.spyOn(savedQueriesApi, "resolve").mockImplementation(async () => {
+        await released.done;
+        return ok({ ...savedOnOtherSource, source_id: windowedSource.id, query_content: savedContent('level="saved"') }) as never;
+      });
+      await router.push({ path: "/logs/explore", query: { team: "1", source: windowedLink.source, id: "42" } });
       await panel.click("Load older");
       released.release();
-      await vi.waitFor(() => expect(searchRequests().at(-1)?.query_text).toBe(ran));
+      await vi.waitFor(() => expect(searchRequests().at(-1)?.query_text).toBe('level="saved"'));
       await settle();
       expect(searchRequests().filter((request) => request.cursor)).toEqual([]);
     } finally {
@@ -733,7 +711,7 @@ describe("Explorer history navigation", () => {
   });
 
   it.each([
-    ["older", "validation"], ["retry", "validation"], ["skip", "validation"],
+    ["older", "refused"], ["retry", "refused"], ["skip", "refused"],
     ["older", "stopped"], ["retry", "stopped"], ["skip", "stopped"],
     ["older", "failed"], ["retry", "failed"], ["skip", "failed"],
   ])("pages the shown run with %s after a newer Run %s", async (action, outcome) => {
@@ -750,7 +728,7 @@ describe("Explorer history navigation", () => {
       ];
     }));
     await settle();
-    if (outcome === "validation") vi.mocked(logchefqlApi.validate).mockReturnValueOnce(ok({ valid: false, error: { code: "syntax", message: "invalid", position: { line: 1, column: 1 } } }));
+    if (outcome === "refused") vi.mocked(streamWindowedQuery).mockRejectedValueOnce(new WindowedHTTPError(400, { status: "error", message: "invalid", error_type: "ValidationError" }));
     else vi.mocked(streamWindowedQuery).mockImplementationOnce(async (_team, _source, _request, signal, onEvent) => {
       onEvent({ type: "plan", windows: searchWindows, cursor: "first", complete: false });
       onEvent({ type: "window", window: searchWindows[0], status: "running", cursor: "first", complete: false });

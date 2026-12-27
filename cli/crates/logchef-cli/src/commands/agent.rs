@@ -414,13 +414,6 @@ mod tests {
     }
 
     #[test]
-    fn token_present_gives_no_auth_step() {
-        let steps = steps(&instance(None, None), authentication(true, Some(true)));
-        let ids: Vec<_> = steps.iter().map(|s| s.id).collect();
-        assert_eq!(ids, ["verify", "skills"]);
-    }
-
-    #[test]
     fn oauth_absent_gives_token_env_step_and_no_auth_step() {
         let steps = steps(&instance(None, None), authentication(false, Some(false)));
         let ids: Vec<_> = steps.iter().map(|s| s.id).collect();

@@ -13,7 +13,8 @@ import { AlertTriangle, ChevronRight, Loader2, Minus, RefreshCw } from 'lucide-v
 import { cn } from '@/lib/utils'
 import ColumnToggleButton from './ColumnToggleButton.vue'
 import type { FieldLoadingState } from '@/composables/useFieldValuesLoader'
-import { formatCount, getCleanType, getTypeColorClass, getTypeIcon, hasTooManyValues, type FieldInfo } from './fieldDisplay'
+import { formatCountShort } from '@/utils/logchefql-autocomplete'
+import { getCleanType, getTypeColorClass, getTypeIcon, hasTooManyValues, type FieldInfo } from './fieldDisplay'
 
 const props = defineProps<{
   field: FieldInfo
@@ -144,7 +145,7 @@ const tooManyValues = computed(() => hasTooManyValues(props.field, values.value)
                   </span>
                   <!-- A Loki label preload reads values from the index, without counts. -->
                   <span v-if="valueInfo.count > 0" class="text-[10px] text-muted-foreground flex-shrink-0">
-                    {{ formatCount(valueInfo.count) }}
+                    {{ formatCountShort(valueInfo.count) }}
                   </span>
                 </button>
 

@@ -4199,18 +4199,28 @@ func (q *Queries) ListAlertDestinations(ctx context.Context, alertID int64) ([]N
 
 const listAlertHistory = `-- name: ListAlertHistory :many
 SELECT id, alert_id, status, triggered_at, resolved_at, value, message, payload_json, created_at, group_key, group_json FROM alert_history
-WHERE alert_id = ?
+WHERE alert_id = ?1
+  AND (CAST(?2 AS TEXT) = '' OR datetime(triggered_at) >= CAST(?2 AS TEXT))
+  AND (CAST(?3 AS TEXT) = '' OR status = CAST(?3 AS TEXT))
 ORDER BY triggered_at DESC, id DESC
-LIMIT ?
+LIMIT ?4
 `
 
 type ListAlertHistoryParams struct {
-	AlertID int64 `json:"alert_id"`
-	Limit   int64 `json:"limit"`
+	AlertID  int64  `json:"alert_id"`
+	Since    string `json:"since"`
+	Status   string `json:"status"`
+	RowLimit int64  `json:"row_limit"`
 }
 
+// Newest first. An empty since or status disables its filter.
 func (q *Queries) ListAlertHistory(ctx context.Context, arg ListAlertHistoryParams) ([]AlertHistory, error) {
-	rows, err := q.query(ctx, q.listAlertHistoryStmt, listAlertHistory, arg.AlertID, arg.Limit)
+	rows, err := q.query(ctx, q.listAlertHistoryStmt, listAlertHistory,
+		arg.AlertID,
+		arg.Since,
+		arg.Status,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -7305,31 +7315,23 @@ const pruneAuditEvents = `-- name: PruneAuditEvents :execrows
 DELETE FROM audit_events
 WHERE id IN (
     SELECT id FROM audit_events
-    WHERE (CAST(?1 AS TEXT) <> '' AND occurred_at < CAST(?1 AS TEXT))
-       OR (CAST(?2 AS TEXT) <> ''
-           AND (occurred_at < CAST(?3 AS TEXT)
-             OR (occurred_at = CAST(?3 AS TEXT) AND id <= ?2)))
+    WHERE occurred_at <= CAST(?1 AS TEXT)
+      AND (occurred_at < CAST(?1 AS TEXT) OR id <= CAST(?2 AS TEXT))
     ORDER BY occurred_at ASC, id ASC
-    LIMIT ?4
+    LIMIT ?3
 )
 `
 
 type PruneAuditEventsParams struct {
-	Before    string `json:"before"`
-	BoundID   string `json:"bound_id"`
-	BoundAt   string `json:"bound_at"`
+	CutAt     string `json:"cut_at"`
+	CutID     string `json:"cut_id"`
 	BatchSize int64  `json:"batch_size"`
 }
 
-// Deletes up to batch_size of the oldest events that are older than before or
-// at or below the row-count boundary. An empty argument disables its rule.
+// Deletes up to batch_size of the oldest events at or below the position
+// (cut_at, cut_id).
 func (q *Queries) PruneAuditEvents(ctx context.Context, arg PruneAuditEventsParams) (int64, error) {
-	result, err := q.exec(ctx, q.pruneAuditEventsStmt, pruneAuditEvents,
-		arg.Before,
-		arg.BoundID,
-		arg.BoundAt,
-		arg.BatchSize,
-	)
+	result, err := q.exec(ctx, q.pruneAuditEventsStmt, pruneAuditEvents, arg.CutAt, arg.CutID, arg.BatchSize)
 	if err != nil {
 		return 0, err
 	}

@@ -470,44 +470,43 @@ describe("Explorer history navigation", () => {
     expect(reopened.store.nativeQuery).toBe(native.mock.lastCall?.[1].query_text);
   });
 
-  it("runs nothing for a Run that a link supersedes while its query is validated", async () => {
-    const { router, store, query, nav } = await mountExplorer();
+  it("shows and records nothing for a Run that a link supersedes", async () => {
+    const { router, store, query, nav, rows } = await mountExplorer();
     await settle();
-    const validation = deferred();
-    vi.mocked(logchefqlApi.validate).mockImplementation(async () => {
-      await validation.done;
-      return ok({ valid: true }) as never;
+    const response = deferred();
+    query.mockImplementationOnce(async () => {
+      await response.done;
+      return ok({ ...noLogs, logs: [{ msg: "superseded" }] }) as never;
     });
     store.setLogchefqlCode('typed="yes"');
+    nav.run();
+    await vi.waitFor(() => expect(query.mock.lastCall?.[2]).toMatchObject({ query: 'typed="yes"' }));
 
     await expectOneRun(query, async () => {
-      const running = nav.run();
-      await vi.waitFor(() => expect(logchefqlApi.validate).toHaveBeenCalled());
       await router.push({ path: "/logs/explore", query: evidenceA });
       await vi.waitFor(() => expect(query.mock.lastCall?.[2]).toMatchObject({ query: evidenceA.q }));
-      validation.release();
-      await running;
+      response.release();
     });
     expectOpen(router, store, query, evidenceA);
+    expect(rows()).toEqual([]);
   });
 
-  it("releases validation immediately on Stop and never runs its late result", async () => {
-    const { store, query, nav, isRunning } = await mountExplorer();
+  it("releases a Run immediately on Stop and ignores its late error", async () => {
+    const { store, query, nav, isRunning, banner } = await mountExplorer();
     await settle();
-    const validation = deferred();
-    vi.mocked(logchefqlApi.validate).mockImplementation(async () => {
-      await validation.done;
-      return ok({ valid: true });
+    const response = deferred();
+    query.mockImplementationOnce(async () => {
+      await response.done;
+      throw { status: "error", message: "Late error", error_type: "ValidationError" };
     });
-    store.setLogchefqlCode('stopped="yes"');
-    const calls = query.mock.calls.length;
+    store.setLogchefqlCode("stopped=");
     nav.run();
     await vi.waitFor(() => expect(isRunning()).toBe(true));
     nav.cancel();
     expect(isRunning()).toBe(false);
-    validation.release();
+    response.release();
     await flush();
-    expect(query).toHaveBeenCalledTimes(calls);
+    expect(banner()).toBeNull();
   });
 
   it("opens a picked source when Stop cancels the query that ran before the pick", async () => {
@@ -540,24 +539,24 @@ describe("Explorer history navigation", () => {
     expect(router.currentRoute.value.query).toMatchObject({ source: String(otherSource.id), mode: "logchefql" });
   });
 
-  it("releases superseded validation without letting it clear a newer Run's loading state", async () => {
-    const { router, store, nav, isRunning, banner } = await mountExplorer();
+  it("keeps a superseded Run's late error from ending a newer Run", async () => {
+    const { router, store, query, nav, isRunning, banner } = await mountExplorer();
     await settle();
     const old = deferred();
     const newer = deferred();
-    vi.mocked(logchefqlApi.validate)
-      .mockImplementationOnce(async () => { await old.done; return ok({ valid: false, error: { message: "Old error", code: "PARSE_ERROR" } }); })
-      .mockImplementationOnce(async () => { await newer.done; return ok({ valid: true }); });
-    store.setLogchefqlCode('old="yes"');
+    query
+      .mockImplementationOnce(async () => { await old.done; throw { status: "error", message: "Old error", error_type: "ValidationError" }; })
+      .mockImplementationOnce(async () => { await newer.done; return ok(noLogs) as never; });
+    store.setLogchefqlCode("old=");
     nav.run();
-    await vi.waitFor(() => expect(isRunning()).toBe(true));
+    await vi.waitFor(() => expect(query.mock.lastCall?.[2]).toMatchObject({ query: "old=" }));
     await router.push({ path: "/logs/explore", query: { team: "1", source: "3", mode: "native", sql: "" } });
     await vi.waitFor(() => expect(store.activeMode).toBe("native"));
     expect(isRunning()).toBe(false);
     store.setActiveMode("logchefql");
     store.setLogchefqlCode('newer="yes"');
     nav.run();
-    await vi.waitFor(() => expect(logchefqlApi.validate).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(query.mock.lastCall?.[2]).toMatchObject({ query: 'newer="yes"' }));
     old.release();
     await flush();
     expect(isRunning()).toBe(true);
@@ -594,16 +593,16 @@ describe("Explorer history navigation", () => {
     });
   });
 
-  it("runs nothing and records nothing for a Run whose LogchefQL is invalid", async () => {
-    const { router, store, query, nav } = await mountExplorer();
+  it("sends one request, keeps the rows and records nothing for a Run whose LogchefQL is invalid", async () => {
+    const { router, store, query, nav, rows, banner } = await openWithRows();
     await settle();
-    await expectOneRun(query, () => router.push({ path: "/logs/explore", query: evidenceA }));
-    vi.mocked(logchefqlApi.validate).mockReturnValue(
-      ok({ valid: false, error: { code: "PARSE_ERROR", message: "Expected a field value" } }) as never,
-    );
+    query.mockRejectedValueOnce({ status: "error", message: "Expected a field value", error_type: "ValidationError" });
     store.setLogchefqlCode("level=");
 
-    await expectNoRun(query, async () => nav.run());
+    await expectOneRun(query, async () => nav.run());
+    expect(logchefqlApi.validate).not.toHaveBeenCalled();
+    expect(banner()).toBe("Expected a field value");
+    expect(rows()).toEqual([{ msg: "A" }]);
     expect(router.currentRoute.value.query.q).toBe(evidenceA.q);
   });
 

@@ -20,7 +20,7 @@ import (
 // collection stay managed, every other link becomes a pin. It then reverts
 // and re-applies the migration.
 func TestCollectionItemKindMigration(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -149,6 +149,15 @@ func assertPostgresLinkKinds(t *testing.T, ctx context.Context, conn *pgx.Conn) 
 	if _, err := conn.Exec(ctx, `INSERT INTO collection_items (collection_id, saved_query_id, kind) VALUES (1, 1, 'bookmark')`); err == nil {
 		t.Fatalf("kind check constraint accepted an unknown kind")
 	}
+}
+
+func readMigration(t *testing.T, name string) string {
+	t.Helper()
+	body, err := os.ReadFile("migrations/" + name)
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return string(body)
 }
 
 // upMigrationsBefore lists the up migration files with a version below v, in

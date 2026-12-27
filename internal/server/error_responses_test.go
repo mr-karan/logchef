@@ -522,8 +522,8 @@ func TestQueryTransportTimeoutResponses(t *testing.T) {
 		{"http client waiting for response", httpErr, 500, 1, logsQueryFailure},
 		{"query deadline", fmt.Errorf("query: %w", context.DeadlineExceeded), 408, 0, "Request timed out"},
 		{"http query deadline", queryErr, 408, 0, "Request timed out"},
-		{"ClickHouse execution deadline", &ch.Exception{Code: 159}, 408, 0, "Request timed out"},
-		{"ClickHouse socket timeout", &ch.Exception{Code: 209}, 408, 0, "Request timed out"},
+		{"ClickHouse execution deadline", fmt.Errorf("query: %w", &ch.Exception{Code: 159}), 408, 0, "Request timed out"},
+		{"ClickHouse socket timeout", fmt.Errorf("query: %w", &ch.Exception{Code: 209}), 408, 0, "Request timed out"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer

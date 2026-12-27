@@ -27,7 +27,7 @@ func TestCallbackUserFailureIncludesEmail(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			rawDB, err := sql.Open("sqlite", path)
+			rawDB, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
 			if err != nil {
 				t.Fatal(err)
 			}
