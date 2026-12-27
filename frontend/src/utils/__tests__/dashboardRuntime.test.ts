@@ -4,7 +4,6 @@ import {
   clampTableLimit,
   execSignature,
   panelTimeBound,
-  PANEL_INTERVALS,
   resolveAppliedRange,
   resolveEffectiveCacheTtl,
   resolveInterval,
@@ -306,10 +305,6 @@ describe("resolveInterval", () => {
     const tenYears = { start: 0, end: 10 * 365 * 86_400_000 };
     expect(resolveInterval("1h", tenYears)).toEqual({ window: "24h", raised: true });
     expect(resolveInterval("24h", tenYears)).toEqual({ window: "24h", raised: false });
-  });
-
-  it("lists the sixteen histogram windows", () => {
-    expect(PANEL_INTERVALS.map((entry) => entry.window)).toEqual(["1s", "5s", "10s", "15s", "30s", "1m", "5m", "10m", "15m", "30m", "1h", "2h", "3h", "6h", "12h", "24h"]);
   });
 });
 

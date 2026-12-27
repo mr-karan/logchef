@@ -32,43 +32,43 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # checkptr is off inside the pure-Go SQLite driver: it slows -race runs and
+  # checks none of our code. Every job uses the same flags, so they share builds.
+  RACE_GCFLAGS: modernc.org/...=-d=checkptr=0
+  # The lint job runs vet, and debug symbols only slow the linking of each test binary.
+  GOFLAGS: "-vet=off '-ldflags=-s -w'"
+
 jobs:
   go-build-cache:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - &setup-go-for-tests
-        uses: actions/setup-go@v7
-        id: go
+      # The key and paths need no Go toolchain, so a hit ends this job in seconds.
+      - name: Look up Go test build cache
+        uses: actions/cache/restore@v5
+        id: test-cache
+        with:
+          path: &go-cache-paths |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: &go-cache-key go-test-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+          lookup-only: true
+      - uses: actions/setup-go@v7
+        if: steps.test-cache.outputs.cache-hit != 'true'
         with:
           go-version-file: go.mod
           cache: false
-      - &restore-go-test-cache
-        name: Restore Go test build cache
-        id: test-cache
-        uses: actions/cache/restore@v5
-        continue-on-error: true
-        with:
-          path: |
-            ${{ steps.go.outputs.GOCACHE }}
-            ${{ steps.go.outputs.GOMODCACHE }}
-          key: go-test-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
-      - name: Populate cache for race and integration builds
+      - name: Populate cache for race builds
         if: steps.test-cache.outputs.cache-hit != 'true'
-        run: |
-          go test -race -gcflags='modernc.org/...=-d=checkptr=0' -run '^$' ./...
-          # ClickHouse compatibility and alert tests also check the driver's pointers.
-          go test -race -run '^$' ./internal/clickhouse ./internal/datasource ./internal/logchefql ./internal/advisor ./internal/core ./internal/template ./internal/alerts
-          go test -run '^$' ./internal/alerts ./internal/loki ./internal/mcp ./internal/victorialogs
+        run: go test -race -gcflags="$RACE_GCFLAGS" -run '^$' ./...
       - name: Save Go test build cache
         if: steps.test-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         continue-on-error: true
         with:
-          path: |
-            ${{ steps.go.outputs.GOCACHE }}
-            ${{ steps.go.outputs.GOMODCACHE }}
-          key: ${{ steps.test-cache.outputs.cache-primary-key }}
+          path: *go-cache-paths
+          key: *go-cache-key
 
   test:
     needs: go-build-cache
@@ -85,8 +85,7 @@ jobs:
           - {postgres: 17-alpine, shard: core}
           - {postgres: 17-alpine, shard: stores}
           - {postgres: 17-alpine, shard: packages}
-          - {postgres: 18-alpine, shard: server-0}
-          - {postgres: 18-alpine, shard: server-1}
+          # Only the tests that open Postgres can differ between its versions.
           - {postgres: 18-alpine, shard: postgres}
     services:
       postgres:
@@ -95,6 +94,8 @@ jobs:
           POSTGRES_USER: logchef
           POSTGRES_PASSWORD: logchef
           POSTGRES_DB: logchef
+          # Each test creates and drops a database, which waits on many file syncs.
+          POSTGRES_INITDB_ARGS: -c fsync=off
         ports:
           - 5432:5432
         options: >-
@@ -103,14 +104,24 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable
+      LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable&synchronous_commit=off
     steps:
       - uses: actions/checkout@v7
-      - *setup-go-for-tests
-      - *restore-go-test-cache
+      - &setup-go-for-tests
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - &restore-go-test-cache
+        name: Restore Go test build cache
+        uses: actions/cache/restore@v5
+        continue-on-error: true
+        with:
+          path: *go-cache-paths
+          key: *go-cache-key
       - name: Compile server race tests
         if: startsWith(matrix.shard, 'server-')
-        run: go test -c -race -gcflags='modernc.org/...=-d=checkptr=0' -o "$RUNNER_TEMP/server.test" ./internal/server
+        run: go test -c -race -gcflags="$RACE_GCFLAGS" -o "$RUNNER_TEMP/server.test" ./internal/server
       - name: Run server race tests
         if: startsWith(matrix.shard, 'server-')
         env:
@@ -121,7 +132,7 @@ jobs:
           [[ -n "$pattern" ]]
           "$RUNNER_TEMP/server.test" -test.paniconexit0 -test.count=1 -test.timeout=20m -test.run "$pattern" -test.v
       - name: Run package race tests
-        if: ${{ !startsWith(matrix.shard, 'server-') }}
+        if: ${{ !startsWith(matrix.shard, 'server-') && matrix.shard != 'postgres' }}
         shell: bash
         env:
           SHARD: ${{ matrix.shard }}
@@ -130,7 +141,16 @@ jobs:
           [[ -n "$package_list" ]]
           mapfile -t packages <<< "$package_list"
           printf 'Testing %s\n' "${packages[@]}"
-          go test -p 2 -parallel 2 -count=1 -race -gcflags='modernc.org/...=-d=checkptr=0' -timeout 20m "${packages[@]}"
+          go test -p 4 -parallel 2 -count=1 -race -gcflags="$RACE_GCFLAGS" -timeout 20m "${packages[@]}"
+      - name: Run the tests that open Postgres
+        if: matrix.shard == 'postgres'
+        env:
+          BACKEND: postgres
+        run: &run-backend-tests |
+          args=$(python3 .github/scripts/go-test-shards.py backend "$BACKEND")
+          mapfile -t args <<< "$args"
+          printf '%s\n' "${args[@]}"
+          go test -p 4 -parallel 2 -count=1 -race -gcflags="$RACE_GCFLAGS" -timeout 20m "${args[@]}"
 
   # Dedicated job for the VictoriaLogs provider integration tests. Kept separate
   # from the main `test` job so VL image/startup flakiness can never slow or
@@ -142,7 +162,7 @@ jobs:
     needs: go-build-cache
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    # ClickHouse serves only the MCP step, which also checks one world that
+    # ClickHouse serves only the MCP test, which also checks one world that
     # holds a source on each backend.
     services:
       clickhouse:
@@ -181,20 +201,11 @@ jobs:
           echo "::error::VictoriaLogs did not become healthy in time"
           docker logs victorialogs || true
           exit 1
-      - name: Integration tests (VictoriaLogs)
-        run: go test ./internal/victorialogs/ -run Integration -count=1 -v
-      - name: Alert conditions against VictoriaLogs
-        run: go test ./internal/alerts/ -run '^(TestLogchefQLConditionVictoriaLogs|TestGroupedRuleVictoriaLogs)$' -count=1 -v
-      # The test job runs the rest of these packages; these are the tests that
-      # skip there for lack of a VictoriaLogs URL. Add new ones here.
-      - name: Escaping and server responses against VictoriaLogs
-        run: >-
-          go test -race -gcflags='modernc.org/...=-d=checkptr=0' ./internal/logchefql ./internal/core ./internal/server -count=1 -v
-          -run '^(TestLogchefQLIdentifiersAndValuesRoundTripVictoriaLogs|TestPreparedQueriesRoundTripVictoriaLogs|TestVictoriaLogsQueryFailureResponse)$'
-      - name: MCP tools against VictoriaLogs and ClickHouse together
+      - name: Run the tests that need VictoriaLogs
         env:
+          BACKEND: victorialogs
           LOGCHEF_TEST_CLICKHOUSE_ADDR: localhost:9000
-        run: go test ./internal/mcp/ -run '^TestRealBackendsThroughHTTPHandler$' -count=1 -v
+        run: *run-backend-tests
 
   # The Loki provider integration tests (RFC 0011) run against the dev stack's
   # config (auth_enabled, filesystem storage). The image is distroless, so the
@@ -227,18 +238,10 @@ jobs:
           echo "::error::Loki did not become ready in time"
           docker logs loki || true
           exit 1
-      - name: Integration tests (Loki)
-        run: go test ./internal/loki/ -run Integration -count=1 -v
-      - name: Alert conditions against Loki
-        run: go test ./internal/alerts/ -run '^TestLogchefQLConditionLoki$' -count=1 -v
-      - name: MCP log context against Loki
-        run: go test ./internal/mcp/ -run '^TestLokiLogContextUsesStreamLabels$' -count=1 -v
-      # The test job runs the rest of internal/server; these are the tests that
-      # skip there for lack of a Loki URL. Add new ones here.
-      - name: Server responses against Loki
-        run: >-
-          go test -race -gcflags='modernc.org/...=-d=checkptr=0' ./internal/server -count=1
-          -run '^(TestLokiConditionAlertTests)$'
+      - name: Run the tests that need Loki
+        env:
+          BACKEND: loki
+        run: *run-backend-tests
 
   clickhouse-integration:
     needs: go-build-cache
@@ -260,7 +263,7 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
-      # Only the alert step uses it, for the cancellation cases that need a
+      # Only the alert tests use it, for the cancellation cases that need a
       # Postgres store and a ClickHouse source at once.
       postgres:
         image: postgres:17-alpine
@@ -268,6 +271,8 @@ jobs:
           POSTGRES_USER: logchef
           POSTGRES_PASSWORD: logchef
           POSTGRES_DB: logchef
+          # Each test creates and drops a database, which waits on many file syncs.
+          POSTGRES_INITDB_ARGS: -c fsync=off
         ports:
           - 5432:5432
         options: >-
@@ -302,22 +307,11 @@ jobs:
           docker cp internal/clickhouse/testdata/advisor_two_shards.xml "$c":/etc/clickhouse-server/config.d/
           docker exec "$c" clickhouse-client --query 'SYSTEM RELOAD CONFIG'
           test "$(docker exec "$c" clickhouse-client --query "SELECT count() FROM system.clusters WHERE cluster = 'logchef_two_shards'")" = 2
-      - name: Query, schema, and lifecycle compatibility
-        run: go test -race ./internal/clickhouse ./internal/datasource ./internal/logchefql ./internal/advisor ./internal/core ./internal/template -count=1
-      - name: Alert conditions against ClickHouse
+      - name: Run the tests that need ClickHouse
         env:
-          LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable
-        run: >-
-          go test -race ./internal/alerts -count=1 -v
-          -run '^(TestLogchefQLConditionClickHouse|TestManagerEvaluatesNumericTypesClickHouse|TestManagerStopCancelsClickHouseQuery|TestGroupedRuleClickHouse|TestLiveEvaluationCancellationHistory)$'
-      # The test job runs the rest of internal/server; these are the tests that
-      # skip there for lack of a ClickHouse address. Add new ones here.
-      - name: Server responses against ClickHouse
-        run: >-
-          go test -race -gcflags='modernc.org/...=-d=checkptr=0' ./internal/server -count=1 -v
-          -run '^(TestClickHouseQueryFailureResponses|TestClickHouseResourceFailureResponses|TestClickHousePreviewClientDisconnect|TestClickHousePreviewContextCancellation|TestExportQueriesClickHouse|TestExportJobCancelledAtShutdown|TestViewActivityCapResponseClickHouse|TestClickHouseFieldValuesWithoutQueryLanguage|TestAuditExportCompleteCountsRows)$'
-      - name: MCP tools against ClickHouse
-        run: go test ./internal/mcp/ -run '^TestRealBackendsThroughHTTPHandler$' -count=1 -v
+          BACKEND: clickhouse
+          LOGCHEF_TEST_POSTGRES_DSN: postgres://logchef:logchef@localhost:5432/logchef?sslmode=disable&synchronous_commit=off
+        run: *run-backend-tests
 
   lint:
     runs-on: ubuntu-latest
@@ -326,7 +320,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          # The default key is the same for every workflow, and the first job to
+          # finish fills it. Hashing this file too gives lint its own cache.
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/go-tests.yml
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -340,12 +338,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
       - name: Install sqlc
-        run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+        run: |
+          curl -fsSL -o /tmp/sqlc.tar.gz https://github.com/sqlc-dev/sqlc/releases/download/v1.31.1/sqlc_1.31.1_linux_amd64.tar.gz
+          echo "497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354  /tmp/sqlc.tar.gz" | sha256sum --check
+          sudo tar -xzf /tmp/sqlc.tar.gz -C /usr/local/bin sqlc
       - name: Verify generated code is in sync
         run: |
           sqlc generate

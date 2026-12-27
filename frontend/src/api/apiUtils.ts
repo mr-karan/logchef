@@ -1,5 +1,6 @@
 import { api } from "./config";
 import type { APIResponse } from "./types";
+import type { AxiosResponse } from "axios";
 
 /**
  * Generic API request function to reduce repetitive code
@@ -29,6 +30,7 @@ async function apiRequest<T>(
     // post, put, patch all send data in body
     response = await api[method]<APIResponse<T>>(url, data, config);
   }
+  options?.onHeaders?.(response.headers);
   return response.data;
 }
 
@@ -41,6 +43,7 @@ export type RequestOptions = {
   suppressErrorToast?: boolean;
   suppressForbiddenRedirect?: boolean;
   headers?: Record<string, string>;
+  onHeaders?: (headers: AxiosResponse["headers"]) => void;
 };
 
 export const apiClient = {

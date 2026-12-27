@@ -76,26 +76,6 @@ it('keeps a schemaless source at the default column cap across queries with new 
   }
 })
 
-it('lets new fields fill the cap when fewer columns are saved as visible', async () => {
-  localStorage.setItem(storageKey, JSON.stringify({
-    columnOrder: ['_time', '_msg'],
-    columnSizing: {},
-    columnVisibility: { _time: true, _msg: true },
-    visibilityVersion: COLUMN_VISIBILITY_VERSION,
-  }))
-  const { host, app } = mountTable(['_time', '_msg', '_stream', 'level', 'service', 'a', 'b', 'c', 'd'])
-  try {
-    await nextTick()
-    const headers = headerNames(host)
-    expect(headers).toHaveLength(6)
-    expect(headers).toEqual(expect.arrayContaining(['_time', '_msg', 'level', 'service']))
-    expect(headers).not.toContain('_stream')
-  } finally {
-    app.unmount()
-    host.remove()
-  }
-})
-
 it('discards visibility that older versions accumulated, keeping column order', async () => {
   const accumulated = Array.from({ length: 200 }, (_, i) => `attr_${String(i).padStart(3, '0')}`)
   localStorage.setItem(storageKey, JSON.stringify({

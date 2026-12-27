@@ -132,15 +132,15 @@ func (s *Server) handleGetDashboard(c fiber.Ctx) error {
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to load dashboard", models.GeneralErrorType)
 	}
 
-	canView, err := core.UserCanViewDashboard(c.Context(), s.store, p, dashboard)
-	if err != nil {
-		s.log.Error("failed to authorize dashboard access", "dashboard_id", id, "error", err)
-		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to load dashboard", models.GeneralErrorType)
-	}
-	if !canView {
+	resp, err := core.ViewDashboard(c.Context(), s.store, p, client, dashboard)
+	if errors.Is(err, core.ErrDashboardForbidden) {
 		return SendErrorWithType(c, fiber.StatusForbidden, "You do not have access to this dashboard", models.AuthorizationErrorType)
 	}
-	return s.sendDashboard(c, fiber.StatusOK, p, client, dashboard)
+	if err != nil {
+		s.log.Error("failed to view dashboard", "dashboard_id", id, "error", err)
+		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to load dashboard", models.GeneralErrorType)
+	}
+	return SendSuccess(c, fiber.StatusOK, resp)
 }
 
 // handleUpdateDashboard updates a dashboard. The creator and global admins

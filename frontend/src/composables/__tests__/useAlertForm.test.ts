@@ -5,11 +5,11 @@ import { i18n } from '@/i18n'
 import { conditionQuery, parseGroupBy, useAlertForm, type UseAlertFormProps } from '../useAlertForm'
 import { controlledApi } from '@/test/controlledApi'
 
-function mountForm() {
+function mountForm(emit = vi.fn()) {
   const props = reactive<UseAlertFormProps>({ open: true, mode: 'create', teamId: 1, sourceId: 1, alert: null })
   const host = document.createElement('div')
   let form: ReturnType<typeof useAlertForm> | undefined
-  const app = createApp({ setup() { form = useAlertForm(props, vi.fn()); return () => h('div') } })
+  const app = createApp({ setup() { form = useAlertForm(props, emit); return () => h('div') } })
   app.use(createPinia()).use(i18n).mount(host)
   if (!form) throw new Error('Form did not mount')
   let unmounted = false
@@ -69,5 +69,46 @@ describe('group by field', () => {
       mounted.unmount()
       network.restore()
     }
+  })
+})
+
+describe('threshold', () => {
+  function filledForm() {
+    const emit = vi.fn()
+    const mounted = mountForm(emit)
+    mounted.form.form.name = 'Errors'
+    mounted.form.form.condition_json = 'level="error"'
+    return { ...mounted, emit }
+  }
+
+  // v-model.number leaves an empty string in a cleared number input.
+  const cleared = '' as unknown as number
+
+  it('refuses to save or test a cleared threshold', () => {
+    const { form, emit, unmount } = filledForm()
+    form.form.threshold_value = cleared
+    form.handleSubmit()
+    expect(emit).not.toHaveBeenCalled()
+    expect(form.isValid.value).toBe(false)
+    expect(form.backtestRequest.value).toBeNull()
+    expect(form.thresholdError.value).toBe('Enter a threshold value.')
+    unmount()
+  })
+
+  it('saves a threshold of 0', () => {
+    const { form, emit, unmount } = filledForm()
+    form.form.threshold_value = 0
+    expect(form.thresholdError.value).toBeNull()
+    form.handleSubmit()
+    expect(emit.mock.calls[0][1]).toMatchObject({ threshold_value: 0 })
+    unmount()
+  })
+
+  it.each(['lookback_seconds', 'frequency_seconds'] as const)('refuses to save a cleared %s', (field) => {
+    const { form, emit, unmount } = filledForm()
+    form.form[field] = cleared
+    form.handleSubmit()
+    expect(emit).not.toHaveBeenCalled()
+    unmount()
   })
 })

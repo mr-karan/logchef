@@ -11,8 +11,11 @@ type StoredRangeOrigin =
   | { format: "saved-query"; version: number; prefZone: ZoneId }
   | { format: "share"; version: number; timezone: string | undefined };
 
+// RFC 3339, which requests use, has four-digit years.
+const MAX_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+
 function isMs(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_MS;
 }
 
 function absoluteWindow(start: number, end: number): TimeWindow | null {

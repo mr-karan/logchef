@@ -137,6 +137,8 @@ call that reads logs. The target is the source, with `team_id`, `source_id`
 and the source name as `target_label`. A failed query has `outcome`
 `failure` and a `reason` of `invalid_query`, `timeout`, `cancelled`,
 `rejected` (a concurrency limit), `upstream_error` or `internal_error`.
+The HTTP query routes record nothing for LogchefQL with a syntax error,
+because no query runs.
 
 | `detail` key | Meaning |
 |--------------|---------|
@@ -349,10 +351,11 @@ not in system settings, so an admin session cannot shorten retention from the
 UI. Like every key, they can be set with environment variables, such as
 `LOGCHEF_AUDIT__RETENTION_DAYS`.
 
-Every five minutes each server deletes at most 5,000 events, oldest first, by
-both bounds. A larger backlog drains over the following runs. Pruning is
-idempotent, so replicas can run it at once. It logs the count and records no
-audit event.
+At startup and then about once an hour each server deletes the events past
+either bound, oldest first, in batches of 5,000. Between runs, events can stay
+up to about 65 minutes past `retention_days`, and the table can grow past
+`max_rows`. Pruning is idempotent, so replicas can run it at once. It logs the
+count and records no audit event.
 
 Every query adds a `query.run` event, and query events count toward
 `max_rows` like any other. On a busy instance `max_rows` can end retention

@@ -4153,17 +4153,27 @@ func (q *Queries) ListAlertDestinations(ctx context.Context, alertID int64) ([]N
 const listAlertHistory = `-- name: ListAlertHistory :many
 SELECT id, alert_id, status, triggered_at, resolved_at, value, message, payload_json, created_at, group_key, group_json FROM alert_history
 WHERE alert_id = $1
+  AND ($2::timestamptz IS NULL OR triggered_at >= $2)
+  AND ($3::text = '' OR status = $3::text)
 ORDER BY triggered_at DESC, id DESC
-LIMIT $2
+LIMIT $4
 `
 
 type ListAlertHistoryParams struct {
-	AlertID int64 `json:"alert_id"`
-	Limit   int32 `json:"limit"`
+	AlertID  int64              `json:"alert_id"`
+	Since    pgtype.Timestamptz `json:"since"`
+	Status   string             `json:"status"`
+	RowLimit int32              `json:"row_limit"`
 }
 
+// Newest first. A NULL since or an empty status disables its filter.
 func (q *Queries) ListAlertHistory(ctx context.Context, arg ListAlertHistoryParams) ([]AlertHistory, error) {
-	rows, err := q.db.Query(ctx, listAlertHistory, arg.AlertID, arg.Limit)
+	rows, err := q.db.Query(ctx, listAlertHistory,
+		arg.AlertID,
+		arg.Since,
+		arg.Status,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -4768,32 +4778,37 @@ SELECT
     sq.created_by AS query_created_by,
     sq.created_at AS query_created_at,
     sq.updated_at AS query_updated_at,
-    s.name AS source_name
+    s.name AS source_name,
+    cu.email AS query_created_by_email,
+    cu.full_name AS query_created_by_name
 FROM collection_items ci
 JOIN saved_queries sq ON sq.id = ci.saved_query_id
 JOIN sources s ON s.id = sq.source_id
+LEFT JOIN users cu ON cu.id = sq.created_by
 WHERE ci.collection_id = $1
 ORDER BY ci.sort_order ASC, ci.created_at ASC
 `
 
 type ListCollectionItemsRow struct {
-	CollectionID     int64              `json:"collection_id"`
-	SavedQueryID     int64              `json:"saved_query_id"`
-	Kind             string             `json:"kind"`
-	SortOrder        int64              `json:"sort_order"`
-	AddedBy          pgtype.Int8        `json:"added_by"`
-	ItemAddedAt      pgtype.Timestamptz `json:"item_added_at"`
-	QueryID          int64              `json:"query_id"`
-	SourceID         int64              `json:"source_id"`
-	QueryName        string             `json:"query_name"`
-	QueryDescription pgtype.Text        `json:"query_description"`
-	QueryLanguage    string             `json:"query_language"`
-	EditorMode       string             `json:"editor_mode"`
-	QueryContent     string             `json:"query_content"`
-	QueryCreatedBy   pgtype.Int8        `json:"query_created_by"`
-	QueryCreatedAt   pgtype.Timestamptz `json:"query_created_at"`
-	QueryUpdatedAt   pgtype.Timestamptz `json:"query_updated_at"`
-	SourceName       string             `json:"source_name"`
+	CollectionID        int64              `json:"collection_id"`
+	SavedQueryID        int64              `json:"saved_query_id"`
+	Kind                string             `json:"kind"`
+	SortOrder           int64              `json:"sort_order"`
+	AddedBy             pgtype.Int8        `json:"added_by"`
+	ItemAddedAt         pgtype.Timestamptz `json:"item_added_at"`
+	QueryID             int64              `json:"query_id"`
+	SourceID            int64              `json:"source_id"`
+	QueryName           string             `json:"query_name"`
+	QueryDescription    pgtype.Text        `json:"query_description"`
+	QueryLanguage       string             `json:"query_language"`
+	EditorMode          string             `json:"editor_mode"`
+	QueryContent        string             `json:"query_content"`
+	QueryCreatedBy      pgtype.Int8        `json:"query_created_by"`
+	QueryCreatedAt      pgtype.Timestamptz `json:"query_created_at"`
+	QueryUpdatedAt      pgtype.Timestamptz `json:"query_updated_at"`
+	SourceName          string             `json:"source_name"`
+	QueryCreatedByEmail pgtype.Text        `json:"query_created_by_email"`
+	QueryCreatedByName  pgtype.Text        `json:"query_created_by_name"`
 }
 
 // List items in a collection with saved-query details
@@ -4824,6 +4839,8 @@ func (q *Queries) ListCollectionItems(ctx context.Context, collectionID int64) (
 			&i.QueryCreatedAt,
 			&i.QueryUpdatedAt,
 			&i.SourceName,
+			&i.QueryCreatedByEmail,
+			&i.QueryCreatedByName,
 		); err != nil {
 			return nil, err
 		}
@@ -7075,31 +7092,23 @@ const pruneAuditEvents = `-- name: PruneAuditEvents :execrows
 DELETE FROM audit_events
 WHERE id IN (
     SELECT id FROM audit_events
-    WHERE ($1::timestamptz IS NOT NULL AND occurred_at < $1)
-       OR ($2::timestamptz IS NOT NULL
-           AND (occurred_at < $2
-             OR (occurred_at = $2 AND id <= $3::text)))
+    WHERE occurred_at <= $1::timestamptz
+      AND (occurred_at < $1::timestamptz OR id <= $2::text)
     ORDER BY occurred_at ASC, id ASC
-    LIMIT $4::bigint
+    LIMIT $3::bigint
 )
 `
 
 type PruneAuditEventsParams struct {
-	Before    pgtype.Timestamptz `json:"before"`
-	BoundAt   pgtype.Timestamptz `json:"bound_at"`
-	BoundID   string             `json:"bound_id"`
+	CutAt     pgtype.Timestamptz `json:"cut_at"`
+	CutID     string             `json:"cut_id"`
 	BatchSize int64              `json:"batch_size"`
 }
 
-// Deletes up to batch_size of the oldest events that are older than before or
-// at or below the row-count boundary. A NULL argument disables its rule.
+// Deletes up to batch_size of the oldest events at or below the position
+// (cut_at, cut_id).
 func (q *Queries) PruneAuditEvents(ctx context.Context, arg PruneAuditEventsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, pruneAuditEvents,
-		arg.Before,
-		arg.BoundAt,
-		arg.BoundID,
-		arg.BatchSize,
-	)
+	result, err := q.db.Exec(ctx, pruneAuditEvents, arg.CutAt, arg.CutID, arg.BatchSize)
 	if err != nil {
 		return 0, err
 	}

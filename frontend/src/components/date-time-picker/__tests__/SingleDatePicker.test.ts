@@ -96,3 +96,27 @@ it('calendar starts in the display month and highlights the display day', async 
   expect(marked.length).toBe(1)
   expect(marked[0]?.getAttribute('data-value')).toContain('2026-12-01')
 })
+
+it.each([
+  '2026-02-31 10:00:00', '2026-02-31T10:00:00', '2026-02-31 10:00', '2026-02-31', '2026-02-29 10:00:00', '2026-11-12 25:00:00',
+])('refuses the datetime %s', async (text) => {
+  const emitted = await open(true, '2026-11-12 12:34:56')
+  const input = document.querySelector('input')
+  if (!input) throw new Error('date input missing')
+  input.value = text
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await nextTick()
+  apply()
+  expect(emitted).toEqual([])
+})
+
+it('accepts a leap day with a time', async () => {
+  const emitted = await open(true, '2026-11-12 12:34:56')
+  const input = document.querySelector('input')
+  if (!input) throw new Error('date input missing')
+  input.value = '2024-02-29 23:59:59'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await nextTick()
+  apply()
+  expect(emitted).toEqual(['2024-02-29 23:59:59'])
+})

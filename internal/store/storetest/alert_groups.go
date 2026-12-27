@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -88,6 +89,22 @@ func testGroupedAlertHistory(t *testing.T, ctx context.Context, s store.Store, a
 	}
 	if all[1].GroupKey != "" || all[1].Group != nil {
 		t.Errorf("error entry group = %q %v, want none", all[1].GroupKey, all[1].Group)
+	}
+	for _, tc := range []struct {
+		name   string
+		filter models.AlertHistoryFilter
+		want   []*models.AlertHistoryEntry
+	}{
+		{"status behind newer entries", models.AlertHistoryFilter{Status: models.AlertStatusError, Limit: 1}, all[1:2]},
+		{"limit", models.AlertHistoryFilter{Status: models.AlertStatusTriggered, Limit: 1}, all[:1]},
+		{"since the oldest entry", models.AlertHistoryFilter{Since: older.TriggeredAt, Limit: 10}, all},
+		{"since in another zone", models.AlertHistoryFilter{Since: older.TriggeredAt.In(time.FixedZone("", 5*3600)), Limit: 10}, all},
+		{"since after the newest entry", models.AlertHistoryFilter{Since: newer.TriggeredAt.Add(500 * time.Millisecond), Limit: 10}, nil},
+	} {
+		got, err := s.FilterAlertHistory(ctx, alertID, tc.filter)
+		if err != nil || !slices.EqualFunc(got, tc.want, func(a, b *models.AlertHistoryEntry) bool { return a.ID == b.ID }) {
+			t.Errorf("%s: %d entries, %v; want %d", tc.name, len(got), err, len(tc.want))
+		}
 	}
 }
 

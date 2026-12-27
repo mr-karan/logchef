@@ -99,8 +99,8 @@ func (s *Service) StreamFields(ctx context.Context, sourceID models.SourceID) ([
 	return streamFields.StreamFields(ctx, source)
 }
 
-func (s *Service) PrepareWindowedQuery(ctx context.Context, sourceID models.SourceID, req WindowedRequest) (*WindowedPlan, error) {
-	source, provider, err := s.sourceWithConnection(ctx, sourceID)
+func (s *Service) PrepareWindowedQuery(ctx context.Context, source *models.Source, req WindowedRequest) (*WindowedPlan, error) {
+	source, provider, err := s.connectSource(ctx, source)
 	if err != nil {
 		return nil, err
 	}
@@ -111,8 +111,8 @@ func (s *Service) PrepareWindowedQuery(ctx context.Context, sourceID models.Sour
 	return windowed.PrepareWindowedQuery(source, req)
 }
 
-func (s *Service) StreamWindowedQuery(ctx context.Context, sourceID models.SourceID, plan *WindowedPlan, emit func(WindowedEvent) error) error {
-	source, provider, err := s.sourceWithConnection(ctx, sourceID)
+func (s *Service) StreamWindowedQuery(ctx context.Context, source *models.Source, plan *WindowedPlan, emit func(WindowedEvent) error) error {
+	source, provider, err := s.connectSource(ctx, source)
 	if err != nil {
 		return err
 	}

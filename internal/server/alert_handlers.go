@@ -403,7 +403,7 @@ func (s *Server) handleListAlertHistory(c fiber.Ctx) error {
 		}
 	}
 
-	history, err := core.ListAlertHistory(c.Context(), s.store, alert.ID, limit)
+	history, err := core.ListAlertHistory(c.Context(), s.store, alert.ID, models.AlertHistoryFilter{Limit: limit})
 	if err != nil {
 		s.log.Error("failed to list alert history", "alert_id", alert.ID, "error", err)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to list alert history", models.GeneralErrorType)

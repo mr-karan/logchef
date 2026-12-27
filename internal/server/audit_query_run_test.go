@@ -261,6 +261,32 @@ func TestAuditQueryRunRecordsFailures(t *testing.T) {
 	}
 }
 
+// parsingQueryProvider is auditQueryProvider that compiles LogchefQL like
+// ClickHouse does.
+type parsingQueryProvider struct{ auditQueryProvider }
+
+func (p *parsingQueryProvider) CompileLogchefQL(ctx context.Context, src *models.Source, req datasource.LogchefQLCompileRequest) (*datasource.CompiledLogchefQL, error) {
+	return new(datasource.ClickHouseProvider).CompileLogchefQL(ctx, src, req)
+}
+
+// LogchefQL that does not parse records nothing, while text that parses but
+// does not compile is a failed query like any other.
+func TestAuditQueryRunSkipsLogchefQLSyntaxErrors(t *testing.T) {
+	t.Parallel()
+	e := newQueryAuditEnvWith(t, &parsingQueryProvider{auditQueryProvider{succeedingQueryProvider: succeedingQueryProvider{sourceType: models.SourceTypeClickHouse}}})
+	const denied = `level > null`
+	for _, query := range []string{`level=`, `x=1 | count(`, denied} {
+		body := fmt.Sprintf(`{"query":%q,"start_time":"2026-09-01 00:00:00","end_time":"2026-09-01 01:00:00","timezone":"UTC"}`, query)
+		wantStatus(t, e.do(http.MethodPost, e.base+"/logchefql/query", body, e.cookie), http.StatusBadRequest)
+	}
+
+	events := e.settledEvents()
+	if len(events) != 1 || events[0].Reason != "invalid_query" || detailOf(t, events[0])["query"] != denied {
+		t.Fatalf("stored %+v, want one invalid_query event for %q", events, denied)
+	}
+	e.wantRollups(0, map[string]int64{"invalid_query": 1})
+}
+
 // A query that panics records a failed query.run event with the status that
 // the recover middleware answers, and no history row.
 func TestAuditQueryRunRecordsPanic(t *testing.T) {

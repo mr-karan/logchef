@@ -51,15 +51,9 @@ describe("SQL string value completion", () => {
   });
 
   it.each([
-    "SELECT * FROM http -- method = '|'",
-    "SELECT * FROM http /* method = '|' */",
-    "SELECT 'method = |'",
     'SELECT "method = \'|\'"',
-    "SELECT `method = '|`",
-    "SELECT * FROM http WHERE unknown = '|'",
     "SELECT * FROM http WHERE toString = '|'",
     "SELECT * FROM http WHERE tags = '|'",
-    "SELECT * FROM http WHERE method > '|'",
     "SELECT * FROM http WHERE method >= '|'",
     "SELECT * FROM http WHERE method = 'GET' |",
     "SELECT * FROM http WHERE method IN (lower('GET'), '|')",

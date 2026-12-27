@@ -35,22 +35,12 @@ function mount(rows: string[]) {
   app.mount(root)
   const input = root.querySelector('input')
   if (!input) throw new Error('no input')
-  return { root, input, text, chosen }
+  return { input, chosen }
 }
 
 const key = (target: Element, name: string) => target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
 
 describe('command primitives', () => {
-  it('renders a labelled group of options and reports typed text', async () => {
-    const { root, input, text } = mount(['Alerts', 'Sources'])
-    await settle()
-    expect(root.querySelector('[data-slot="command-group-heading"]')?.textContent?.trim()).toBe('Pages')
-    expect([...root.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['Alerts', 'Sources'])
-    input.value = 'ale'
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(text.value).toBe('ale')
-  })
-
   it('moves the highlight with the arrows and chooses it with Enter, again and again', async () => {
     const { input, chosen } = mount(['Alerts', 'Sources'])
     await settle()

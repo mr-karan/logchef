@@ -15,7 +15,7 @@
     "check:unused": "knip --include dependencies",
     "check:unused:all": "knip",
     "test": "vitest run",
-    "test:ci": "vitest run --coverage",
+    "test:coverage": "vitest run --coverage",
     "test:watch": "vitest --watch"
   },
   "dependencies": {

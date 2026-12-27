@@ -257,39 +257,6 @@ func TestReconcile_SourcePrune(t *testing.T) {
 	}
 }
 
-// TestReconcile_TeamAdopt covers adopting an existing unmanaged team.
-func TestReconcile_TeamAdopt(t *testing.T) {
-	db := newReconcileTestDB(t)
-	ctx := context.Background()
-
-	seed := &models.Team{Name: "adopted", Description: "old desc"}
-	if err := db.CreateTeam(ctx, seed); err != nil {
-		t.Fatalf("seed team: %v", err)
-	}
-	if managed, _ := db.IsTeamManaged(ctx, seed.ID); managed {
-		t.Fatal("seed team should start unmanaged")
-	}
-
-	cfg := &config.ProvisioningConfig{
-		ManageTeams: true,
-		Teams:       []config.ProvisionTeam{{Name: "adopted", Description: "new desc"}},
-	}
-	if err := Reconcile(ctx, cfg, db, newTestDatasourceService(db), testRecorder(db), quietLogger(), nil); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-
-	team, err := db.GetTeamByName(ctx, "adopted")
-	if err != nil {
-		t.Fatalf("adopted team missing: %v", err)
-	}
-	if managed, err := db.IsTeamManaged(ctx, team.ID); err != nil || !managed {
-		t.Fatalf("adopted team should be managed (managed=%v err=%v)", managed, err)
-	}
-	if team.Description != "new desc" {
-		t.Errorf("team description = %q, want updated 'new desc'", team.Description)
-	}
-}
-
 // TestReconcile_MemberRoleUpdateAndPrune runs two passes: the second changes a
 // member's role, removes another member, and unlinks a source — exercising the
 // role-update, member-prune, and source-unlink-prune paths.

@@ -19,6 +19,7 @@ const { t } = useI18n();
 defineProps<{
   form: AlertFormState;
   disabled: boolean;
+  thresholdError: string | null;
 }>();
 </script>
 
@@ -45,7 +46,8 @@ defineProps<{
         </div>
         <div class="space-y-2">
           <Label for="alert-threshold-value">{{ t('ui.thresholdValue') }}</Label>
-          <Input id="alert-threshold-value" v-model.number="form.threshold_value" type="number" min="0" step="0.01" :disabled="disabled" placeholder="1" />
+          <Input id="alert-threshold-value" v-model.number="form.threshold_value" type="number" min="0" step="0.01" :disabled="disabled" placeholder="1" :aria-invalid="Boolean(thresholdError)" :aria-describedby="thresholdError ? 'alert-threshold-error' : undefined" />
+          <p v-if="thresholdError" id="alert-threshold-error" role="alert" class="text-xs text-destructive">{{ thresholdError }}</p>
         </div>
         <div class="space-y-2">
           <Label for="alert-lookback">

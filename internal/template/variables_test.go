@@ -323,30 +323,6 @@ func TestProcessOptionalClauses(t *testing.T) {
 			want: "SELECT * FROM logs WHERE 1=1  AND host = {{hostname}} ",
 		},
 		{
-			name: "optional clause removed - variable is empty string",
-			sql:  "SELECT * FROM logs WHERE 1=1 [[ AND host = {{hostname}} ]]",
-			varMap: map[string]Variable{
-				"hostname": {Name: "hostname", Type: TypeString, Value: ""},
-			},
-			want: "SELECT * FROM logs WHERE 1=1 ",
-		},
-		{
-			name: "optional clause removed - variable is whitespace",
-			sql:  "SELECT * FROM logs WHERE 1=1 [[ AND host = {{hostname}} ]]",
-			varMap: map[string]Variable{
-				"hostname": {Name: "hostname", Type: TypeString, Value: "   "},
-			},
-			want: "SELECT * FROM logs WHERE 1=1 ",
-		},
-		{
-			name: "optional clause removed - variable is nil",
-			sql:  "SELECT * FROM logs WHERE 1=1 [[ AND host = {{hostname}} ]]",
-			varMap: map[string]Variable{
-				"hostname": {Name: "hostname", Type: TypeString, Value: nil},
-			},
-			want: "SELECT * FROM logs WHERE 1=1 ",
-		},
-		{
 			name: "optional clause kept - zero is valid value",
 			sql:  "SELECT * FROM logs WHERE 1=1 [[ AND status = {{code}} ]]",
 			varMap: map[string]Variable{

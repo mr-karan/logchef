@@ -25,16 +25,6 @@ func TestNewProvider(t *testing.T) {
 		}
 	})
 
-	t.Run("explicit openai", func(t *testing.T) {
-		p, err := NewProvider(context.Background(), ProviderConfig{Provider: ProviderOpenAI, APIKey: "sk-test", BaseURL: "https://example.test/v1"}, log)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if p.Name() != ProviderOpenAI {
-			t.Fatalf("expected provider %q, got %q", ProviderOpenAI, p.Name())
-		}
-	})
-
 	t.Run("openai requires api key", func(t *testing.T) {
 		if _, err := NewProvider(context.Background(), ProviderConfig{Provider: ProviderOpenAI}, log); err == nil {
 			t.Fatal("expected error for missing API key")

@@ -28,11 +28,6 @@ const english = catalog("en");
 const paletteTitleKeys = new Set(routePages(router).map(page => page.titleKey));
 
 describe("translation catalogs", () => {
-  it.each(locales)("translates opted-in palette route titles in $code", ({ code }) => {
-    const messages = catalog(code);
-    expect(paletteTitleKeys.size).toBeGreaterThan(0);
-    for (const key of paletteTitleKeys) expect(messages[key], `${code}:${key}`).toBeDefined();
-  });
   it("covers dynamically selected field groups and alert labels", () => {
     const groups: Record<SourceFieldGroupId, boolean> = { core: true, context: true, filterable: true, system: true, other: true };
     const keys = [

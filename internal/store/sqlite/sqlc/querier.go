@@ -299,6 +299,7 @@ type Querier interface {
 	ListAPITokensForUser(ctx context.Context, userID int64) ([]ApiToken, error)
 	ListAlertDestinationLinks(ctx context.Context, alertIds []int64) ([]AlertDestination, error)
 	ListAlertDestinations(ctx context.Context, alertID int64) ([]NotificationDestination, error)
+	// Newest first. An empty since or status disables its filter.
 	ListAlertHistory(ctx context.Context, arg ListAlertHistoryParams) ([]AlertHistory, error)
 	// Alert instance queries
 	ListAlertInstances(ctx context.Context, alertID int64) ([]AlertInstance, error)
@@ -424,8 +425,8 @@ type Querier interface {
 	PauseReport(ctx context.Context, arg PauseReportParams) (int64, error)
 	// Keeps every open episode and the newest N closed rows.
 	PruneAlertHistory(ctx context.Context, arg PruneAlertHistoryParams) error
-	// Deletes up to batch_size of the oldest events that are older than before or
-	// at or below the row-count boundary. An empty argument disables its rule.
+	// Deletes up to batch_size of the oldest events at or below the position
+	// (cut_at, cut_id).
 	PruneAuditEvents(ctx context.Context, arg PruneAuditEventsParams) (int64, error)
 	PruneDeliveries(ctx context.Context, ageModifier string) (int64, error)
 	// Delete expired query shares

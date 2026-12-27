@@ -28,6 +28,27 @@ export function formatDate(
 }
 
 /**
+ * Scales a count of 1000 or more to K, M or B with one decimal. The unit is
+ * chosen after rounding, so 999,999 is 1 M and not 1000 K.
+ */
+export function scaleCount(count: number): { value: number; unit: string } {
+  const round = (value: number) => Math.round(value * 10) / 10;
+  if (round(count / 1e3) < 1000) return { value: round(count / 1e3), unit: "K" };
+  if (round(count / 1e6) < 1000) return { value: round(count / 1e6), unit: "M" };
+  return { value: round(count / 1e9), unit: "B" };
+}
+
+/** Writes whole seconds exactly, such as "30s", "1h 30m" or "24h". */
+export function formatDuration(seconds: number): string {
+  const parts = [
+    [Math.floor(seconds / 3600), "h"],
+    [Math.floor((seconds % 3600) / 60), "m"],
+    [seconds % 60, "s"],
+  ] as const;
+  return parts.filter(([n]) => n > 0).map(([n, unit]) => `${n}${unit}`).join(" ") || "0s";
+}
+
+/**
  * Format a source's display name.
  * @param source - The source object containing connection info
  * @returns Formatted source name string

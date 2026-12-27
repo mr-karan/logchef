@@ -54,7 +54,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          # Own cache: the default key is shared by every workflow and filled by
+          # whichever finishes first, which is never this one.
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/repo-checks.yml
       - name: Repository convention checks
         run: go test -count=1 ./internal/repocheck
       - name: Frontend locale catalog preference parity

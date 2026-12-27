@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -17,6 +18,7 @@ import (
 	"github.com/mr-karan/logchef/internal/core"
 	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/oauth"
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
@@ -390,6 +392,45 @@ func TestAdminAccountHandlersRejectMissingUsers(t *testing.T) {
 			}
 			if resp.StatusCode != http.StatusNotFound || body.Status != "error" || strings.Contains(body.Message, "panic") {
 				t.Errorf("status = %d, body = %+v, want 404 error without panic", resp.StatusCode, body)
+			}
+		})
+	}
+}
+
+// brokenUserStore fails to read one user, as a store does when its database is
+// down.
+type brokenUserStore struct {
+	store.Store
+	id atomic.Int64
+}
+
+func (s *brokenUserStore) GetUser(ctx context.Context, id models.UserID) (*models.User, error) {
+	if int64(id) == s.id.Load() {
+		return nil, errors.New("disk I/O error")
+	}
+	return s.Store.GetUser(ctx, id)
+}
+
+func TestServiceAccountRoutesReportDatabaseFailure(t *testing.T) {
+	var broken *brokenUserStore
+	e := newAuditRouteEnv(t, withAuditStore(func(db store.Store) store.Store {
+		broken = &brokenUserStore{Store: db}
+		return broken
+	}))
+	account := mkServiceAccount(t, e)
+	broken.id.Store(int64(account.ID))
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "tokens"},
+		{http.MethodPost, "tokens"},
+		{http.MethodDelete, "tokens/1"},
+		{http.MethodGet, "teams"},
+		{http.MethodPost, "teams"},
+		{http.MethodDelete, "teams/1"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			resp := e.do(tc.method, fmt.Sprintf("/api/v1/admin/service-accounts/%d/%s", account.ID, tc.path), `{}`, e.cookie)
+			if resp.status != http.StatusInternalServerError || !strings.Contains(string(resp.body), `"Error getting service account"`) {
+				t.Errorf("status = %d, body = %s, want 500 with the generic message", resp.status, resp.body)
 			}
 		})
 	}

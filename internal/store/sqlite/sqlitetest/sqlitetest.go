@@ -21,10 +21,14 @@ var (
 )
 
 // Path returns a database path in t.TempDir() that already holds the migrated
-// schema, so sqlite.New on it skips replaying every migration.
+// schema, so sqlite.New on it skips replaying every migration. Building the
+// template prepares every statement once; later databases skip that.
 func Path(t testing.TB) string {
 	t.Helper()
-	templateOnce.Do(func() { templateBytes, templateErr = buildTemplate() })
+	templateOnce.Do(func() {
+		templateBytes, templateErr = buildTemplate()
+		sqlite.SkipPrepare.Store(true)
+	})
 	if templateErr != nil {
 		t.Fatalf("building migrated sqlite template: %v", templateErr)
 	}

@@ -1,6 +1,7 @@
 import { escapeHtml } from "@/lib/html";
 import type { ChartConfig } from "@/components/ui/chart";
 import type { HistogramDataPoint } from "@/api/explore";
+import { scaleCount } from "@/utils/format";
 import { epochMs, formatInZone, isSameZonedDay, type ZoneId } from "@/utils/timeWindow";
 
 interface HistogramChartSeries {
@@ -123,19 +124,12 @@ export function getColorForGroupValue(value: string): string {
 }
 
 export function formatCompactCount(value: number): string {
-  if (value < 1_000) {
+  if (Math.round(value) < 1000) {
     return Math.round(value).toLocaleString();
   }
 
-  if (value < 1_000_000) {
-    return `${(Math.round(value / 100) / 10).toLocaleString()}K`;
-  }
-
-  if (value < 1_000_000_000) {
-    return `${(Math.round(value / 100_000) / 10).toLocaleString()}M`;
-  }
-
-  return `${(Math.round(value / 100_000_000) / 10).toLocaleString()}B`;
+  const { value: scaled, unit } = scaleCount(value);
+  return `${scaled.toLocaleString()}${unit}`;
 }
 
 /** A chart's time range plus the zone its labels render in. */
