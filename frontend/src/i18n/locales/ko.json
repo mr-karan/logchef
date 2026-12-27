@@ -673,6 +673,7 @@
   "explore.viewIncludeColumns": "열과 너비",
   "explore.viewIncludeSort": "정렬",
   "explore.viewIncludeDisplayMode": "표시 모드",
+  "explore.viewIncludeGroupBy": "히스토그램 그룹화",
   "explore.viewIncludeFilter": "필터",
   "explore.viewIncludeTimeRange": "시간 범위",
   "explore.viewDefault": "기본값",

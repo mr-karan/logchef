@@ -673,6 +673,7 @@
   "explore.viewIncludeColumns": "Colunas e larguras",
   "explore.viewIncludeSort": "Ordenação",
   "explore.viewIncludeDisplayMode": "Modo de exibição",
+  "explore.viewIncludeGroupBy": "Agrupamento do histograma",
   "explore.viewIncludeFilter": "Filtro",
   "explore.viewIncludeTimeRange": "Intervalo de tempo",
   "explore.viewDefault": "Padrão",

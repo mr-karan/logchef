@@ -673,6 +673,7 @@
   "explore.viewIncludeColumns": "列と幅",
   "explore.viewIncludeSort": "並べ替え",
   "explore.viewIncludeDisplayMode": "表示モード",
+  "explore.viewIncludeGroupBy": "ヒストグラムのグループ化",
   "explore.viewIncludeFilter": "フィルター",
   "explore.viewIncludeTimeRange": "時間範囲",
   "explore.viewDefault": "デフォルト",

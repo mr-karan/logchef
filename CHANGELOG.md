@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Explorer remembers the histogram's **Group By** field for each source in
+  this browser, including **No Grouping**. Before, every page load and source
+  change reset it. Saved views and share links can hold the grouping too, as
+  `group_by`.
+
 ### Changed
 
 - A ClickHouse live tail whose filter matches nothing no longer rereads its

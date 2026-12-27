@@ -222,6 +222,7 @@ type ProvisionView struct {
 	Columns     []models.SavedViewColumn      `koanf:"columns" json:"columns,omitempty"`
 	Sort        []models.SavedViewSort        `koanf:"sort" json:"sort,omitempty"`
 	DisplayMode *models.DisplayModePreference `koanf:"display_mode" json:"display_mode,omitempty"`
+	GroupBy     *string                       `koanf:"group_by" json:"group_by,omitempty"`
 	Filter      *string                       `koanf:"filter" json:"filter,omitempty"`
 	TimeRange   *string                       `koanf:"time_range" json:"time_range,omitempty"`
 }
@@ -233,6 +234,7 @@ func (v *ProvisionView) Definition() models.SavedViewDefinition {
 		Columns:     v.Columns,
 		Sort:        v.Sort,
 		DisplayMode: v.DisplayMode,
+		GroupBy:     v.GroupBy,
 		Filter:      v.Filter,
 		TimeRange:   v.TimeRange,
 	}
@@ -247,6 +249,7 @@ func ProvisionViewFromSaved(v *models.SavedView) ProvisionView {
 		Columns:     v.Definition.Columns,
 		Sort:        v.Definition.Sort,
 		DisplayMode: v.Definition.DisplayMode,
+		GroupBy:     v.Definition.GroupBy,
 		Filter:      v.Definition.Filter,
 		TimeRange:   v.Definition.TimeRange,
 	}

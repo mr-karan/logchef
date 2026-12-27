@@ -333,7 +333,7 @@ func (t *tools) addLogsTools(s *server.MCPServer) {
 	s.AddTool(listSavedQueriesTool, mcp.NewStructuredToolHandler(t.handleListSavedQueries))
 
 	listSavedViewsTool := mcp.NewTool("list_saved_views",
-		mcp.WithDescription("List the saved Explorer views of a source that the caller can see: their personal views, the team's views and the source's views, ordered by scope then name. A view sets the Explorer's columns, column order and widths, sort, display mode, and optionally a LogchefQL filter and a relative time range. Use it to learn which columns a team reads for a source, or to give a person a view id (the Explorer URL parameter view=<id>). default_view_id is the view the Explorer opens with: the personal default, else the team default, else the source default."),
+		mcp.WithDescription("List the saved Explorer views of a source that the caller can see: their personal views, the team's views and the source's views, ordered by scope then name. A view sets the Explorer's columns, column order and widths, sort, display mode, histogram grouping, and optionally a LogchefQL filter and a relative time range. Use it to learn which columns a team reads for a source, or to give a person a view id (the Explorer URL parameter view=<id>). default_view_id is the view the Explorer opens with: the personal default, else the team default, else the source default."),
 		mcp.WithInputSchema[ListSavedViewsParams](),
 		mcp.WithOutputSchema[models.SavedViewList](),
 		mcp.WithTitleAnnotation("List Saved Views"),

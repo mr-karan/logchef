@@ -24,6 +24,7 @@ export interface SaveViewParts {
   columns: boolean;
   sort: boolean;
   displayMode: boolean;
+  groupBy: boolean;
   filter: boolean;
   timeRange: boolean;
 }
@@ -31,6 +32,7 @@ export interface SaveViewParts {
 /** What the Explorer shows besides the table layout. Null where a view cannot hold it. */
 export interface ShownExplorerState {
   displayMode: DisplayMode;
+  groupBy: string | null;
   filter: string | null;
   timeRange: string | null;
 }
@@ -44,6 +46,7 @@ const sharedLayoutSchema = z.object({
   columns: z.array(z.object({ name: z.string().min(1), width: z.number().optional() })).min(1).optional(),
   sort: z.array(z.object({ column: z.string().min(1), desc: z.boolean() })).min(1).optional(),
   display_mode: z.enum(["table", "compact", "json"]).optional(),
+  group_by: z.string().optional(),
 });
 
 const displayModeState = z.object({
@@ -51,6 +54,8 @@ const displayModeState = z.object({
   revision: z.number(),
   displayMode: z.enum(["table", "compact", "json"]),
 });
+
+const groupByState = z.object({ viewId: z.number(), revision: z.number(), groupBy: z.string() });
 
 // The table's persisted layout: useColumnState's working copy of a view, or
 // its layout with no view. Only the fields that make up a layout are read.
@@ -98,8 +103,8 @@ function byScopeThenName(a: SavedView, b: SavedView) {
 /**
  * The saved views of the Explorer's team and source, the active view and its
  * working copy outside the table. The table's own working copy lives in
- * useColumnState; this store keeps the display mode and the last layout the
- * table reported.
+ * useColumnState; this store keeps the display mode, the histogram grouping
+ * and the last layout the table reported.
  */
 export const useSavedViewsStore = defineStore("savedViews", () => {
   const active = useActiveSavedViewStore();
@@ -108,6 +113,7 @@ export const useSavedViewsStore = defineStore("savedViews", () => {
   // The view the server's default rules pick for the caller.
   const defaultViewId = ref<number | null>(null);
   const workingDisplayMode = ref<DisplayMode | null>(null);
+  const workingGroupBy = ref<string | null>(null);
   // Set when a save was refused because someone saved the view after it loaded.
   const staleSave = ref(false);
   // The last layout the table reported, and the view it belongs to.
@@ -130,6 +136,9 @@ export const useSavedViewsStore = defineStore("savedViews", () => {
   const viewSetsDisplayMode = computed(() => activeSeed.value?.definition.display_mode !== undefined);
   /** The display mode the active view imposes, or null when the user preference applies. */
   const displayMode = computed(() => (viewSetsDisplayMode.value ? workingDisplayMode.value : null));
+  const viewSetsGroupBy = computed(() => activeSeed.value?.definition.group_by !== undefined);
+  /** The histogram grouping the active view imposes, or null when the source's remembered one applies. */
+  const groupBy = computed(() => (viewSetsGroupBy.value ? workingGroupBy.value : null));
   // The layout the table last reported, or the one it stored when no table
   // is mounted, as in compact or JSON mode after a reload.
   const currentLayout = computed(() => {
@@ -152,10 +161,11 @@ export const useSavedViewsStore = defineStore("savedViews", () => {
   const isModified = computed(() => {
     const view = activeView.value;
     if (!view) return false;
-    const { columns, sort, display_mode } = view.definition;
+    const { columns, sort, display_mode, group_by } = view.definition;
     const layout = currentLayout.value;
     if (layout && columns && layout.columns && !sameColumns(layout.columns, columns)) return true;
     if (layout && sort && layout.sort && !sameSort(layout.sort, sort)) return true;
+    if (group_by !== undefined && workingGroupBy.value !== group_by) return true;
     return display_mode !== undefined && workingDisplayMode.value !== display_mode;
   });
 
@@ -169,6 +179,18 @@ export const useSavedViewsStore = defineStore("savedViews", () => {
     workingDisplayMode.value = stored.success && stored.data.viewId === seed.viewId && stored.data.revision === seed.revision
       ? stored.data.displayMode
       : seed.definition.display_mode;
+  }, { immediate: true, flush: "sync" });
+
+  // So does the grouping's.
+  watch(activeSeed, (seed) => {
+    if (!seed || seed.definition.group_by === undefined || !suffix.value) {
+      workingGroupBy.value = null;
+      return;
+    }
+    const stored = groupByState.safeParse(readStorage(`logchef-viewGroupBy-${suffix.value}`));
+    workingGroupBy.value = stored.success && stored.data.viewId === seed.viewId && stored.data.revision === seed.revision
+      ? stored.data.groupBy
+      : seed.definition.group_by;
   }, { immediate: true, flush: "sync" });
 
   /** Loads the views of a team and source. A failure other than an abort returns null. */
@@ -293,6 +315,17 @@ export const useSavedViewsStore = defineStore("savedViews", () => {
     writeStorage(`logchef-viewDisplayMode-${suffix.value}`, { viewId: seed.viewId, revision: seed.revision, displayMode: mode });
   }
 
+  function setGroupBy(field: string) {
+    const seed = activeSeed.value;
+    if (!seed || !viewSetsGroupBy.value || !suffix.value) return;
+    workingGroupBy.value = field;
+    if (seed.viewId === null) {
+      reviseSharedLayout({ group_by: field });
+      return;
+    }
+    writeStorage(`logchef-viewGroupBy-${suffix.value}`, { viewId: seed.viewId, revision: seed.revision, groupBy: field });
+  }
+
   /** The definition a new view takes from the working layout and what the Explorer shows. */
   function newDefinition(parts: SaveViewParts, shown: ShownExplorerState): SavedViewDefinition {
     const layout = currentLayout.value;
@@ -304,16 +337,17 @@ export const useSavedViewsStore = defineStore("savedViews", () => {
       ...(parts.columns && columns ? { columns } : {}),
       ...(parts.sort && sort ? { sort } : {}),
       ...(parts.displayMode ? { display_mode: shown.displayMode } : {}),
+      ...(parts.groupBy && shown.groupBy !== null ? { group_by: shown.groupBy } : {}),
       ...(parts.filter && shown.filter !== null ? { filter: shown.filter } : {}),
       ...(parts.timeRange && shown.timeRange !== null ? { time_range: shown.timeRange } : {}),
     };
   }
 
-  /** The working layout a share carries: its columns, sort and display mode, never a query part. */
-  function shareLayout(displayMode: DisplayMode): SavedViewDefinition {
+  /** The working layout a share carries: its columns, sort, display mode and grouping, never a query part. */
+  function shareLayout(displayMode: DisplayMode, groupBy: string | null): SavedViewDefinition {
     return newDefinition(
-      { columns: true, sort: true, displayMode: true, filter: false, timeRange: false },
-      { displayMode, filter: null, timeRange: null },
+      { columns: true, sort: true, displayMode: true, groupBy: true, filter: false, timeRange: false },
+      { displayMode, groupBy, filter: null, timeRange: null },
     );
   }
 
@@ -366,12 +400,13 @@ export const useSavedViewsStore = defineStore("savedViews", () => {
     const view = activeView.value;
     if (!view) return null;
     const layout = currentLayout.value;
-    const { columns, sort, display_mode } = view.definition;
+    const { columns, sort, display_mode, group_by } = view.definition;
     const definition: SavedViewDefinition = {
       ...view.definition,
       ...(columns && layout?.columns ? { columns: layout.columns } : {}),
       ...(sort && layout?.sort ? { sort: layout.sort } : {}),
       ...(display_mode !== undefined && workingDisplayMode.value ? { display_mode: workingDisplayMode.value } : {}),
+      ...(group_by !== undefined && workingGroupBy.value !== null ? { group_by: workingGroupBy.value } : {}),
     };
     return updateView(view, { definition });
   }
@@ -438,6 +473,8 @@ export const useSavedViewsStore = defineStore("savedViews", () => {
     if (!seed || !key) return;
     writeStorage(`logchef-viewDisplayMode-${key}`, undefined);
     workingDisplayMode.value = seed.definition.display_mode ?? null;
+    writeStorage(`logchef-viewGroupBy-${key}`, undefined);
+    workingGroupBy.value = seed.definition.group_by ?? null;
     tableLayout.value = null;
     layoutResetToken.value++;
     writeStorage(`logchef-viewState-${key}`, undefined);
@@ -457,6 +494,7 @@ export const useSavedViewsStore = defineStore("savedViews", () => {
     activeSeed,
     sharedLayout,
     displayMode,
+    groupBy,
     isModified,
     staleSave,
     layoutResetToken,
@@ -465,6 +503,7 @@ export const useSavedViewsStore = defineStore("savedViews", () => {
     pick,
     reportTableLayout,
     setDisplayMode,
+    setGroupBy,
     newDefinition,
     shareLayout,
     saveAsNew,

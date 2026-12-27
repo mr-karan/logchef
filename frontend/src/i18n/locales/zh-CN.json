@@ -671,6 +671,7 @@
   "explore.viewIncludeColumns": "列和宽度",
   "explore.viewIncludeSort": "排序",
   "explore.viewIncludeDisplayMode": "显示模式",
+  "explore.viewIncludeGroupBy": "直方图分组",
   "explore.viewIncludeFilter": "筛选条件",
   "explore.viewIncludeTimeRange": "时间范围",
   "explore.viewDefault": "默认",

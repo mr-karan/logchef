@@ -673,6 +673,7 @@
   "explore.viewIncludeColumns": "Colonnes et largeurs",
   "explore.viewIncludeSort": "Tri",
   "explore.viewIncludeDisplayMode": "Mode d'affichage",
+  "explore.viewIncludeGroupBy": "Regroupement de l'histogramme",
   "explore.viewIncludeFilter": "Filtre",
   "explore.viewIncludeTimeRange": "Plage horaire",
   "explore.viewDefault": "Par défaut",

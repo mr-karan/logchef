@@ -89,6 +89,7 @@ table_name = "nginx"
   description = "Requests that failed"
   default = true
   display_mode = "table"
+  group_by = "status"
   time_range = "1h"
   filter = 'status >= 400'
   sort = [{ column = "timestamp", desc = true }]
@@ -97,6 +98,7 @@ table_name = "nginx"
   [[sources.views]]
   name = "Compact"
   display_mode = "compact"
+  group_by = ""
 `
 	for name, body := range map[string]string{"config.toml": mainConfig, "provisioning.toml": provisioningTOML} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
@@ -126,6 +128,7 @@ table_name = "nginx"
 		Columns:     []models.SavedViewColumn{{Name: "timestamp", Width: new(190)}, {Name: "status"}, {Name: "request_uri", Width: new(520)}},
 		Sort:        []models.SavedViewSort{{Column: "timestamp", Desc: true}},
 		DisplayMode: &table,
+		GroupBy:     new("status"),
 		Filter:      new("status >= 400"),
 		TimeRange:   new("1h"),
 	}
@@ -133,7 +136,7 @@ table_name = "nginx"
 		t.Errorf("definition = %+v, want %+v", got, want)
 	}
 	compact := models.DisplayModeCompact
-	if got := views[1].Definition(); !reflect.DeepEqual(got, models.SavedViewDefinition{Version: 1, DisplayMode: &compact}) {
+	if got := views[1].Definition(); !reflect.DeepEqual(got, models.SavedViewDefinition{Version: 1, DisplayMode: &compact, GroupBy: new("")}) {
 		t.Errorf("compact definition = %+v", got)
 	}
 }
@@ -361,11 +364,12 @@ func runSourceViewReconcile(t *testing.T, db store.Store) {
 func runSourceViewExportImport(t *testing.T, db store.Store) {
 	w := viewWorld{t: t, db: db, ds: datasourcesFor(db)}
 	declared := []config.ProvisionView{
-		{Name: "Access", Description: "Failed requests", Default: true, DisplayMode: new(models.DisplayModeTable), Filter: new("status >= 400"), TimeRange: new("1h"),
+		{Name: "Access", Description: "Failed requests", Default: true, DisplayMode: new(models.DisplayModeTable), GroupBy: new("status"), Filter: new("status >= 400"), TimeRange: new("1h"),
 			Sort:    []models.SavedViewSort{{Column: "timestamp", Desc: true}, {Column: "status"}},
 			Columns: []models.SavedViewColumn{{Name: "timestamp", Width: new(190)}, {Name: "status"}}},
 		{Name: "Bare"},
 		{Name: "Empty filter", Filter: new("")},
+		{Name: "No grouping", GroupBy: new("")},
 	}
 	w.reconcile(&config.ProvisioningConfig{ManageSources: true, Sources: []config.ProvisionSource{viewSource("nginx", declared...)}})
 	before := w.views()

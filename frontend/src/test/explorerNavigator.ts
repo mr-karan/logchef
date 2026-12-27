@@ -257,7 +257,7 @@ export function useExplorerNavigatorSuite() {
     unmount = undefined;
   }
 
-  function savedView(id: number, name: string, defaults: { filter?: string; time_range?: string } = {}) {
+  function savedView(id: number, name: string, defaults: { filter?: string; time_range?: string; group_by?: string } = {}) {
     return {
       id, source_id: 3, scope: "personal" as const, name, description: "",
       definition: { version: 1 as const, columns: [{ name: "msg" }], ...defaults },

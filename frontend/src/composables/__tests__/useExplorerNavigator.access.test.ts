@@ -11,6 +11,7 @@ import { savedViewsApi } from "@/api/savedViews";
 import { useContextStore } from "@/stores/context";
 import { useAskChefStore } from "@/stores/askChef";
 import { useMetaStore } from "@/stores/meta";
+import { useExploreHistogramStore } from "@/stores/exploreHistogram";
 import { useExploreRuns } from "@/stores/exploreRuns";
 import { useSavedViewsStore } from "@/stores/savedViews";
 import { epochMs, parseZoneId } from "@/utils/timeWindow";
@@ -435,6 +436,60 @@ describe("Explorer history navigation", () => {
     expect(router.currentRoute.value.query.view).toBeUndefined();
     expect(query.mock.calls.length).toBe(runs);
     expect(localStorage.getItem("logchef-activeView-1-3")).toBe("null");
+  });
+
+  // The group_by of every histogram request since the last call.
+  function groupings() {
+    const fetch = vi.mocked(exploreApi.getHistogramData);
+    const sent = fetch.mock.calls.map(([sourceId, request]) => [sourceId, request.group_by]);
+    fetch.mockClear();
+    return sent;
+  }
+
+  it("groups the first histogram by the field remembered for the source", async () => {
+    localStorage.setItem("logchef-histogramGroupBy-3", "level");
+    const { router, nav } = await mountExplorer();
+    await settle();
+    expect(groupings()).toEqual([[3, "level"]]);
+    // A new query keeps the grouping. Another source has its own.
+    nav.newQuery();
+    await settle();
+    expect(groupings()).toEqual([[3, "level"]]);
+    await router.push({ path: "/logs/explore", query: { team: "1", source: "4" } });
+    await settle();
+    expect(groupings()).toEqual([[4, undefined]]);
+    await router.push({ path: "/logs/explore", query: { team: "1", source: "3" } });
+    await settle();
+    expect(groupings()).toEqual([[3, "level"]]);
+  });
+
+  it("fetches the histogram once with a picked view's grouping and returns to the remembered one", async () => {
+    setSavedViewList({ views: [savedView(12, "hosts", { group_by: "host" }), savedView(13, "wide"), savedView(14, "plain", { group_by: "" })], default_view_id: null });
+    localStorage.setItem("logchef-histogramGroupBy-3", "level");
+    const { nav, query } = await mountExplorer();
+    await settle();
+    groupings();
+    const runs = query.mock.calls.length;
+    const pick = async (id: number | null) => {
+      nav.selectView(id);
+      await settle();
+      return groupings();
+    };
+    expect(await pick(12)).toEqual([[3, "host"]]);
+    expect(await pick(14)).toEqual([[3, undefined]]);
+    // A view that sets no grouping leaves the source's own.
+    expect(await pick(13)).toEqual([[3, "level"]]);
+    expect(await pick(null)).toEqual([]);
+
+    await pick(12);
+    useExploreHistogramStore().setGroupByField("service");
+    await settle();
+    expect(groupings()).toEqual([[3, "service"]]);
+    nav.resetView();
+    await settle();
+    expect(groupings()).toEqual([[3, "host"]]);
+    expect(localStorage.getItem("logchef-histogramGroupBy-3")).toBe("level");
+    expect(query.mock.calls.length).toBe(runs);
   });
 
   it("reopens each evidence link on Back and Forward instead of the saved draft", async () => {

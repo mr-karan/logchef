@@ -673,6 +673,7 @@
   "explore.viewIncludeColumns": "欄位與寬度",
   "explore.viewIncludeSort": "排序",
   "explore.viewIncludeDisplayMode": "顯示模式",
+  "explore.viewIncludeGroupBy": "直方圖分組",
   "explore.viewIncludeFilter": "篩選條件",
   "explore.viewIncludeTimeRange": "時間範圍",
   "explore.viewDefault": "預設",

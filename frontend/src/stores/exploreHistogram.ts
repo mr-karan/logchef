@@ -1,8 +1,11 @@
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { exploreApi, type HistogramDataPoint } from "@/api/explore";
 import type { TemplateVariable } from "@/api/logchefql";
 import { calculateOptimalGranularity } from '@/services/HistogramService';
+import { useActiveSavedViewStore } from "@/stores/activeSavedView";
+import { useSavedViewsStore } from "@/stores/savedViews";
+import { useSourcesStore } from "@/stores/sources";
 import { toRfc3339, type ResolvedWindow } from "@/utils/timeWindow";
 
 interface HistogramState {
@@ -11,18 +14,36 @@ interface HistogramState {
   error: string | null;
   notice: string | null;
   granularity: string | null;
-  groupByField: string | null;
+}
+
+// Fields belong to the source, so every team that reads it shares one grouping.
+const groupByKey = (sourceId: number) => `logchef-histogramGroupBy-${sourceId}`;
+
+function readGroupBy(sourceId: number): string {
+  try {
+    return localStorage.getItem(groupByKey(sourceId)) ?? "";
+  } catch {
+    return "";
+  }
 }
 
 export const useExploreHistogramStore = defineStore("exploreHistogram", () => {
+  const activeView = useActiveSavedViewStore();
+  const savedViews = useSavedViewsStore();
+  const sources = useSourcesStore();
+  const sourceId = computed(() => activeView.scope?.sourceId ?? null);
   const state = ref<HistogramState>({
     data: [],
     isLoading: false,
     error: null,
     notice: null,
     granularity: null,
-    groupByField: null,
   });
+  // The last grouping picked for the source outside a view that sets one.
+  const sourceGroupBy = ref("");
+  watch(sourceId, (id) => {
+    sourceGroupBy.value = id === null ? "" : readGroupBy(id);
+  }, { immediate: true, flush: "sync" });
 
   // Cancels a superseded histogram fetch so a slower earlier request can't
   // overwrite the results of a newer one (last-writer-wins race). See #101.
@@ -33,7 +54,14 @@ export const useExploreHistogramStore = defineStore("exploreHistogram", () => {
   const histogramError = computed(() => state.value.error);
   const histogramNotice = computed(() => state.value.notice);
   const histogramGranularity = computed(() => state.value.granularity);
-  const groupByField = computed(() => state.value.groupByField);
+  /** The field the chart groups by. Empty means no grouping. */
+  const groupByField = computed(() => {
+    const field = savedViews.groupBy ?? sourceGroupBy.value;
+    // ClickHouse rejects a column the table no longer has, so such a grouping is skipped.
+    const source = sources.currentSourceDetails;
+    const columns = source?.source_type === "clickhouse" ? source.columns : undefined;
+    return !columns?.length || columns.some((column) => column.name === field) ? field : "";
+  });
 
   function clearHistogramData() {
     // Cancel any in-flight fetch so its late response can't repopulate the data
@@ -49,8 +77,16 @@ export const useExploreHistogramStore = defineStore("exploreHistogram", () => {
     state.value.isLoading = false;
   }
 
-  function setGroupByField(field: string | null) {
-    state.value.groupByField = field;
+  /** Changes the active view's grouping when it sets one, otherwise the one this browser keeps for the source. */
+  function setGroupByField(field: string) {
+    if (savedViews.groupBy !== null) return savedViews.setGroupBy(field);
+    sourceGroupBy.value = field;
+    if (sourceId.value === null) return;
+    try {
+      localStorage.setItem(groupByKey(sourceId.value), field);
+    } catch (error) {
+      console.error("Error saving the histogram grouping to localStorage:", error);
+    }
   }
 
   async function fetchHistogramData(options: {
@@ -92,9 +128,7 @@ export const useExploreHistogramStore = defineStore("exploreHistogram", () => {
         timezone: window.zone,
         start_time: startISO,
         end_time: endISO,
-        group_by: state.value.groupByField === "__none__" || state.value.groupByField === null
-          ? undefined
-          : state.value.groupByField,
+        group_by: groupByField.value || undefined,
         query_timeout: options.queryTimeout,
         variables: variables.length > 0 ? variables : undefined,
       }, teamId, controller.signal);

@@ -3,7 +3,6 @@ import { useI18n } from "vue-i18n";
 
 import { computed } from 'vue'
 import { useExploreHistogramStore } from '@/stores/exploreHistogram'
-import { useExploreRuns } from '@/stores/exploreRuns'
 import { useSourcesStore } from '@/stores/sources'
 import { SearchableSelect } from '@/components/ui/searchable-select'
 
@@ -15,19 +14,14 @@ interface Props {
 
 const props = defineProps<Props>()
 const histogram = useExploreHistogramStore()
-const runs = useExploreRuns()
 const sourcesStore = useSourcesStore()
 
-// Group by field with computed default - no default grouping
+// The select needs a value for its No Grouping item.
+const NO_GROUPING = '__none__'
 const groupByField = computed({
-  get() {
-    // Return the stored value or use no grouping as default
-    return histogram.groupByField || '__none__';
-  },
-  set(value) {
-    runs.setGroupByField(value);
-  }
-});
+  get: () => histogram.groupByField || NO_GROUPING,
+  set: value => histogram.setGroupByField(value === NO_GROUPING ? '' : value),
+})
 
 // Computed property for sort keys to show (filtered to remove timestamp and severity fields)
 const sortKeysToShow = computed(() => {
@@ -49,7 +43,7 @@ const items = computed(() => {
   const recommended = [...new Set([severity, ...sortKeysToShow.value].filter((name): name is string => Boolean(name)))]
   const recommendedSet = new Set(recommended)
   return [
-    { value: '__none__', label: t('ui.noGrouping') },
+    { value: NO_GROUPING, label: t('ui.noGrouping') },
     ...recommended.map(name => ({ value: name, label: name, sublabel: t('ui.recommendedFields') })),
     ...props.availableFields.filter(field => field.name !== timestamp && !recommendedSet.has(field.name))
       .map(field => ({ value: field.name, label: field.name })),

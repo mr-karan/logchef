@@ -72,8 +72,10 @@ type SavedViewDefinition struct {
 	Columns     []SavedViewColumn      `json:"columns,omitempty"`
 	Sort        []SavedViewSort        `json:"sort,omitempty"`
 	DisplayMode *DisplayModePreference `json:"display_mode,omitempty"`
-	Filter      *string                `json:"filter,omitempty"`
-	TimeRange   *string                `json:"time_range,omitempty"`
+	// GroupBy is the histogram's group-by field. Empty means no grouping.
+	GroupBy   *string `json:"group_by,omitempty"`
+	Filter    *string `json:"filter,omitempty"`
+	TimeRange *string `json:"time_range,omitempty"`
 }
 
 // ParseSavedViewDefinition decodes raw strictly and validates it. An unknown
@@ -130,6 +132,9 @@ func (d SavedViewDefinition) Validate() error {
 		default:
 			return invalidSavedViewDefinition("display_mode must be %q, %q or %q", DisplayModeTable, DisplayModeCompact, DisplayModeJSON)
 		}
+	}
+	if d.GroupBy != nil && len(*d.GroupBy) > MaxSavedViewColumnNameBytes {
+		return invalidSavedViewDefinition("group_by is %d bytes, the limit is %d", len(*d.GroupBy), MaxSavedViewColumnNameBytes)
 	}
 	if d.Filter != nil && len(*d.Filter) > MaxSavedViewFilterBytes {
 		return invalidSavedViewDefinition("filter is %d bytes, the limit is %d", len(*d.Filter), MaxSavedViewFilterBytes)

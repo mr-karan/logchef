@@ -129,6 +129,39 @@ describe("saved views store: working copy", () => {
     expect(store.displayMode).toBeNull();
   });
 
+  it("keeps a change to the grouping a view sets, including No Grouping, per revision", async () => {
+    const store = useSavedViewsStore();
+    const grouped = (revision = 1) => list(view(1, { revision }, { group_by: "level" }), view(2));
+    store.enter(2, 5, grouped(), 1);
+    expect(store.groupBy).toBe("level");
+    expect(store.isModified).toBe(false);
+    store.setGroupBy("");
+    expect(store.isModified).toBe(true);
+
+    store.enter(2, 5, grouped(), 1);
+    expect(store.groupBy).toBe("");
+    api.update.mockResolvedValue({ data: view(1, { revision: 2 }, { group_by: "" }) });
+    await store.updateActive();
+    expect(api.update.mock.lastCall?.[3].definition).toMatchObject({ group_by: "" });
+    expect(store.isModified).toBe(false);
+
+    store.setGroupBy("host");
+    store.resetActive();
+    expect(store.groupBy).toBe("");
+    expect(localStorage.getItem("logchef-viewGroupBy-2-5")).toBeNull();
+    store.setGroupBy("host");
+    // A teammate's update replaces the local change.
+    store.enter(2, 5, grouped(3), 1);
+    expect(store.groupBy).toBe("level");
+
+    // A view that sets no grouping leaves it to the source.
+    store.pick(2);
+    expect(store.groupBy).toBeNull();
+    store.setGroupBy("host");
+    expect(store.groupBy).toBeNull();
+    expect(store.isModified).toBe(false);
+  });
+
   it("is modified when the table's layout differs in a part the view sets", () => {
     const store = useSavedViewsStore();
     store.enter(2, 5, list(view(1), view(2)), 1);
@@ -160,12 +193,14 @@ describe("saved views store: working copy", () => {
     const store = useSavedViewsStore();
     store.enter(2, 5, list(), null);
     store.reportTableLayout(null, { columns: [{ name: "a" }, { name: "b", width: 90 }], sort: [{ column: "a", desc: true }] });
-    const shown = { displayMode: "table" as const, filter: 'level="error"', timeRange: "1h" };
-    const parts = { columns: true, sort: false, displayMode: true, filter: false, timeRange: false };
+    const shown = { displayMode: "table" as const, groupBy: "", filter: 'level="error"', timeRange: "1h" };
+    const parts = { columns: true, sort: false, displayMode: true, groupBy: false, filter: false, timeRange: false };
     expect(store.newDefinition(parts, shown)).toEqual({
       version: 1, columns: [{ name: "a" }, { name: "b", width: 90 }], display_mode: "table",
     });
     expect(store.newDefinition({ ...parts, filter: true, timeRange: true }, shown)).toMatchObject({ filter: 'level="error"', time_range: "1h" });
+    expect(store.newDefinition({ ...parts, groupBy: true }, shown)).toMatchObject({ group_by: "" });
+    expect(store.newDefinition({ ...parts, groupBy: true }, { ...shown, groupBy: null })).not.toHaveProperty("group_by");
     // A part the Explorer cannot express as a view is left out even when checked.
     expect(store.newDefinition({ ...parts, filter: true, timeRange: true }, { ...shown, filter: null, timeRange: null })).not.toHaveProperty("filter");
     const created = view(3, { name: "errors" });
@@ -183,7 +218,7 @@ describe("saved views store: working copy", () => {
     const store = useSavedViewsStore();
     store.enter(2, 5, list(view(1)), 1);
     expect(store.isModified).toBe(true);
-    expect(store.newDefinition({ columns: true, sort: false, displayMode: false, filter: false, timeRange: false }, { displayMode: "compact", filter: null, timeRange: null }).columns).toEqual([{ name: "msg", width: 500 }, { name: "level" }]);
+    expect(store.newDefinition({ columns: true, sort: false, displayMode: false, groupBy: false, filter: false, timeRange: false }, { displayMode: "compact", groupBy: null, filter: null, timeRange: null }).columns).toEqual([{ name: "msg", width: 500 }, { name: "level" }]);
     api.update.mockResolvedValue({ data: view(1, { revision: 2 }) });
     await store.updateActive();
     expect(api.update.mock.lastCall?.[3].definition.columns).toEqual([{ name: "msg", width: 500 }, { name: "level" }]);
@@ -310,6 +345,18 @@ describe("saved views store: a share's layout", () => {
     expect(store.activeViewId).toBe(2);
   });
 
+  it("carries the grouping, whose edits stay in memory", () => {
+    const store = useSavedViewsStore();
+    store.enter(2, 5, list(), null, { version: 1, group_by: "level" });
+    expect(store.groupBy).toBe("level");
+    store.setGroupBy("");
+    expect(store.groupBy).toBe("");
+    expect(store.shareLayout("table", "")).toEqual({ version: 1, display_mode: "table", group_by: "" });
+    // A source that cannot group shares no grouping.
+    expect(store.shareLayout("table", null)).toEqual({ version: 1, display_mode: "table" });
+    expect(Object.keys(localStorage).filter((key) => key.startsWith("logchef-"))).toEqual([]);
+  });
+
   it("keeps edits to the parts the share sets when the table seeds again, in memory only", () => {
     const store = useSavedViewsStore();
     store.enter(2, 5, list(), null, layout);
@@ -341,8 +388,8 @@ describe("saved views store: a share's layout", () => {
   it("saves as a new view from the shared layout", () => {
     const store = useSavedViewsStore();
     store.enter(2, 5, list(), null, layout);
-    const parts = { columns: true, sort: true, displayMode: true, filter: false, timeRange: false };
-    const shown = { displayMode: "compact" as const, filter: null, timeRange: null };
+    const parts = { columns: true, sort: true, displayMode: true, groupBy: true, filter: false, timeRange: false };
+    const shown = { displayMode: "compact" as const, groupBy: null, filter: null, timeRange: null };
     expect(store.newDefinition(parts, shown)).toEqual(layout);
     store.reportTableLayout(null, { columns: [{ name: "host", width: 260 }], sort: [{ column: "host", desc: false }] });
     expect(store.newDefinition(parts, shown)).toMatchObject({ columns: [{ name: "host", width: 260 }], sort: [{ column: "host", desc: false }] });
@@ -350,20 +397,20 @@ describe("saved views store: a share's layout", () => {
 });
 
 describe("saved views store: the layout a share carries", () => {
-  it("takes the working layout and the shown display mode, never a query part", () => {
+  it("takes the working layout and what the Explorer shows, never a query part", () => {
     const store = useSavedViewsStore();
     store.enter(2, 5, list(view(1, {}, { filter: "level=error", time_range: "1h", sort: [{ column: "ts", desc: true }] })), 1);
-    expect(store.shareLayout("json")).toEqual({
-      version: 1, columns: [{ name: "msg", width: 300 }, { name: "level" }], sort: [{ column: "ts", desc: true }], display_mode: "json",
+    expect(store.shareLayout("json", "level")).toEqual({
+      version: 1, columns: [{ name: "msg", width: 300 }, { name: "level" }], sort: [{ column: "ts", desc: true }], display_mode: "json", group_by: "level",
     });
     store.reportTableLayout(1, { columns: [{ name: "level", width: 90 }] });
-    expect(store.shareLayout("table")).toEqual({ version: 1, columns: [{ name: "level", width: 90 }], sort: [{ column: "ts", desc: true }], display_mode: "table" });
+    expect(store.shareLayout("table", null)).toEqual({ version: 1, columns: [{ name: "level", width: 90 }], sort: [{ column: "ts", desc: true }], display_mode: "table" });
   });
 
   it("takes the table's layout with no view", () => {
     const store = useSavedViewsStore();
     store.enter(2, 5, list(view(1)), null);
     store.reportTableLayout(null, { columns: [{ name: "msg" }], sort: [{ column: "ts", desc: false }] });
-    expect(store.shareLayout("table")).toEqual({ version: 1, columns: [{ name: "msg" }], sort: [{ column: "ts", desc: false }], display_mode: "table" });
+    expect(store.shareLayout("table", null)).toEqual({ version: 1, columns: [{ name: "msg" }], sort: [{ column: "ts", desc: false }], display_mode: "table" });
   });
 });

@@ -13,10 +13,10 @@ vi.mock("@/api/savedViews", () => ({ savedViewsApi: api }));
 
 // The result on screen. Only its columns, rows and aggregation matter to the picker.
 type Results = { columns: { name: string; type: string }[]; rows: Record<string, unknown>[]; aggregation: unknown };
-const runs = vi.hoisted(() => ({ state: null as unknown as { results: Results | null } }));
+const runs = vi.hoisted(() => ({ state: null as unknown as { results: Results | null; groupBy: string | null } }));
 vi.mock("@/stores/exploreRuns", async () => {
   const { reactive } = await import("vue");
-  runs.state = reactive({ results: null as Results | null });
+  runs.state = reactive({ results: null as Results | null, groupBy: "level" as string | null });
   return { useExploreRuns: () => runs.state };
 });
 
@@ -31,6 +31,7 @@ let unmount: (() => void) | null = null;
 
 afterEach(() => {
   runs.state.results = null;
+  runs.state.groupBy = "level";
   unmount?.();
   unmount = null;
   document.body.innerHTML = "";
@@ -109,7 +110,7 @@ it("marks the default view", async () => {
   expect(items[1].querySelector("[data-testid=view-default]")?.textContent).toBe("Default");
 });
 
-it("saves the filter and time range only when checked, and only what a view can hold", async () => {
+it("saves the grouping unless unchecked, and the filter and time range only when checked", async () => {
   const { host } = await mount([], null);
   const explore = useExploreStore();
   const save = async (check: string[]) => {
@@ -135,11 +136,14 @@ it("saves the filter and time range only when checked, and only what a view can 
   const unchecked = await save([]);
   expect(unchecked).not.toHaveProperty("filter");
   expect(unchecked).not.toHaveProperty("time_range");
+  expect(unchecked).toMatchObject({ group_by: "level" });
+  expect(await save(["view-include-group-by"])).not.toHaveProperty("group_by");
 
   const checked = await save(["view-include-filter", "view-include-time-range"]);
   expect(checked).toMatchObject({ filter: 'level="error"', time_range: "1h" });
 
-  // An empty editor has no filter to save.
+  // An empty editor has no filter to save, and a windowed search no grouping.
+  runs.state.groupBy = null;
   explore.setLogchefqlCode("");
   await openMenu(host);
   const items = [...document.body.querySelectorAll<HTMLElement>("[role=menuitem]")];
@@ -148,6 +152,7 @@ it("saves the filter and time range only when checked, and only what a view can 
   await nextTick();
   expect(document.body.querySelector("[data-testid=view-include-filter]")?.hasAttribute("disabled")).toBe(true);
   expect(document.body.querySelector("[data-testid=view-include-time-range]")?.hasAttribute("disabled")).toBe(false);
+  expect(document.body.querySelector("[data-testid=view-include-group-by]")).toBeNull();
 });
 
 it("warns when a result with rows lacks a view column and names it", async () => {

@@ -673,6 +673,7 @@
   "explore.viewIncludeColumns": "Colonne e larghezze",
   "explore.viewIncludeSort": "Ordinamento",
   "explore.viewIncludeDisplayMode": "Modalità di visualizzazione",
+  "explore.viewIncludeGroupBy": "Raggruppamento dell'istogramma",
   "explore.viewIncludeFilter": "Filtro",
   "explore.viewIncludeTimeRange": "Intervallo di tempo",
   "explore.viewDefault": "Predefinita",
