@@ -65,3 +65,32 @@ it("skips a grouping whose column the ClickHouse table no longer has", () => {
   sources.state.currentSourceDetails = { source_type: "loki", columns: columns("host") };
   expect(histogram.groupByField).toBe("level");
 });
+
+it("groups by the severity field until something else is picked, and does not store it", () => {
+  const views = useSavedViewsStore();
+  const histogram = useExploreHistogramStore();
+  const show = (details: Record<string, unknown>) => {
+    sources.state.currentSourceDetails = { _meta_severity_field: "level", ...details };
+    return histogram.groupByField;
+  };
+  const clickhouse = { source_type: "clickhouse", columns: columns("level", "host") };
+  views.enter(2, 5, { views: [grouped(1, "host"), grouped(2, "")], default_view_id: null }, null);
+  expect(show(clickhouse)).toBe("level");
+  expect(show({ ...clickhouse, columns: columns("host") })).toBe("");
+  expect(show({ ...clickhouse, _meta_severity_field: undefined })).toBe("");
+  // VictoriaLogs lists only part of its fields.
+  expect(show({ source_type: "victorialogs", columns: columns("host") })).toBe("level");
+  expect(show({ source_type: "loki", columns: columns("level") })).toBe("");
+
+  show(clickhouse);
+  views.pick(1);
+  expect(histogram.groupByField).toBe("host");
+  views.pick(2);
+  expect(histogram.groupByField).toBe("");
+  views.pick(null);
+  expect(histogram.groupByField).toBe("level");
+  expect(localStorage.getItem("logchef-histogramGroupBy-5")).toBeNull();
+
+  histogram.setGroupByField("");
+  expect(histogram.groupByField).toBe("");
+});

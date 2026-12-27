@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer than 2 seconds runs in slots of its own, as many as
   `[alerts] max_concurrent_evaluations`, so a replica can run up to twice that
   many evaluations at once while rules are slow.
+- The Explorer histogram groups by the source's severity field until you pick
+  another **Group By** field or **No Grouping**. This applies to ClickHouse and
+  VictoriaLogs. Loki sources start with no grouping, because a grouped Loki
+  histogram needs extra queries.
 - A ClickHouse live tail whose filter matches nothing no longer rereads its
   whole session on every poll. While a tail is idle, a row that arrives much
   later than usual can take a few more polls to appear: up to 4 seconds more for
