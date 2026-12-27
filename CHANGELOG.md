@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A ClickHouse live tail no longer shows rows twice when more than 10,000
   matching rows fall inside `[tail] lookback_margin`, for example in a burst.
   Above 25,000 it stops looking for late rows further back instead.
+- A Grafana Loki live tail no longer uses more and more memory with a long
+  `[tail] lookback_margin` on a busy source. It has the same limit of 25,000 rows.
 - The Explorer histogram no longer draws a thin bar for a group that has no logs
   in a time bucket.
 - A restart no longer cuts off a notification that is being sent. The server

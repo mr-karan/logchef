@@ -623,9 +623,9 @@ Each ClickHouse and Grafana Loki poll rescans `lookback_margin` behind the curso
 to catch late arrivals. Entries with timestamps older than that window can be
 missed. While a ClickHouse tail finds nothing new, it reads the older part of
 the window less often, so a very late row can take a few more polls to appear.
-A ClickHouse tail remembers at most 25,000 rows of the window, to bound its
-memory. When more rows than that match, the window becomes as short as the rows
-it remembers: no row appears twice, but late arrivals can be missed. With the
+To bound its memory, a tail remembers at most 25,000 rows of the window. When
+more rows than that match, the window becomes as short as the rows it
+remembers, so rows do not repeat but late arrivals can be missed. With the
 default `5s` that takes more than 5,000 matching rows per second; with `60s`,
 more than about 400. A filter that matches fewer rows avoids it.
 The rescan cannot be turned off: an unset, zero or negative duration

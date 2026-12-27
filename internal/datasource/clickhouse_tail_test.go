@@ -28,10 +28,10 @@ func TestTailDedupProcess(t *testing.T) {
 	t.Parallel()
 
 	base := time.Date(2026, 7, 7, 10, 0, 0, 0, time.UTC)
-	dedup := newTailDedup()
+	seen := NewTailSeen()
 
 	// First poll: two rows, both fresh.
-	fresh, newest := dedup.process([]map[string]any{
+	fresh, newest := freshTailRows(seen, []map[string]any{
 		tsRow(base, "a"),
 		tsRow(base.Add(time.Second), "b"),
 	}, "timestamp")
@@ -43,8 +43,8 @@ func TestTailDedupProcess(t *testing.T) {
 	}
 
 	// Second poll re-fetches the boundary row "b" (inclusive >= cursor) plus a
-	// new row "c" sharing the same boundary second. "b" is deduped; "c" is fresh.
-	fresh, newest = dedup.process([]map[string]any{
+	// new row "c" sharing the same boundary second. "b" was sent; "c" is fresh.
+	fresh, newest = freshTailRows(seen, []map[string]any{
 		tsRow(base.Add(time.Second), "b"),
 		tsRow(base.Add(time.Second), "c"),
 	}, "timestamp")
@@ -63,21 +63,21 @@ func TestTailDedupEvictBefore(t *testing.T) {
 	t.Parallel()
 
 	base := time.Date(2026, 7, 7, 10, 0, 0, 0, time.UTC)
-	dedup := newTailDedup()
-	dedup.process([]map[string]any{
+	seen := NewTailSeen()
+	freshTailRows(seen, []map[string]any{
 		tsRow(base, "a"),
 		tsRow(base.Add(2*time.Second), "b"),
 	}, "timestamp")
 
 	// Advance cursor past "a"; only the boundary row "b" should be retained.
-	dedup.evictBefore(base.Add(2 * time.Second))
-	if len(dedup.seen) != 1 {
-		t.Fatalf("expected 1 retained key after eviction, got %d", len(dedup.seen))
+	seen.Forget(base.Add(2 * time.Second).UnixNano())
+	if len(seen.keys) != 1 {
+		t.Fatalf("expected 1 retained key after eviction, got %d", len(seen.keys))
 	}
 
-	// Re-feeding "a" now surfaces it as fresh (its dedup key was evicted), while
-	// "b" is still deduped.
-	fresh, _ := dedup.process([]map[string]any{
+	// Re-feeding "a" now surfaces it as fresh (its key was dropped), while
+	// "b" is still known.
+	fresh, _ := freshTailRows(seen, []map[string]any{
 		tsRow(base, "a"),
 		tsRow(base.Add(2*time.Second), "b"),
 	}, "timestamp")
@@ -171,7 +171,7 @@ func TestTailPollWindowStart(t *testing.T) {
 
 // TestTailBoundaryOverflowRecoveredViaMarginAndDedup covers a full page at a
 // shared timestamp. The forward drain uses a fixed lower bound and OFFSET,
-// while the dedup set filters overlap rows when the next scan cycle begins.
+// while TailSeen filters overlap rows when the next scan cycle begins.
 // This simulates a poll LIMIT of 2 cutting a 3-row tied timestamp short, then
 // recovering the missed row on the next page.
 func TestTailBoundaryOverflowRecoveredViaMarginAndDedup(t *testing.T) {
@@ -189,12 +189,12 @@ func TestTailBoundaryOverflowRecoveredViaMarginAndDedup(t *testing.T) {
 		tsRow(boundary, "c"),
 	}
 
-	dedup := newTailDedup()
+	seen := NewTailSeen()
 
 	// First poll: LIMIT cuts the tie short at 2 of the 3 tied rows (as
 	// ORDER BY timestamp ASC LIMIT simulatedBatchLimit would in ClickHouse).
 	firstBatch := all[:simulatedBatchLimit]
-	fresh1, newest1 := dedup.process(firstBatch, tsField)
+	fresh1, newest1 := freshTailRows(seen, firstBatch, tsField)
 	if len(fresh1) != 2 {
 		t.Fatalf("first poll: expected 2 fresh rows, got %d", len(fresh1))
 	}
@@ -202,7 +202,7 @@ func TestTailBoundaryOverflowRecoveredViaMarginAndDedup(t *testing.T) {
 		t.Fatalf("first poll: expected cursor to advance to %v, got %v", boundary, newest1)
 	}
 	cursor := newest1
-	dedup.evictBefore(tailPollWindowStart(sessionStart, cursor, margin))
+	seen.Forget(tailPollWindowStart(sessionStart, cursor, margin).UnixNano())
 
 	// The batch hit the limit, so TailLogs keeps the same lower bound and advances
 	// the page offset instead of waiting for the next tick. Because all three
@@ -212,7 +212,7 @@ func TestTailBoundaryOverflowRecoveredViaMarginAndDedup(t *testing.T) {
 	if windowStart.After(boundary) {
 		t.Fatalf("re-poll window %v must not be after the boundary %v", windowStart, boundary)
 	}
-	fresh2, newest2 := dedup.process(all, tsField)
+	fresh2, newest2 := freshTailRows(seen, all, tsField)
 	if !newest2.Equal(boundary) {
 		t.Fatalf("second poll: expected cursor to stay at %v, got %v", boundary, newest2)
 	}
@@ -429,14 +429,14 @@ func TestTailDedupIsBounded(t *testing.T) {
 
 	base := time.Date(2026, 7, 7, 10, 0, 0, 0, time.UTC)
 	for name, step := range map[string]time.Duration{"one timestamp": 0, "rising": time.Millisecond} {
-		dedup := newTailDedup()
-		const total = 3 * tailMaxDedupEntries
+		seen := NewTailSeen()
+		const total = 3 * tailMaxSeen
 		emitted := 0
 		for i := range total {
-			fresh, _ := dedup.process([]map[string]any{tsRow(base.Add(time.Duration(i)*step), strconv.Itoa(i))}, "timestamp")
+			fresh, _ := freshTailRows(seen, []map[string]any{tsRow(base.Add(time.Duration(i)*step), strconv.Itoa(i))}, "timestamp")
 			emitted += len(fresh)
-			if len(dedup.seen) > tailMaxDedupEntries {
-				t.Fatalf("%s: %d keys, want at most %d", name, len(dedup.seen), tailMaxDedupEntries)
+			if len(seen.keys) > tailMaxSeen {
+				t.Fatalf("%s: %d keys, want at most %d", name, len(seen.keys), tailMaxSeen)
 			}
 		}
 		if emitted != total {
@@ -445,11 +445,11 @@ func TestTailDedupIsBounded(t *testing.T) {
 	}
 }
 
-// TestTailBurstRepeatsNothing has more rows in the lookback window than the
-// dedup set held before (10,000), and more than it holds now.
+// TestTailBurstRepeatsNothing has many rows in the lookback window, and more
+// than TailSeen holds.
 func TestTailBurstRepeatsNothing(t *testing.T) {
 	t.Parallel()
-	for _, n := range []int{15_000, tailMaxDedupEntries + 10_000} {
+	for _, n := range []int{15_000, tailMaxSeen + 10_000} {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {

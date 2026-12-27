@@ -203,6 +203,26 @@ func TestTailBoundsRequestsPerTick(t *testing.T) {
 	c.assertEachOnce(t, 25000)
 }
 
+// TestTailRepeatsNothingPastTheSeenLimit has more entries in the lookback
+// window than datasource.TailSeen holds (25,000), and later entries that make
+// the tail read the window again.
+func TestTailRepeatsNothingPastTheSeenLimit(t *testing.T) {
+	const flood, later = 35_000, 5
+	f, server := newFakeLoki(t)
+	start := time.Unix(1_800_000_000, 0)
+	c := newTailCollector()
+	tl := fakeTailer(t, server, start, c, nil)
+	tl.margin = int64(time.Minute)
+
+	f.entries = append(entriesFrom(start.Add(time.Second), flood, 40*time.Microsecond, "flood"), entriesFrom(start.Add(10*time.Second), later, 2*time.Second, "later")...)
+	for i := range 20 {
+		if err := tl.tick(t.Context(), start.Add(time.Duration(3+2*i)*time.Second).UnixNano()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.assertEachOnce(t, flood+later)
+}
+
 func TestTailLogsRejectsMetricQuery(t *testing.T) {
 	f, server := newFakeLoki(t)
 	f.handle = func(w http.ResponseWriter, _ *http.Request) {
