@@ -83,7 +83,7 @@ const chartModel = computed(() =>
   buildHistogramChartModel(
     histogramData.value,
     currentGranularity.value,
-    Boolean(histogram.groupByField && histogram.groupByField !== "__none__"),
+    !windowed.value && histogram.groupByField !== "",
   ),
 );
 

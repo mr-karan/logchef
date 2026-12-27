@@ -673,6 +673,7 @@
   "explore.viewIncludeColumns": "कॉलम और चौड़ाई",
   "explore.viewIncludeSort": "क्रम",
   "explore.viewIncludeDisplayMode": "डिस्प्ले मोड",
+  "explore.viewIncludeGroupBy": "हिस्टोग्राम समूहीकरण",
   "explore.viewIncludeFilter": "फ़िल्टर",
   "explore.viewIncludeTimeRange": "समय सीमा",
   "explore.viewDefault": "डिफ़ॉल्ट",

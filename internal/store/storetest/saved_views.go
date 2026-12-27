@@ -99,12 +99,13 @@ func testSavedViewRoundTrip(t *testing.T, ctx context.Context, s store.Store) {
 	f := seedSavedViews(t, ctx, s, "roundtrip")
 	width := 190
 	mode := models.DisplayModeCompact
-	filter, tr := `level = "error"`, "1h"
+	groupBy, filter, tr := "", `level = "error"`, "1h"
 	def := models.SavedViewDefinition{
 		Version:     1,
 		Columns:     []models.SavedViewColumn{{Name: "timestamp", Width: &width}, {Name: "msg"}},
 		Sort:        []models.SavedViewSort{{Column: "timestamp", Desc: true}},
 		DisplayMode: &mode,
+		GroupBy:     &groupBy,
 		Filter:      &filter,
 		TimeRange:   &tr,
 	}

@@ -149,7 +149,7 @@ const warningText = computed(() => {
     <!-- Right: Group By + Export + View Toggles. Group By lives here, not centred,
          so it stays put when the stats on the left change width. -->
     <div class="flex shrink-0 items-center gap-1">
-      <div v-if="isHistogramEligible && !runs.windowed" class="mr-2">
+      <div v-if="isHistogramEligible && runs.groupBy !== null" class="mr-2">
         <GroupBySelector :available-fields="availableFields" />
       </div>
       <!-- Download Button (only for sources advertising the exports capability) -->

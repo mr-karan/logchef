@@ -228,6 +228,7 @@ name = "nginx"
   description = "Requests that failed"
   default = true
   display_mode = "table"
+  group_by = "status"
   time_range = "1h"
   filter = 'status >= 400'
   sort = [{ column = "timestamp", desc = true }]
@@ -242,6 +243,7 @@ name = "nginx"
 | `columns` | No | Visible columns in order, 1 to 200 entries. `name` is the column, `width` an optional width from 50 to 3,000 pixels. Columns not listed are hidden |
 | `sort` | No | 1 to 3 entries, most significant first. `column` and an optional `desc` |
 | `display_mode` | No | `table`, `compact` or `json` |
+| `group_by` | No | The field the histogram groups by, up to 512 bytes. `""` means no grouping |
 | `filter` | No | A LogchefQL query that fills an empty editor, up to 8,192 bytes |
 | `time_range` | No | A relative range in minutes, hours, days or weeks: `15m`, `1h`, `7d`, `2w` |
 

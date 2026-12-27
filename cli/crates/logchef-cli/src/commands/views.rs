@@ -52,7 +52,14 @@ enum OutputFormat {
 }
 
 /// Definition keys in the order the list shows them.
-const PARTS: [&str; 5] = ["columns", "sort", "display_mode", "filter", "time_range"];
+const PARTS: [&str; 6] = [
+    "columns",
+    "sort",
+    "display_mode",
+    "group_by",
+    "filter",
+    "time_range",
+];
 
 pub async fn run(args: ViewsArgs, global: GlobalArgs) -> Result<()> {
     match args.command {
@@ -183,7 +190,7 @@ mod tests {
                 {"id": 7, "name": "Errors", "scope": "team", "is_default": false,
                  "definition": {"version": 1, "sort": [{"column": "ts", "desc": true}]}},
                 {"id": 9, "name": "Wide", "scope": "source", "is_default": true,
-                 "definition": {"version": 1, "display_mode": "table", "time_range": "1h"}}
+                 "definition": {"version": 1, "display_mode": "table", "group_by": "level", "time_range": "1h"}}
             ],
             "default_view_id": 3
         }))
@@ -227,6 +234,7 @@ mod tests {
                     "source",
                     "scope",
                     "display_mode,",
+                    "group_by,",
                     "time_range"
                 ],
             ]

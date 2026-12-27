@@ -513,7 +513,7 @@ describe("Explorer history navigation", () => {
     await settle();
     variables.setAllVariable(env("staging"));
 
-    useExploreRuns().setGroupByField("level");
+    useExploreHistogramStore().setGroupByField("level");
     await flush();
     expect(vi.mocked(exploreApi.getHistogramData).mock.lastCall?.[1]).toMatchObject({ group_by: "level", variables: [{ name: "env", value: "prod" }] });
   });
@@ -551,7 +551,8 @@ describe("Explorer history navigation", () => {
       nav.run();
       await settle();
     }
-    runs.setGroupByField("level");
+    histogram.setGroupByField("level");
+    await flush();
     expect(fetchHistogram).not.toHaveBeenCalled();
     expect(histogram.histogramData).toEqual([]);
 

@@ -238,6 +238,7 @@ func SavedViewFields(v *models.SavedView) *Fields {
 		Set("managed", v.Managed).
 		Set("column_count", len(d.Columns)).
 		Set("display_mode", d.DisplayMode).
+		Set("group_by", d.GroupBy).
 		Set("time_range", d.TimeRange)
 	if d.Filter == nil {
 		return f.Set("filter_language", nil)

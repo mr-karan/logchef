@@ -17,6 +17,8 @@ export interface SavedViewDefinition {
   columns?: SavedViewColumn[]
   sort?: SavedViewSort[]
   display_mode?: 'table' | 'compact' | 'json'
+  /** The histogram's group-by field. Empty means no grouping. */
+  group_by?: string
   filter?: string
   time_range?: string
 }

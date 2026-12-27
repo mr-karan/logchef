@@ -13,7 +13,9 @@ a section of this RFC refer to that text.
 
 - A saved view is its own stored object, not an extension of saved queries.
   It belongs to one source and holds columns with order and widths, sort,
-  display mode, an optional LogchefQL filter and an optional time range.
+  display mode, histogram grouping, an optional LogchefQL filter and an
+  optional time range. The grouping was added after v2.10.0, as an optional
+  part of version 1 and without a migration.
 - Three scopes: personal, team and source. Each scope can mark one default
   per source. Personal wins over team, team over source.
 - The Explorer URL names the active view as `view=<id>`, next to any target.
@@ -51,7 +53,7 @@ a section of this RFC refer to that text.
 
 - Native SQL as a view's filter. A SQL query names its own columns, so it is
   a saved query.
-- Histogram group-by, wrap, row limit and the fields panel in a view. The
+- Wrap, row limit and the fields panel in a view. The
   definition is versioned, so a part can be added without a migration.
 - Views for dashboards and alerts.
 - `logchef query --view`.

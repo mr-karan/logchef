@@ -585,7 +585,7 @@ onBeforeRouteLeave(() => {
 // server refuses a share with a layout, the user can share the query alone.
 const shareRefusal = ref<string | null>(null);
 
-const handleShare = () => shareQuery(savedViews.shareLayout(displayMode.value));
+const handleShare = () => shareQuery(savedViews.shareLayout(displayMode.value, runs.groupBy));
 
 const shareQuery = async (layout: SavedViewDefinition | null) => {
   try {
