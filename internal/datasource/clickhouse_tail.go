@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math/bits"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -36,10 +35,6 @@ const (
 	// defaultTailLookbackMargin is the fallback re-scan window when the request
 	// carries none (e.g. a caller that doesn't populate it, such as a test).
 	defaultTailLookbackMargin = 5 * time.Second
-	// tailMaxDedupEntries bounds the memory of the overlap deduplicator. When
-	// the lookback window holds more rows, the tail shortens the window, so it
-	// can miss late rows but does not repeat any.
-	tailMaxDedupEntries = 25_000
 )
 
 // TailLogs polls the source table on a ticker, emitting rows newer than a
@@ -48,9 +43,8 @@ const (
 // session start. Each poll re-scans a trailing lookbackMargin window behind
 // the cursor — not just the cursor itself — so rows that finish ingesting
 // slightly behind the cursor (ingestion lag, batched inserts arriving after
-// their own timestamp was already polled past) are still picked up. A bounded
-// dedup set suppresses the overlap, and the window never reaches behind the
-// rows that the set still knows.
+// their own timestamp was already polled past) are still picked up. TailSeen
+// suppresses the overlap, and can shorten the window to bound its memory.
 // The margin window never
 // reaches before the session's start time, so it cannot re-scan history from
 // before the tail began. The cursor follows matching rows, so a filter that
@@ -111,7 +105,7 @@ type tailPollFunc func(ctx context.Context, from, to time.Time, offset int) (row
 
 func (p *ClickHouseProvider) pollTailLogs(ctx context.Context, source *models.Source, now func(context.Context) time.Time, poll tailPollFunc, emit TailEmitter, interval, margin time.Duration) error {
 	tsField := source.MetaTSField
-	dedup := newTailDedup()
+	seen := NewTailSeen()
 
 	sessionStart := now(ctx)
 	cursor := sessionStart
@@ -135,7 +129,7 @@ func (p *ClickHouseProvider) pollTailLogs(ctx context.Context, source *models.So
 	from := time.Time{}
 	offset := 0
 	for {
-		windowStart := dedup.clamp(tailPollWindowStart(sessionStart, cursor, margin))
+		windowStart := time.Unix(0, seen.From(tailPollWindowStart(sessionStart, cursor, margin).UnixNano()))
 		if !draining {
 			scanUpperBound = now(ctx)
 			usualEnd := scanUpperBound.Add(cursor.Sub(matchedAt))
@@ -163,11 +157,11 @@ func (p *ClickHouseProvider) pollTailLogs(ctx context.Context, source *models.So
 			}
 		} else {
 			consecutiveFailures = 0
-			fresh, newest := dedup.process(rows, tsField)
+			fresh, newest := freshTailRows(seen, rows, tsField)
 			if !newest.IsZero() && newest.After(cursor) {
 				cursor = newest
 			}
-			dedup.evictBefore(tailPollWindowStart(sessionStart, cursor, margin))
+			seen.Forget(tailPollWindowStart(sessionStart, cursor, margin).UnixNano())
 			if len(fresh) > 0 {
 				matchedAt, idlePolls = scanUpperBound, 0
 				if err := emit(fresh); err != nil {
@@ -319,94 +313,19 @@ func buildTailPollSQL(fullTableName, tsField, filter string, cursor, upperBound 
 	return sb.String()
 }
 
-// tailDedup tracks the rows already emitted so a re-fetched boundary timestamp
-// (from the inclusive >= cursor window) does not surface a row twice.
-type tailDedup struct {
-	seen map[tailKey]struct{}
-	// floor is where the known rows start. Rows before it were forgotten to
-	// keep seen at tailMaxDedupEntries. Zero means that none were.
-	floor time.Time
-	// newest is the newest timestamp processed.
-	newest time.Time
-}
-
-// tailKey identifies a row: its timestamp in Unix nanoseconds and a hash of
-// its fields.
-type tailKey struct {
-	ts  int64
-	sum uint64
-}
-
-func newTailDedup() *tailDedup {
-	return &tailDedup{seen: make(map[tailKey]struct{})}
-}
-
-// process returns the rows not previously emitted and the newest timestamp
+// freshTailRows returns the rows not previously emitted and the newest timestamp
 // observed across the whole batch (seen or not), which drives the cursor.
-func (d *tailDedup) process(rows []map[string]any, tsField string) (fresh []map[string]any, newest time.Time) {
+func freshTailRows(seen *TailSeen, rows []map[string]any, tsField string) (fresh []map[string]any, newest time.Time) {
 	for _, row := range rows {
 		ts := extractRowTime(row[tsField])
 		if ts.After(newest) {
 			newest = ts
 		}
-		// A scan reads forward, so a row at the newest timestamp is new even
-		// when the floor has passed it. An older one may have been emitted.
-		if ts.Before(d.floor) && ts.Before(d.newest) {
-			continue
+		if seen.Add(tailDedupKey(row, ts)) {
+			fresh = append(fresh, row)
 		}
-		if ts.After(d.newest) {
-			d.newest = ts
-		}
-		key := tailDedupKey(row, ts)
-		if _, ok := d.seen[key]; ok {
-			continue
-		}
-		if len(d.seen) >= tailMaxDedupEntries {
-			d.forgetOldest()
-		}
-		d.seen[key] = struct{}{}
-		fresh = append(fresh, row)
 	}
 	return fresh, newest
-}
-
-// forgetOldest drops the oldest quarter of the keys, and every other key that
-// shares the last dropped timestamp, and raises the floor past them. The rest
-// moves to a new map, because a map that is deleted from can keep growing.
-func (d *tailDedup) forgetOldest() {
-	stamps := make([]int64, 0, len(d.seen))
-	for key := range d.seen {
-		stamps = append(stamps, key.ts)
-	}
-	slices.Sort(stamps)
-	from := stamps[len(stamps)/4] + 1
-	d.floor = time.Unix(0, from)
-	kept := make(map[tailKey]struct{}, len(stamps))
-	for key := range d.seen {
-		if key.ts >= from {
-			kept[key] = struct{}{}
-		}
-	}
-	d.seen = kept
-}
-
-// clamp moves a window start up to the floor.
-func (d *tailDedup) clamp(windowStart time.Time) time.Time {
-	if windowStart.Before(d.floor) {
-		return d.floor
-	}
-	return windowStart
-}
-
-// evictBefore drops dedup keys older than the cursor. Anything older than the
-// inclusive poll window cannot reappear, so it is safe to forget.
-func (d *tailDedup) evictBefore(cursor time.Time) {
-	from := cursor.UnixNano()
-	for key := range d.seen {
-		if key.ts < from {
-			delete(d.seen, key)
-		}
-	}
 }
 
 // tailDedupKey fingerprints a row: the timestamp plus a hash over its sorted
@@ -422,7 +341,7 @@ func (d *tailDedup) evictBefore(cursor time.Time) {
 // would require either a schema change (a mandatory unique row ID column) or
 // tracking result-set position, neither of which this stream boundary API
 // exposes.
-func tailDedupKey(row map[string]any, ts time.Time) tailKey {
+func tailDedupKey(row map[string]any, ts time.Time) TailKey {
 	keys := make([]string, 0, len(row))
 	for k := range row {
 		keys = append(keys, k)
@@ -436,7 +355,7 @@ func tailDedupKey(row map[string]any, ts time.Time) tailKey {
 		_, _ = fmt.Fprint(h, row[k])
 		_, _ = h.Write([]byte{0})
 	}
-	return tailKey{ts: ts.UnixNano(), sum: h.Sum64()}
+	return TailKey{TS: ts.UnixNano(), Sum: h.Sum64()}
 }
 
 // extractRowTime coerces a timestamp column value to time.Time, handling the

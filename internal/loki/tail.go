@@ -33,7 +33,7 @@ const (
 // (RFC 0011 "Live tail"). Loki's /tail WebSocket is not used: it rejects a
 // multi-tenant org ID, is capped at ten per tenant, and proxies often do not
 // upgrade the connection. Each poll rescans a margin behind the cursor, so an
-// entry that arrives late is still read, and a set of emitted keys drops the
+// entry that arrives late is still read, and datasource.TailSeen drops the
 // overlap.
 func (p *Provider) TailLogs(ctx context.Context, source *models.Source, req datasource.TailRequest, emit datasource.TailEmitter) error {
 	conn, err := p.connectionForSource(source)
@@ -109,26 +109,18 @@ type tailEmitError struct{ err error }
 func (e *tailEmitError) Error() string { return e.err.Error() }
 func (e *tailEmitError) Unwrap() error { return e.err }
 
-// tailKey identifies an entry by its timestamp and a hash of its label
-// string and line, so the emitted set does not hold whole lines.
-type tailKey struct {
-	ts  int64
-	sum [16]byte
-}
-
-func keyOf(e logEntry) tailKey {
-	h := fnv.New128a()
+// keyOf identifies an entry by its timestamp and a hash of its label string
+// and line.
+func keyOf(e logEntry) datasource.TailKey {
+	h := fnv.New64a()
 	_, _ = h.Write([]byte(e.labelKey))
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write([]byte(e.line))
-	k := tailKey{ts: e.ts}
-	h.Sum(k.sum[:0])
-	return k
+	return datasource.TailKey{TS: e.ts, Sum: h.Sum64()}
 }
 
 // tailer holds the poll state between ticks. Times are Unix nanoseconds.
-// A request reads [scanFrom, upper). cursor is the newest timestamp emitted,
-// and emitted holds the keys of the entries in [windowStart(), cursor].
+// A request reads [scanFrom, upper). cursor is the newest timestamp emitted.
 type tailer struct {
 	fetch     func(ctx context.Context, start, end int64, limit int) (*rangePage, error)
 	emit      datasource.TailEmitter
@@ -143,7 +135,7 @@ type tailer struct {
 	upper        int64
 	// draining is set while a full page leaves entries before upper unread.
 	draining bool
-	emitted  map[tailKey]struct{}
+	seen     *datasource.TailSeen
 }
 
 func newTailer(start int64, margin time.Duration, conn models.LokiConnectionInfo, emit datasource.TailEmitter, log *slog.Logger) *tailer {
@@ -154,14 +146,14 @@ func newTailer(start int64, margin time.Duration, conn models.LokiConnectionInfo
 		margin:       int64(margin),
 		sessionStart: start,
 		cursor:       start,
-		emitted:      map[tailKey]struct{}{},
+		seen:         datasource.NewTailSeen(),
 	}
 }
 
 // windowStart is where a normal poll starts: the margin behind the cursor,
-// but not before the session.
+// but not before the session or the oldest entry that seen still knows.
 func (t *tailer) windowStart() int64 {
-	return max(t.sessionStart, t.cursor-t.margin)
+	return t.seen.From(max(t.sessionStart, t.cursor-t.margin))
 }
 
 // tick reads pages until a short page drains the window or the page bound is
@@ -222,20 +214,13 @@ func (t *tailer) tick(ctx context.Context, now int64) error {
 func (t *tailer) emitFresh(entries []logEntry) error {
 	var fresh []map[string]any
 	for _, entry := range entries {
-		key := keyOf(entry)
-		if _, ok := t.emitted[key]; ok {
+		if !t.seen.Add(keyOf(entry)) {
 			continue
 		}
-		t.emitted[key] = struct{}{}
 		t.cursor = max(t.cursor, entry.ts)
 		fresh = append(fresh, entry.row())
 	}
-	floor := t.windowStart()
-	for key := range t.emitted {
-		if key.ts < floor {
-			delete(t.emitted, key)
-		}
-	}
+	t.seen.Forget(t.windowStart())
 	if len(fresh) == 0 {
 		return nil
 	}
