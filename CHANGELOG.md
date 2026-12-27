@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-27
+
+### Check before you upgrade
+
+- **No database migration.** The metadata database stays at version 62 (SQLite)
+  or 36 (Postgres), so you can go back to 2.10.0 on the same database. 2.10.0
+  ignores the histogram grouping in saved views and share links, and editing such
+  a view there removes its grouping. After going back, reload Explorer pages that
+  are still open, or they cannot save a view or make a share link.
+- **Explorer histograms start grouped by severity** on ClickHouse and
+  VictoriaLogs sources with a severity field, until someone picks another field
+  or **No Grouping**. It is still one query per search, but a heavier one: in our
+  tests 75 ms instead of 34 ms for 9.2 million rows in ClickHouse, and 25 ms
+  instead of 6 ms in VictoriaLogs.
+- **A server can evaluate up to twice as many alert rules at once** while some of
+  them take longer than 2 seconds: 8 instead of 4 by default. If that is too much
+  for your log database, halve `[alerts] max_concurrent_evaluations`.
+- **This upgrade can still send an alert twice.** The version that you stop does
+  not wait for a notification that it is sending. From 2.11.0 on, a restart gives
+  it up to 3 seconds.
+- **Scripts that wait for the health endpoint:** it now answers before
+  VictoriaLogs and Loki sources are checked, so such a source can show as
+  disconnected for a moment after the start.
+- **A live tail on a very busy source can miss rows that arrive late.** It
+  remembers the last 25,000 matching rows. With the default
+  `[tail] lookback_margin` of 5 seconds, that is reached above 5,000 matching rows
+  per second.
+
 ### Added
 
 - The Explorer remembers the histogram's **Group By** field for each source in
@@ -3188,7 +3216,8 @@ Initial public release.
 - Embedded web UI
 - Prometheus metrics endpoint
 
-[Unreleased]: https://github.com/mr-karan/logchef/compare/v2.10.0...HEAD
+[Unreleased]: https://github.com/mr-karan/logchef/compare/v2.11.0...HEAD
+[2.11.0]: https://github.com/mr-karan/logchef/compare/v2.10.0...v2.11.0
 [2.10.0]: https://github.com/mr-karan/logchef/compare/v2.9.0...v2.10.0
 [2.9.0]: https://github.com/mr-karan/logchef/compare/v2.8.3...v2.9.0
 [2.8.3]: https://github.com/mr-karan/logchef/compare/v2.8.2...v2.8.3
