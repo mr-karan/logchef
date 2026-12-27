@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A restart no longer cuts off a notification that is being sent. The server
+  gives it up to 3 seconds to finish. Before, the receiver could get the same
+  alert twice.
 - The Silences, Destinations and Reports pages show only the error and a Retry
   button when their list fails to load. Silences and Destinations also said that
   nothing exists yet, and Reports showed no error.
