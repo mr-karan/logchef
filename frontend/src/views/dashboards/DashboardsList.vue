@@ -39,6 +39,7 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
+import ErrorAlert from "@/components/ui/ErrorAlert.vue";
 import {
   EmptyState,
   LoadingState,
@@ -58,7 +59,7 @@ import { clampDashboardName, copyableDashboardPanels, dashboardCopyName, emptyDa
 import { dashboardNeedsReload, dashboardsApi, type Dashboard, type DashboardSummary, type DashboardVizType } from "@/api/dashboards";
 import { useToast } from "@/composables/useToast";
 import { TOAST_DURATION } from "@/lib/constants";
-import { isSuccessResponse } from "@/api/types";
+import { getErrorMessage, isSuccessResponse } from "@/api/types";
 
 const { t, locale } = useI18n();
 const { toast } = useToast();
@@ -71,6 +72,7 @@ const teamsStore = useTeamsStore();
 const preferencesStore = usePreferencesStore();
 
 const isLoading = computed(() => store.isLoadingOperation("fetchDashboards"));
+const loadError = ref<string | null>(null);
 const dashboards = computed(() => store.dashboards);
 const demoReadOnly = computed(() => metaStore.demoReadOnly);
 
@@ -114,9 +116,12 @@ const viewMode = computed<ViewMode>({
   },
 });
 
-onMounted(() => {
-  void store.fetchDashboards();
-});
+async function loadDashboards() {
+  const result = await store.fetchDashboards();
+  loadError.value = result.success ? null : getErrorMessage(result.error);
+}
+
+onMounted(loadDashboards);
 
 function openDashboard(id: number) {
   router.push(`/dashboards/${id}`);
@@ -319,6 +324,14 @@ function deleteAction(d: DashboardSummary) {
     </div>
 
     <LoadingState v-if="isLoading && dashboards.length === 0" />
+
+    <ErrorAlert
+      v-else-if="loadError && dashboards.length === 0"
+      :error="loadError"
+      :title="t('ui.failedToLoad')"
+      :retry-label="t('ui.retry')"
+      @retry="loadDashboards"
+    />
 
     <EmptyState
       v-else-if="dashboards.length === 0"

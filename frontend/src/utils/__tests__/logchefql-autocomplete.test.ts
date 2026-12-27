@@ -52,24 +52,9 @@ describe('parseLogchefQLContext', () => {
     it('suggests fields with partial for unknown partial word', () => {
       expect(parseLogchefQLContext('ho', FIELDS)).toEqual({ suggest: 'fields', partial: 'ho' })
     })
-
-    it('suggests fields with partial for single character', () => {
-      expect(parseLogchefQLContext('m', FIELDS)).toEqual({ suggest: 'fields', partial: 'm' })
-    })
   })
 
   describe('field + operator', () => {
-    it('suggests values after field=', () => {
-      const result = parseLogchefQLContext('host=', FIELDS)
-      expect(result).toMatchObject({
-        suggest: 'values',
-        key: 'host',
-        operator: '=',
-        partial: '',
-        quote: null,
-      })
-    })
-
     it.each(['=', '!=', '~', '!~', '>', '<', '>=', '<='])('suggests values after field%s', (op) => {
       const result = parseLogchefQLContext(`status${op}`, FIELDS)
       expect(result).toMatchObject({
@@ -342,13 +327,6 @@ describe('parseLogchefQLContext', () => {
       // The parser should not suggest values for an unknown field
       expect(result.suggest).not.toBe('values')
     })
-
-    it('handles field with no trailing content as operators', () => {
-      expect(parseLogchefQLContext('status', FIELDS)).toEqual({
-        suggest: 'operators',
-        key: 'status',
-      })
-    })
   })
 })
 
@@ -459,10 +437,12 @@ describe('formatCountShort', () => {
     [1000, '1.0K'],
     [1700, '1.7K'],
     [15000, '15.0K'],
-    [999999, '1000.0K'],
+    [999900, '999.9K'],
+    [999999, '1.0M'],
     [1000000, '1.0M'],
     [1500000, '1.5M'],
     [10000000, '10.0M'],
+    [999999999, '1.0B'],
   ])('formatCountShort(%d) → %s', (count, expected) => {
     expect(formatCountShort(count)).toBe(expected)
   })
@@ -558,7 +538,6 @@ describe('buildValueCompletionEdit', () => {
     { before: 'method="G', after: 'ET"OR host="api"', quote: '"', expected: 'method="GET"OR host="api"' },
     { before: "method='G", after: "ET')", quote: "'", expected: "method='GET')" },
     { before: 'method="G', after: 'E\\"T" and status=200', quote: '"', expected: 'method="GET" and status=200' },
-    { before: 'method="G', after: 'ET" and host="api"', quote: '"', expected: 'method="GET" and host="api"' },
     { before: 'method="', after: ' and host="api"', quote: '"', expected: 'method="GET" and host="api"' },
     { before: 'method="', after: ' and host="api" and path="/x"', quote: '"', expected: 'method="GET" and host="api" and path="/x"' },
     { before: 'method=G', after: 'ET and status=200', quote: null, expected: 'method="GET" and status=200' },

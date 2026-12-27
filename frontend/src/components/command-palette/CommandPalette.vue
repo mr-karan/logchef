@@ -23,6 +23,7 @@ import { navigateFromPalette } from '@/lib/exploreHandoff';
 import { platformModifier } from '@/lib/platformModifier';
 import { EXPLORE_PATH } from '@/lib/exploreLocation';
 import { epochMs } from '@/utils/timeWindow';
+import { copyText } from '@/utils/clipboard';
 import { createCatalog } from './catalog';
 import { routePages } from './pages';
 import { buildPaletteView, type KeyName, type PaletteContext, type PaletteEffect } from './palette';
@@ -195,7 +196,7 @@ async function dispatch(effect: PaletteEffect | null) {
       }
       case 'setTheme': await preferences.updatePreferences({ theme: effect.mode }); break;
       case 'setTimezone': await preferences.updatePreferences({ timezone: effect.timezone }); break;
-      case 'copyLink': await navigator.clipboard.writeText(window.location.href); toast({ title: t('palette.linkCopied') }); break;
+      case 'copyLink': await copyText(window.location.href); toast({ title: t('palette.linkCopied') }); break;
       case 'openDocs': window.open('https://logchef.app', '_blank', 'noopener,noreferrer'); break;
       case 'signOut': catalog.clear(); await auth.logout(); break;
       default: { const exhaustive: never = effect; return exhaustive; }

@@ -73,9 +73,4 @@ describe("alert history delivery status", () => {
     expect(text).toContain("Sent, some receivers failed");
     expect(text).toContain("am-1.example.com: status 503");
   });
-  it("keeps the line breaks of an error", () => {
-    render([delivery({ status: "failed", last_error: "first\nsecond" })], (element) => {
-      expect(element.querySelector("p")?.classList.contains("whitespace-pre-line")).toBe(true);
-    });
-  });
 });

@@ -419,12 +419,6 @@ func TestHandleUpdateDashboardRevision(t *testing.T) {
 		return d
 	}
 
-	for _, name := range []string{"stale body one", "stale body two"} {
-		status, resp := put(updateBody(t, name, nil, team.ID, src.ID))
-		if status != http.StatusPreconditionRequired || !strings.Contains(fmt.Sprint(resp["message"]), "Reload the page") {
-			t.Fatalf("update without a revision: status %d body %v", status, resp)
-		}
-	}
 	status, resp := put(updateBody(t, "Ops v2", nil, team.ID, src.ID))
 	if status != http.StatusPreconditionRequired || !strings.Contains(fmt.Sprint(resp["message"]), "Reload the page") {
 		t.Fatalf("update without a revision: status %d body %v, want 428 and the reload message", status, resp)

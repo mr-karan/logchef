@@ -349,22 +349,45 @@ func lockedDashboardPanels(ctx context.Context, db store.StoreOps, p access.Prin
 	if p.RequireGlobalAdmin() == nil {
 		return nil, nil
 	}
+	type teamSource struct {
+		team   models.TeamID
+		source models.SourceID
+	}
+	linked := make(map[teamSource]bool)
 	locked := make(map[string]struct{})
 	for _, ref := range refs {
-		teamID := models.TeamID(ref.TeamID)
-		if _, member := roles[teamID]; !member {
+		pair := teamSource{models.TeamID(ref.TeamID), models.SourceID(ref.SourceID)}
+		if _, member := roles[pair.team]; !member {
 			locked[ref.PanelID] = struct{}{}
 			continue
 		}
-		hasAccess, err := db.TeamHasSource(ctx, teamID, models.SourceID(ref.SourceID))
-		if err != nil {
-			return nil, fmt.Errorf("failed to check panel source access: %w", err)
+		hasAccess, checked := linked[pair]
+		if !checked {
+			var err error
+			if hasAccess, err = db.TeamHasSource(ctx, pair.team, pair.source); err != nil {
+				return nil, fmt.Errorf("failed to check panel source access: %w", err)
+			}
+			linked[pair] = hasAccess
 		}
 		if !hasAccess {
 			locked[ref.PanelID] = struct{}{}
 		}
 	}
 	return locked, nil
+}
+
+// ViewDashboard is UserCanViewDashboard and BuildDashboardResponse on one read
+// of the caller's team roles. A caller who may not view the dashboard gets
+// ErrDashboardForbidden.
+func ViewDashboard(ctx context.Context, db store.StoreOps, p access.Principal, client models.DashboardClient, dashboard *models.Dashboard) (*models.DashboardResponse, error) {
+	canView, roles, err := dashboardVisibility(ctx, db, p, dashboard)
+	if err != nil {
+		return nil, err
+	}
+	if !canView {
+		return nil, ErrDashboardForbidden
+	}
+	return buildDashboardResponse(ctx, db, p, roles, client, dashboard)
 }
 
 // BuildDashboardResponse shapes a stored row for one caller and one client. It
@@ -375,6 +398,11 @@ func lockedDashboardPanels(ctx context.Context, db store.StoreOps, p access.Prin
 // from their current source access, redacts them and sets can_edit. The
 // caller has already passed UserCanViewDashboard.
 func BuildDashboardResponse(ctx context.Context, db store.StoreOps, log *slog.Logger, p access.Principal, client models.DashboardClient, dashboard *models.Dashboard) (*models.DashboardResponse, error) {
+	return buildDashboardResponse(ctx, db, p, nil, client, dashboard)
+}
+
+// buildDashboardResponse loads the caller's team roles when roles is nil.
+func buildDashboardResponse(ctx context.Context, db store.StoreOps, p access.Principal, roles teamRoles, client models.DashboardClient, dashboard *models.Dashboard) (*models.DashboardResponse, error) {
 	resp := &models.DashboardResponse{
 		ID:             dashboard.ID,
 		Name:           dashboard.Name,
@@ -410,9 +438,10 @@ func BuildDashboardResponse(ctx context.Context, db store.StoreOps, log *slog.Lo
 	if err != nil {
 		return nil, fmt.Errorf("failed to read panel references: %w", err)
 	}
-	roles, err := dashboardTeamRoles(ctx, db, p)
-	if err != nil {
-		return nil, err
+	if roles == nil {
+		if roles, err = dashboardTeamRoles(ctx, db, p); err != nil {
+			return nil, err
+		}
 	}
 	locked, err := lockedDashboardPanels(ctx, db, p, roles, refs)
 	if err != nil {
@@ -447,28 +476,35 @@ func dashboardStub(resp *models.DashboardResponse) *models.DashboardResponse {
 // scheduled report), or a member of any team referenced by the panels. A
 // corrupt row is visible only to its creator and admins.
 func UserCanViewDashboard(ctx context.Context, db store.StoreOps, p access.Principal, dashboard *models.Dashboard) (bool, error) {
+	canView, _, err := dashboardVisibility(ctx, db, p, dashboard)
+	return canView, err
+}
+
+// dashboardVisibility decides UserCanViewDashboard and returns the caller's
+// team roles, or nil when the decision did not need them.
+func dashboardVisibility(ctx context.Context, db store.StoreOps, p access.Principal, dashboard *models.Dashboard) (bool, teamRoles, error) {
 	if p.User == nil || dashboard == nil {
-		return false, nil
+		return false, nil, nil
 	}
 	if DashboardCreatorOrAdmin(dashboard.CreatedBy, p) {
-		return true, nil
+		return true, nil, nil
 	}
 	// A row with a feature this server does not know is readable enough for
 	// visibility; any other row that fails validation is corrupt.
 	if len(models.DashboardPanelsUnknownFeatures(dashboard.PanelsJSON)) == 0 {
 		if err := models.ValidateDashboardPanels(dashboard.PanelsJSON); err != nil {
-			return false, nil //nolint:nilerr // a corrupt blob grants no team-based visibility
+			return false, nil, nil //nolint:nilerr // a corrupt blob grants no team-based visibility
 		}
 	}
 	refs, err := models.DashboardPanelRefs(dashboard.PanelsJSON)
 	if err != nil || len(refs) == 0 {
-		return false, nil //nolint:nilerr // an unreadable blob grants no team-based visibility
+		return false, nil, nil //nolint:nilerr // an unreadable blob grants no team-based visibility
 	}
 	roles, err := dashboardTeamRoles(ctx, db, p)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
-	return roles.memberOfAny(panelRefTeamIDs(refs)), nil
+	return roles.memberOfAny(panelRefTeamIDs(refs)), roles, nil
 }
 
 func canEditSharedDashboard(roles teamRoles, refs []models.DashboardPanelRef, locked map[string]struct{}) bool {

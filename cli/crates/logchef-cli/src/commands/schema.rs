@@ -1,12 +1,12 @@
 use anyhow::{Context, Result};
 use clap::Args;
-use inquire::Select;
 use logchef_core::Config;
-use logchef_core::api::{Client, Column};
+use logchef_core::api::Column;
 use logchef_core::cache::Cache;
 
 use crate::cli::GlobalArgs;
-use crate::commands::{cache_sources, resolve_source, resolve_team};
+use crate::commands::prompt::{prompt_source, prompt_team};
+use crate::commands::{resolve_source, resolve_team};
 use crate::session;
 use crate::ui;
 
@@ -49,7 +49,7 @@ pub async fn run(args: SchemaArgs, global: GlobalArgs) -> Result<()> {
         && crate::ui::interactive();
 
     let team_id = if is_interactive {
-        prompt_team_interactive(client, &mut cache).await?
+        prompt_team(client, &mut cache).await?
     } else {
         resolve_team(
             client,
@@ -61,7 +61,7 @@ pub async fn run(args: SchemaArgs, global: GlobalArgs) -> Result<()> {
     };
 
     let source_id = if is_interactive {
-        prompt_source_interactive(client, team_id, &mut cache).await?
+        prompt_source(client, team_id, &mut cache).await?
     } else {
         resolve_source(
             client,
@@ -104,61 +104,6 @@ pub async fn run(args: SchemaArgs, global: GlobalArgs) -> Result<()> {
     }
 
     Ok(())
-}
-
-async fn prompt_team_interactive(client: &Client, cache: &mut Cache) -> Result<i64> {
-    let teams = client.list_teams().await.context("Failed to list teams")?;
-    if teams.is_empty() {
-        anyhow::bail!("No teams available");
-    }
-
-    let options: Vec<String> = teams
-        .iter()
-        .map(|t| format!("{} (ID: {})", t.name, t.id))
-        .collect();
-    let selection = Select::new("Select team:", options)
-        .prompt()
-        .context("Failed to select team")?;
-
-    let team = teams
-        .iter()
-        .find(|t| selection.starts_with(&t.name))
-        .ok_or_else(|| anyhow::anyhow!("Team not found"))?;
-    cache.set_teams(
-        &teams
-            .iter()
-            .map(|t| (t.name.clone(), t.id))
-            .collect::<Vec<_>>(),
-    );
-    Ok(team.id)
-}
-
-async fn prompt_source_interactive(
-    client: &Client,
-    team_id: i64,
-    cache: &mut Cache,
-) -> Result<i64> {
-    let sources = client
-        .list_sources(team_id)
-        .await
-        .context("Failed to list sources")?;
-    if sources.is_empty() {
-        anyhow::bail!("No sources available for this team");
-    }
-
-    let options: Vec<String> = sources.iter().map(|s| s.display_name()).collect();
-    let selection = Select::new("Select source:", options)
-        .prompt()
-        .context("Failed to select source")?;
-
-    let source = sources
-        .iter()
-        .find(|s| selection.starts_with(&s.name))
-        .ok_or_else(|| anyhow::anyhow!("Source not found"))?;
-
-    cache_sources(cache, team_id, &sources);
-
-    Ok(source.id)
 }
 
 fn print_schema_table(columns: &[Column]) {

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { onMounted, ref, computed } from 'vue'
-import { storeToRefs } from 'pinia'
+import { onMounted, ref } from 'vue'
 import { Button } from '@/components/ui/button'
 import ErrorAlert from '@/components/ui/ErrorAlert.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
@@ -18,6 +17,7 @@ import {
     TableRow,
 } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
+import { getErrorMessage } from '@/api/types'
 import { useSourcesStore } from '@/stores/sources'
 import { useTableSearchSort } from '@/composables/useTableSearchSort'
 import { getSourceTypeLabel } from '@/lib/queryMetadata'
@@ -28,7 +28,7 @@ const { t } = useI18n()
 // This route is only accessible by admins
 const sourcesStore = useSourcesStore()
 
-const { error } = storeToRefs(sourcesStore)
+const loadError = ref<string | null>(null)
 
 // Build a searchable string from a source's connection, handling both
 // ClickHouse (database.table @ host) and VictoriaLogs (base_url) shapes.
@@ -52,17 +52,6 @@ function translateConnectionLabel(label: string) {
         default: return label
     }
 }
-
-// Check for loading errors
-const loadingError = computed(() => {
-    if (error.value && typeof error.value === 'object') {
-        // Check if the error object has the property as a string key
-        return error.value && 'loadAllSourcesForAdmin' in error.value
-            ? (error.value as Record<string, any>).loadAllSourcesForAdmin
-            : null
-    }
-    return null
-})
 
 // Client-side search + sort over the fully-loaded sources list.
 const {
@@ -99,19 +88,11 @@ const handleEdit = (source: Source) => {
     router.push({ name: 'EditSource', params: { sourceId: source.id } })
 }
 
-const retryLoading = async () => {
-    await loadSources()
-}
-
 // Load sources for admin view
 const loadSources = async () => {
-    // Reset any previous error
-    if (error.value) {
-        error.value = null
-    }
-
     // Since this is an admin-only route, directly use the admin function
-    await sourcesStore.loadAllSourcesForAdmin()
+    const result = await sourcesStore.loadAllSourcesForAdmin()
+    loadError.value = result.success ? null : getErrorMessage(result.error)
 }
 
 const confirmDelete = async () => {
@@ -145,8 +126,8 @@ onMounted(async () => {
             v-if="sourcesStore.isLoadingOperation('loadAllSourcesForAdmin')"
             :label="t('sources.loadingSources')"
         />
-        <ErrorAlert v-else-if="loadingError" :error="loadingError" :title="t('sources.loadingSourcesFailed')"
-            @retry="retryLoading" />
+        <ErrorAlert v-else-if="loadError && sourcesStore.sources.length === 0" :error="loadError"
+            :title="t('sources.loadingSourcesFailed')" :retry-label="t('ui.retry')" @retry="loadSources" />
         <EmptyState
             v-else-if="sourcesStore.sources.length === 0"
             :icon="Database"

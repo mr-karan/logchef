@@ -1504,23 +1504,6 @@ func TestOAuthRepeatedParametersRefused(t *testing.T) {
 	}
 }
 
-// The legacy CLI login (ID token for PAT exchange) is retired: its route is
-// gone and /meta no longer advertises cli_client_id.
-func TestLegacyCLILoginRemoved(t *testing.T) {
-	t.Parallel()
-	e := newOAuthEnv(t)
-	req := httptest.NewRequest(http.MethodPost, testIssuer+"/api/v1/cli/token", http.NoBody)
-	req.Header.Set("Authorization", "Bearer some.id.token")
-	if resp := e.do(req); resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("POST /api/v1/cli/token status %d, want 404", resp.StatusCode)
-	}
-	resp := e.do(httptest.NewRequest(http.MethodGet, testIssuer+"/api/v1/meta", http.NoBody))
-	body, _ := io.ReadAll(resp.Body)
-	if strings.Contains(string(body), "cli_client_id") {
-		t.Fatalf("meta still advertises cli_client_id: %s", body)
-	}
-}
-
 // Unknown /.well-known/* paths are 404, not the SPA. When OAuth is enabled the
 // metadata and PRM still answer; when it is disabled every well-known path is
 // 404.

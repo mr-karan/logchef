@@ -92,7 +92,7 @@ func (s *Server) handleWindowedQuery(c fiber.Ctx) (err error) {
 		if req.QueryLanguage != models.QueryLanguageLogsQL {
 			return SendErrorWithType(c, fiber.StatusBadRequest, "query_language must be logchefql or logsql", models.ValidationErrorType)
 		}
-		params, err = core.PrepareSourceSQLQuery(c.Context(), s.datasources, s.config.Query, src, req.APIQueryRequest)
+		params, err = core.PrepareSQLQueryForSource(s.config.Query, source, req.APIQueryRequest)
 		if err != nil {
 			return s.sendQueryError(c, src.SourceID(), err, windowedQueryFailure, "Windowed search")
 		}
@@ -100,7 +100,7 @@ func (s *Server) handleWindowedQuery(c fiber.Ctx) (err error) {
 	if run != nil {
 		run.from, run.to = params.StartTime, params.EndTime
 	}
-	plan, err := s.datasources.PrepareWindowedQuery(c.Context(), src.SourceID(), datasource.WindowedRequest{
+	plan, err := s.datasources.PrepareWindowedQuery(c.Context(), source, datasource.WindowedRequest{
 		QueryRequest: params, Cursor: req.Cursor, Count: req.Count, Step: req.Step, WindowIndex: req.WindowIndex, SkipWindow: req.SkipWindow, StreamFilters: req.ExtraStreamFilters,
 	})
 	if errors.Is(err, datasource.ErrOperationNotSupported) {
@@ -122,13 +122,13 @@ func (s *Server) handleWindowedQuery(c fiber.Ctx) (err error) {
 	if run != nil {
 		run.handedOff = true
 	}
-	return s.streamWindowedResponse(ctx, c, src.SourceID(), plan, fieldsUsed, cancel, queryID, run)
+	return s.streamWindowedResponse(ctx, c, source, plan, fieldsUsed, cancel, queryID, run)
 }
 
 // streamWindowedResponse streams the windows of a search as server-sent
 // events and finishes run, which is nil for a count request. The plan event
 // carries fieldsUsed, the fields a LogchefQL query compares.
-func (s *Server) streamWindowedResponse(ctx context.Context, c fiber.Ctx, sourceID models.SourceID, plan *datasource.WindowedPlan, fieldsUsed []string, cancel context.CancelFunc, queryID string, run *queryRun) error {
+func (s *Server) streamWindowedResponse(ctx context.Context, c fiber.Ctx, source *models.Source, plan *datasource.WindowedPlan, fieldsUsed []string, cancel context.CancelFunc, queryID string, run *queryRun) error {
 	c.Set("Content-Type", "text/event-stream")
 	c.Set("Cache-Control", "no-cache")
 	c.Set("X-Accel-Buffering", "no")
@@ -144,7 +144,7 @@ func (s *Server) streamWindowedResponse(ctx context.Context, c fiber.Ctx, source
 				return
 			}
 			if runErr == nil {
-				s.log.Info("query.execute", "user", run.user.Email, "team_id", run.teamID, "source_id", sourceID, "mode", "windowed", "query_id", queryID, "rows", rows, "duration_ms", time.Since(run.started).Milliseconds())
+				s.log.Info("query.execute", "user", run.user.Email, "team_id", run.teamID, "source_id", source.ID, "mode", "windowed", "query_id", queryID, "rows", rows, "duration_ms", time.Since(run.started).Milliseconds())
 			}
 			s.finishQueryRun(run, queryOutcome{err: runErr, status: fiber.StatusOK, queryID: queryID, rows: rows})
 		}()
@@ -153,7 +153,7 @@ func (s *Server) streamWindowedResponse(ctx context.Context, c fiber.Ctx, source
 		events := make(chan datasource.WindowedEvent, 1)
 		done := make(chan error, 1)
 		go func() {
-			done <- s.datasources.StreamWindowedQuery(ctx, sourceID, plan, func(event datasource.WindowedEvent) error {
+			done <- s.datasources.StreamWindowedQuery(ctx, source, plan, func(event datasource.WindowedEvent) error {
 				select {
 				case events <- event:
 					return nil
@@ -194,7 +194,7 @@ func (s *Server) streamWindowedResponse(ctx context.Context, c fiber.Ctx, source
 				if !open {
 					if err := <-done; err != nil {
 						runErr = err
-						s.log.Warn("windowed query ended", "source_id", sourceID, "error", err)
+						s.log.Warn("windowed query ended", "source_id", source.ID, "error", err)
 						_ = writeEvent(datasource.WindowedEvent{Type: datasource.WindowEnd, Message: "Windowed query stopped before completion. Retry the pending window."})
 					}
 					return

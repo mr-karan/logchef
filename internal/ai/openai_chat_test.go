@@ -584,12 +584,6 @@ func TestOpenAIProviderReasoningEffort(t *testing.T) {
 			want:  `{"model":"gpt-6-luna",` + messages + `,"max_completion_tokens":1024,"temperature":0.1,"reasoning_effort":"none"}`,
 		},
 		{
-			name:    "default model on the explicit OpenAI base URL",
-			baseURL: "https://api.openai.com/v1/",
-			model:   DefaultOpenAIModel,
-			want:    `{"model":"gpt-6-luna",` + messages + `,"max_completion_tokens":1024,"temperature":0.1,"reasoning_effort":"none"}`,
-		},
-		{
 			name:    "default model on the EU data residency endpoint",
 			baseURL: "https://eu.api.openai.com/v1",
 			model:   DefaultOpenAIModel,

@@ -234,10 +234,10 @@ fn list_saved_queries(
                 println!(
                     "{:<4} {:<30} {:<12} {:<24} {}",
                     q.id,
-                    truncate_str(&q.name, 28),
+                    ui::truncate(&q.name, 28),
                     q.query_language,
-                    truncate_str(q.source_name.as_deref().unwrap_or(""), 22),
-                    truncate_str(desc, 28)
+                    ui::truncate(q.source_name.as_deref().unwrap_or(""), 22),
+                    ui::truncate(desc, 28)
                 );
             }
             println!("\n{} saved queries", queries.len());
@@ -296,7 +296,7 @@ async fn run_saved_query(
                 )
                 .await?;
             if !translated.valid {
-                anyhow::bail!("Translation failed: {:?}", translated.error);
+                anyhow::bail!("{}", translated.error_message());
             }
             println!("{}", translated.generated_query());
         }
@@ -752,14 +752,6 @@ fn parse_highlight_args(args: &[String]) -> Vec<(String, Vec<String>)> {
             }
         })
         .collect()
-}
-
-fn truncate_str(s: &str, max_len: usize) -> String {
-    if s.len() > max_len {
-        format!("{}...", &s[..max_len.saturating_sub(3)])
-    } else {
-        s.to_string()
-    }
 }
 
 #[cfg(test)]

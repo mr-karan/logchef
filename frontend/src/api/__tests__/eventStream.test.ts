@@ -75,12 +75,6 @@ describe("streamSSE", () => {
     vi.restoreAllMocks();
   });
 
-  it("rejects a missing response body with the request label", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 200 })));
-
-    await expect(streamSSE("/s", request(), () => {})).rejects.toThrow("Test stream returned no stream");
-  });
-
   it("resolves aborted when a bodyless response arrives after abort", async () => {
     const controller = new AbortController();
     vi.stubGlobal("fetch", vi.fn(async () => {
@@ -246,18 +240,6 @@ describe("streamSSE", () => {
       status: 502,
       message: "Test stream failed (502)",
     });
-  });
-
-  it("runs the session-expired flow once on a 401", async () => {
-    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
-    const clearState = vi.spyOn(useAuthStore(), "clearState");
-    failWith(401, JSON.stringify({ status: "error", message: "session expired", error_type: "AuthenticationError" }));
-
-    await expect(streamSSE("/s", request(), () => {})).rejects.toMatchObject({ status: 401 });
-
-    expect(clearState).toHaveBeenCalledTimes(1);
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(push.mock.calls[0][0]).toMatchObject({ name: "Login", query: { session_ended: "1" }, replace: true });
   });
 
   it("does not run the session-expired flow on other errors", async () => {

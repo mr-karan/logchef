@@ -58,12 +58,24 @@ jobs:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # A stable tag without a changelog section stops here, before anything is
+      # published. A prerelease falls back to GoReleaser's list of commits.
+      - name: Take the release notes from CHANGELOG.md
+        id: notes
+        run: |
+          notes="$RUNNER_TEMP/release-notes.md"
+          if python3 .github/scripts/release-notes.py "$GITHUB_REF_NAME" > "$notes"; then
+            echo "args=--release-notes=$notes" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF_NAME" != *-* ]]; then
+            exit 1
+          fi
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
           version: "v2.18.2"
-          args: release --clean
+          args: release --clean ${{ steps.notes.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

@@ -285,7 +285,7 @@ func (s *Server) streamPreviewQuery(c fiber.Ctx, user *models.User, q previewQue
 		defer producer.Close()
 		output := bufio.NewWriter(producer)
 		writer := newQueryStreamWriter(output, cfg, queryID)
-		stats, err := s.datasources.QueryLogsStream(streamCtx, sourceID, q.params, writer)
+		stats, err := s.datasources.QueryLogsStream(streamCtx, q.source, q.params, writer)
 		if err != nil {
 			status := fiber.StatusOK
 			if !writer.begun {

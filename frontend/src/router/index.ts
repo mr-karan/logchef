@@ -70,7 +70,7 @@ const routes: RouteRecordRaw[] = [
     children: [
       {
         path: "",
-        redirect: "explore",
+        redirect: { name: "LogExplorer" },
       },
       {
         path: "explore",
@@ -269,7 +269,7 @@ const routes: RouteRecordRaw[] = [
     children: [
       {
         path: "",
-        redirect: "profile",
+        redirect: { name: "Profile" },
       },
       {
         path: "profile",

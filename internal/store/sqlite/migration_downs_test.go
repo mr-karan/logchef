@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -15,15 +14,12 @@ import (
 // foreign keys on, as the app does, the down file runs and leaves no
 // dangling reference.
 func TestSourcesDownRefusesOtherSources(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "sources-down.db"))
+	db, err := sql.Open("sqlite", snapshot(t, 25))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	m := newMigrator(t, db)
-	if err := m.Migrate(25); err != nil {
-		t.Fatalf("migrate to v25: %v", err)
-	}
 	mustExec(t, db, `INSERT INTO users (id, email, full_name, role) VALUES (1, 'a@test.dev', 'A', 'admin')`)
 	mustExec(t, db, `INSERT INTO teams (id, name) VALUES (1, 'team')`)
 	mustExec(t, db, `INSERT INTO sources (id, name, _meta_is_auto_created, source_type, connection_config, identity_key) VALUES
@@ -78,15 +74,12 @@ func TestSourcesDownRefusesOtherSources(t *testing.T) {
 // saved_queries and alerts and keeps their AUTOINCREMENT high-water marks,
 // so the ID of a deleted row is not handed out again.
 func TestQueryTypeDownKeepsIDHighWaterMark(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "query-type-down.db"))
+	db, err := sql.Open("sqlite", snapshot(t, 27))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	m := newMigrator(t, db)
-	if err := m.Migrate(27); err != nil {
-		t.Fatalf("migrate to v27: %v", err)
-	}
 	mustExec(t, db, `INSERT INTO sources (id, name, _meta_is_auto_created, connection_config, identity_key) VALUES (1, 'ch', 0, '{}', 'ch')`)
 	mustExec(t, db, `INSERT INTO saved_queries (id, source_id, name, query_content) VALUES (8, 1, 'eight', 'x'), (9, 1, 'nine', 'x')`)
 	mustExec(t, db, `INSERT INTO alerts (id, source_id, name, threshold_operator, threshold_value, severity) VALUES (8, 1, 'eight', 'gt', 1, 'info'), (9, 1, 'nine', 'gt', 1, 'info')`)

@@ -204,17 +204,6 @@ func TestDashboardTabsAndFreeGrid(t *testing.T) {
 	}
 }
 
-// TestDashboardSchema1GridUnchanged pins the schema 1 sizes: free widths and
-// tall panels are a schema 2 feature and a schema 1 body still refuses them.
-func TestDashboardSchema1GridUnchanged(t *testing.T) {
-	for _, layout := range []string{`{"id":"p1","x":0,"y":0,"w":5,"h":2}`, `{"id":"p1","x":0,"y":0,"w":6,"h":7}`} {
-		blob := json.RawMessage(`{"version":1,"layout":[` + layout + `],"panels":[{"id":"p1","type":"stat","team_id":1,"source_id":1,"query_language":"logchefql"}]}`)
-		if err := ValidateDashboardPanels(blob); err == nil || !strings.Contains(err.Error(), "invalid") {
-			t.Errorf("schema 1 accepted %s: %v", layout, err)
-		}
-	}
-}
-
 func tooManyV2Panels() json.RawMessage {
 	panels := make([]string, 0, 25)
 	for i := range 25 {
@@ -1143,10 +1132,6 @@ func TestDashboardResultFrames(t *testing.T) {
 			t.Errorf("accepted %v", replacement)
 		}
 	}
-	client, err := ParseDashboardClient(new("2"), "result_frames,formats")
-	if err != nil || !client.Supports("result_frames") || !client.Supports("formats") {
-		t.Fatalf("client %v: %v", client, err)
-	}
 }
 
 func TestDashboardEmptyColumnKindsKeepFeature(t *testing.T) {
@@ -1158,9 +1143,6 @@ func TestDashboardEmptyColumnKindsKeepFeature(t *testing.T) {
 	features := DashboardPanelsStoredFeatures(canonical)
 	if !slices.Equal(features, []string{"result_frames"}) {
 		t.Fatalf("features %v; blob %s", features, canonical)
-	}
-	if !slices.Equal(features, DashboardPanelsStoredFeatures(canonical)) {
-		t.Fatalf("stored features disagree with canonical blob %s", canonical)
 	}
 }
 

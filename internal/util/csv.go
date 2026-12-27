@@ -8,8 +8,10 @@ import (
 )
 
 // CSVValue prints one result cell for a CSV file: NULL is empty, an instant
-// is RFC 3339 with nanoseconds, and a composite value is its JSON. The log
-// export and the report attachment both write cells with it.
+// is RFC 3339 with nanoseconds, and a float or a composite value is its JSON.
+// JSON keeps floats in plain decimals from 1e-6 up to 1e21 and uses an exponent
+// outside that range. The log export and the report attachment both write cells
+// with it.
 func CSVValue(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -31,7 +33,7 @@ func CSVValue(value any) string {
 		return strconv.FormatBool(v)
 	case int:
 		return strconv.Itoa(v)
-	case int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+	case int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 		return fmt.Sprint(v)
 	default:
 		encoded, err := json.Marshal(v)

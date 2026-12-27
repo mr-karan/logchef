@@ -199,7 +199,11 @@ func (s *Server) handleAddCollectionMember(c fiber.Ctx) error {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
-		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
+		if valErr, ok := errors.AsType[*core.ValidationError](err); ok {
+			return SendErrorWithType(c, fiber.StatusBadRequest, valErr.Message, models.ValidationErrorType)
+		}
+		s.log.Error("failed to add collection member", "error", err, "collection_id", id, "user_id", req.UserID)
+		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to add member", models.GeneralErrorType)
 	}
 	return SendSuccess(c, fiber.StatusCreated, fiber.Map{"message": "Member added"})
 }
@@ -235,7 +239,8 @@ func (s *Server) handleUpdateCollectionMember(c fiber.Ctx) error {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
-		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
+		s.log.Error("failed to update collection member role", "error", err, "collection_id", id, "user_id", target)
+		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to update member role", models.GeneralErrorType)
 	}
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Member role updated"})
 }
@@ -265,7 +270,8 @@ func (s *Server) handleRemoveCollectionMember(c fiber.Ctx) error {
 		if handled, sendErr := mapCollectionError(c, err); handled {
 			return sendErr
 		}
-		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
+		s.log.Error("failed to remove collection member", "error", err, "collection_id", id, "user_id", userIDNum)
+		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to remove member", models.GeneralErrorType)
 	}
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Member removed"})
 }

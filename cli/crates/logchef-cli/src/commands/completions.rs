@@ -13,6 +13,11 @@ pub struct CompletionsArgs {
 
 pub async fn run(args: CompletionsArgs) -> Result<()> {
     let mut cmd = Cli::command();
-    clap_complete::generate(args.shell, &mut cmd, "logchef", &mut std::io::stdout());
+    clap_complete::generate(
+        args.shell,
+        &mut cmd,
+        "logchef",
+        &mut crate::output::stdout(),
+    );
     Ok(())
 }

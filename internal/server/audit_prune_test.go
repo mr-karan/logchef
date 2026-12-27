@@ -2,11 +2,15 @@ package server
 
 import (
 	"context"
+	"errors"
+	"io"
+	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/internal/store/sqlite"
 	"github.com/mr-karan/logchef/pkg/models"
 )
@@ -81,7 +85,7 @@ func TestCleanupPrunesAuditEvents(t *testing.T) {
 			srv := newServerForTest(t, cfg, db, nil)
 			ids := seedAuditEvents(t, db, tc.seed...)
 
-			srv.cleanupExpiredBackgroundState()
+			srv.pruneAuditEvents(time.Time{})
 
 			got, want := remainingAuditIDs(t, db), ids[tc.keepFrom:]
 			if len(got) != len(want) {
@@ -94,4 +98,52 @@ func TestCleanupPrunesAuditEvents(t *testing.T) {
 			}
 		})
 	}
+}
+
+// scriptedPruneStore answers each audit prune with the next result, then with
+// an empty batch.
+type scriptedPruneStore struct {
+	store.Store
+	results []any // int rows deleted, or error
+	calls   int
+}
+
+func (s *scriptedPruneStore) PruneAuditEvents(context.Context, time.Time, int, int) (int, error) {
+	s.calls++
+	if len(s.results) == 0 {
+		return 0, nil
+	}
+	next := s.results[0]
+	s.results = s.results[1:]
+	if err, ok := next.(error); ok {
+		return 0, err
+	}
+	return next.(int), nil
+}
+
+// TestAuditPruneCadence: a sweep goes on while batches come back full, the
+// next one waits an hour, and a sweep that failed is tried again by the next
+// cleanup.
+func TestAuditPruneCadence(t *testing.T) {
+	db := &scriptedPruneStore{results: []any{auditPruneBatch, auditPruneBatch, 7}}
+	srv := &Server{store: db, baseCtx: t.Context(), config: testOAuthConfig(), log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	var last time.Time
+	sweep := func(step string, wantCalls int) {
+		t.Helper()
+		db.calls = 0
+		last = srv.pruneAuditEvents(last)
+		if db.calls != wantCalls {
+			t.Fatalf("%s: %d prune calls, want %d", step, db.calls, wantCalls)
+		}
+	}
+
+	sweep("first cleanup with a backlog of two full batches", 3)
+	for range 11 {
+		sweep("cleanup within the hour", 0)
+	}
+	last = time.Now().Add(-auditPruneInterval)
+	db.results = []any{auditPruneBatch, errors.New("database is busy")}
+	sweep("sweep that fails after one batch", 2)
+	sweep("cleanup after the failed sweep", 1)
+	sweep("cleanup after the retried sweep", 0)
 }

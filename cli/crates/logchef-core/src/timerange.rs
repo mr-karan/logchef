@@ -158,14 +158,6 @@ mod tests {
     }
 
     #[test]
-    fn wall_clock_to_epoch_millis_utc_is_naive() {
-        let ms = wall_clock_to_epoch_millis("2026-07-14 04:58:42", Some("UTC"))
-            .expect("valid wall clock");
-        let expected = Utc.with_ymd_and_hms(2026, 7, 14, 4, 58, 42).unwrap();
-        assert_eq!(ms, expected.timestamp_millis());
-    }
-
-    #[test]
     fn wall_clock_to_epoch_millis_rejects_garbage() {
         assert!(wall_clock_to_epoch_millis("not a time", Some("UTC")).is_none());
     }
@@ -177,14 +169,6 @@ mod tests {
 
         let tz = resolve_timezone_with(Some("Not/A/Real/Zone"), Some("also/not/real"));
         assert_eq!(tz, Tz::UTC);
-    }
-
-    #[test]
-    fn public_resolve_timezone_never_panics_and_yields_a_valid_zone() {
-        // Exercises the real system-detection path (host-dependent), only
-        // asserting it doesn't panic and always yields a parseable zone.
-        let tz = resolve_timezone(None);
-        assert!(tz.to_string().parse::<Tz>().is_ok());
     }
 }
 

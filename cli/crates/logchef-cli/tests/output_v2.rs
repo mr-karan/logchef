@@ -1337,14 +1337,14 @@ fn v1_and_v2_ambiguous_team_and_source_resolution_across_cache_hits() {
     // v1 keeps legacy first-match behavior on both miss and cached second call.
     let v1_home = signed_in("v1-ambiguous-cache", &server.url);
     for attempt in 1..=2 {
-        let out = logchef(&v1_home, &["sources", "-t", "prod", "--output", "json"]);
+        let out = logchef(&v1_home, &["sources", "-t", "PROD", "--output", "json"]);
         assert_success(&out);
         let sources: Value = serde_json::from_str(&stdout(&out)).unwrap();
         assert_eq!(sources[0]["id"], 10, "v1 team attempt {attempt}");
 
         let out = logchef(
             &v1_home,
-            &["schema", "-t", "1", "-S", "app", "--output", "json"],
+            &["schema", "-t", "1", "-S", "APP", "--output", "json"],
         );
         assert_success(&out);
         let cols: Value = serde_json::from_str(&stdout(&out)).unwrap();
@@ -1373,7 +1373,7 @@ fn v1_and_v2_ambiguous_team_and_source_resolution_across_cache_hits() {
                 "2",
                 "sources",
                 "-t",
-                "prod",
+                "PROD",
                 "--output",
                 "json",
             ],
@@ -1403,7 +1403,7 @@ fn v1_and_v2_ambiguous_team_and_source_resolution_across_cache_hits() {
                 "-t",
                 "1",
                 "-S",
-                "app",
+                "APP",
                 "--output",
                 "json",
             ],
@@ -1505,7 +1505,7 @@ fn collections_all_digits_preserves_v1_name_first_and_v2_id_first() {
         &home,
         &[
             "collections",
-            "dup",
+            "DUP",
             "-t",
             "1",
             "-S",
@@ -1581,7 +1581,7 @@ fn collections_all_digits_preserves_v1_name_first_and_v2_id_first() {
             "--output-version",
             "2",
             "collections",
-            "dup",
+            "DUP",
             "-t",
             "1",
             "-S",
@@ -1915,7 +1915,7 @@ fn v2_ignores_pre_upgrade_unversioned_resolve_cache() {
     let v2 = &[("LOGCHEF_OUTPUT_VERSION", "2")];
 
     // Ambiguous team previously collapsed in 0.5.0 cache must hit the server and exit 6.
-    let out = logchef_env(&home, v2, &["sources", "-t", "prod", "--output", "json"]);
+    let out = logchef_env(&home, v2, &["sources", "-t", "PROD", "--output", "json"]);
     assert_eq!(exit_code(&out), 6, "stdout={}", stdout(&out));
     let err_json: Value = serde_json::from_str(&stdout(&out)).unwrap();
     assert_eq!(err_json["error"]["error_type"], "ambiguous_identifier");
