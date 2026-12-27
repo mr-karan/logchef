@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Explorer histogram no longer draws a thin bar for a group that has no logs
+  in a time bucket.
 - A restart no longer cuts off a notification that is being sent. The server
   gives it up to 3 seconds to finish. Before, the receiver could get the same
   alert twice.
