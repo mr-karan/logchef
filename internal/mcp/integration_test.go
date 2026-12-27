@@ -151,6 +151,14 @@ func addVictoriaLogsSource(t *testing.T, w *world, baseURL string, rows []backen
 	}
 	source := &models.Source{Name: "vl", SourceType: models.SourceTypeVictoriaLogs, MetaTSField: "_time", ConnectionConfig: conn}
 	addSource(t, w, source)
+	// The background health checks do not run here.
+	provider, err := w.ds.ProviderForSource(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !provider.CheckSourceConnectionStatus(t.Context(), source) {
+		t.Fatal("VictoriaLogs failed its health check")
+	}
 	return source
 }
 
