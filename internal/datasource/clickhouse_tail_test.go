@@ -94,7 +94,7 @@ func TestTailDedupKeyDistinguishesValues(t *testing.T) {
 	k1 := tailDedupKey(map[string]any{"a": "1", "b": "2"}, ts)
 	k2 := tailDedupKey(map[string]any{"b": "2", "a": "1"}, ts)
 	if k1 != k2 {
-		t.Fatalf("expected identical rows to share a key, got %q vs %q", k1, k2)
+		t.Fatalf("expected identical rows to share a key, got %v vs %v", k1, k2)
 	}
 	// A differing value yields a different key.
 	k3 := tailDedupKey(map[string]any{"a": "1", "b": "3"}, ts)
@@ -427,15 +427,48 @@ func TestExtractRowTime(t *testing.T) {
 func TestTailDedupIsBounded(t *testing.T) {
 	t.Parallel()
 
-	dedup := newTailDedup()
 	base := time.Date(2026, 7, 7, 10, 0, 0, 0, time.UTC)
-	rows := make([]map[string]any, tailMaxDedupEntries+1)
-	for i := range rows {
-		rows[i] = tsRow(base, fmt.Sprintf("row-%d", i))
+	for name, step := range map[string]time.Duration{"one timestamp": 0, "rising": time.Millisecond} {
+		dedup := newTailDedup()
+		const total = 3 * tailMaxDedupEntries
+		emitted := 0
+		for i := range total {
+			fresh, _ := dedup.process([]map[string]any{tsRow(base.Add(time.Duration(i)*step), strconv.Itoa(i))}, "timestamp")
+			emitted += len(fresh)
+			if len(dedup.seen) > tailMaxDedupEntries {
+				t.Fatalf("%s: %d keys, want at most %d", name, len(dedup.seen), tailMaxDedupEntries)
+			}
+		}
+		if emitted != total {
+			t.Errorf("%s: emitted %d of %d new rows", name, emitted, total)
+		}
 	}
-	dedup.process(rows, "timestamp")
-	if len(dedup.seen) != tailMaxDedupEntries || len(dedup.order) != tailMaxDedupEntries {
-		t.Fatalf("dedup size = map:%d order:%d, want %d", len(dedup.seen), len(dedup.order), tailMaxDedupEntries)
+}
+
+// TestTailBurstRepeatsNothing has more rows in the lookback window than the
+// dedup set held before (10,000), and more than it holds now.
+func TestTailBurstRepeatsNothing(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{15_000, tailMaxDedupEntries + 10_000} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now().Add(10 * time.Second)
+				table := &tailTable{}
+				for i := range n {
+					ts := start.Add(time.Duration(i) * time.Second / time.Duration(n))
+					table.rows = append(table.rows, tailTableRow{ts: ts, arrives: ts, msg: strconv.Itoa(i)})
+				}
+				// Rows that keep moving the cursor, so the burst is read again.
+				for i := range 10 {
+					ts := start.Add(time.Duration(i+1) * time.Second)
+					table.rows = append(table.rows, tailTableRow{ts: ts, arrives: ts, msg: "after-" + strconv.Itoa(i)})
+				}
+				if delays := table.tail(t); len(delays) != len(table.rows) {
+					t.Errorf("emitted %d of %d rows", len(delays), len(table.rows))
+				}
+			})
+		})
 	}
 }
 
