@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whole session on every poll. While a tail is idle, a row that arrives much
   later than usual can take a few more polls to appear: up to 4 seconds more for
   a row 30 seconds late, up to 32 seconds for one 2 minutes late.
+- The server starts without waiting for VictoriaLogs and Loki sources. Before,
+  each source that did not answer delayed the UI, API, alerts and health
+  endpoint by 5 seconds. A source shows as disconnected until its first health
+  check, which runs right after the start. Sources that provisioning creates are
+  still checked once before the server starts.
 
 ### Fixed
 

@@ -28,7 +28,11 @@ func TestSourceListHandlersCachedHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := env.s.datasources.InitializeSource(t.Context(), source); err != nil {
+	provider, err := env.s.datasources.ProviderForSource(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.InitializeSource(t.Context(), source); err != nil {
 		t.Fatal(err)
 	}
 	stalled.Store(true)
