@@ -99,6 +99,8 @@ export interface PanelState {
   error?: string;
   range?: ResolvedWindow;
   querySignature?: string;
+  /** When the server cache entry behind the frame expires. Absent when the result was not cached. */
+  cachedUntil?: number;
   /** The window the query ran with, and whether a fixed interval was raised to fit the range. */
   interval?: PanelInterval;
   intervalRaised?: boolean;
@@ -117,8 +119,9 @@ interface RefreshRun {
   range: ResolvedWindow;
   cache?: CacheDirective;
   signal: AbortSignal;
-  // Queued and in-flight panels, so a tab shown twice queues each once.
-  queued: Set<string>;
+  // Queued and in-flight panels, so a tab shown twice queues each once. The
+  // controller cancels one panel and leaves the rest of the refresh running.
+  queued: Map<string, AbortController>;
   completed: Set<string>;
 }
 
@@ -504,6 +507,9 @@ export const useDashboardsStore = defineStore("dashboards", () => {
     const startIso = toRfc3339(range.start);
     const endIso = toRfc3339(range.end);
     const viz = panel.viz.type;
+    const requestedAt = Date.now();
+    const cachedUntil = ({ cacheAgeSeconds }: { cacheAgeSeconds?: number }) =>
+      cache && cacheAgeSeconds !== undefined ? requestedAt + (cache.ttl_seconds - cacheAgeSeconds) * 1000 : undefined;
 
     if (panel.query.mode === "count") {
       const groupBy = trimDashboardGroupBy(panel.query.group_by) || undefined;
@@ -533,7 +539,7 @@ export const useDashboardsStore = defineStore("dashboards", () => {
       const frame = countFrame(buckets, data?.granularity ?? window, !!groupBy, data?.notice, range, countAlignment(nativeLanguage));
       const offsetNotice = nativeLanguage === "logsql" ? fixedOffsetNotice(range, window) : nativeLanguage === "logql" ? utcBucketNotice(range, window) : null;
       if (offsetNotice) frame.notices.push(offsetNotice);
-      return { status: buckets.length ? "success" : "empty", frame, interval: window, intervalRaised: raised };
+      return { status: buckets.length ? "success" : "empty", frame, interval: window, intervalRaised: raised, cachedUntil: cachedUntil(resp) };
     }
 
     // Result queries share one frame, independent of the visualization.
@@ -564,6 +570,7 @@ export const useDashboardsStore = defineStore("dashboards", () => {
         stats: data?.stats,
         interval: window,
         intervalRaised: raised,
+        cachedUntil: cachedUntil(resp),
       };
     }
 
@@ -593,6 +600,7 @@ export const useDashboardsStore = defineStore("dashboards", () => {
       status: rows.length ? "success" : "empty",
       frame: aggregation?.interval ? { ...frame, interval: aggregation.interval } : frame,
       stats: data?.stats,
+      cachedUntil: cachedUntil(resp),
       ...(aggregation ? { aggregation, alignment: logsql ? "fixed-offset" : "calendar" } : {}),
       // A `by time` key without its own window ran with the panel's interval.
       ...(aggregation?.interval === window ? { interval: window, intervalRaised: raised } : {}),
@@ -620,12 +628,21 @@ export const useDashboardsStore = defineStore("dashboards", () => {
     try {
       const result = await fetchPanelFrame(panel, range, signal, cache);
       if (signal.aborted) return;
-      setPanelState(panel.id, { ...result, range });
+      setPanelState(panel.id, { ...result, range, querySignature: execSignature(panel) });
     } catch (err) {
       if (signal.aborted || isAbortError(err)) return;
       const { locked, message } = classifyPanelError(err);
       setPanelState(panel.id, { status: locked ? "locked" : "error", error: message });
     }
+  }
+
+  // Cancel what runs or waits for one panel, so the result of a query that was
+  // replaced is never shown.
+  function abortPanel(id: string) {
+    singlePanelAborts.get(id)?.abort();
+    singlePanelAborts.delete(id);
+    refreshRun?.queued.get(id)?.abort();
+    refreshRun?.queued.delete(id);
   }
 
   function abortSinglePanels() {
@@ -651,19 +668,21 @@ export const useDashboardsStore = defineStore("dashboards", () => {
   // no completion in this run, so it runs when its tab is shown again.
   async function runPanels(panels: DashboardPanel[], run: RefreshRun) {
     const waiting = panels.filter((panel) => !run.queued.has(panel.id));
-    for (const panel of waiting) run.queued.add(panel.id);
     await Promise.all(
-      waiting.map((panel) =>
-        limitPanelFetch(async () => {
+      waiting.map((panel) => {
+        const controller = new AbortController();
+        const signal = AbortSignal.any([run.signal, controller.signal]);
+        run.queued.set(panel.id, controller);
+        return limitPanelFetch(async () => {
           try {
-            if (run.signal.aborted || !activeTabPanels().some((p) => p.id === panel.id)) return;
-            await executePanel(panel, panelRange(panel, run.range, run.nowMs, run.effTtl), run.signal, run.cache);
-            if (!run.signal.aborted) run.completed.add(panel.id);
+            if (signal.aborted || !activeTabPanels().some((p) => p.id === panel.id)) return;
+            await executePanel(panel, panelRange(panel, run.range, run.nowMs, run.effTtl), signal, run.cache);
+            if (!signal.aborted) run.completed.add(panel.id);
           } finally {
-            run.queued.delete(panel.id);
+            if (run.queued.get(panel.id) === controller) run.queued.delete(panel.id);
           }
-        }),
-      ),
+        });
+      }),
     );
   }
 
@@ -677,7 +696,20 @@ export const useDashboardsStore = defineStore("dashboards", () => {
     void runPanels(activeTabPanels().filter((p) => !singlePanelAborts.has(p.id) && (!run.completed.has(p.id) || !states[p.id])), run);
   }
 
-  async function refreshAllPanels() {
+  // Whether the panel already shows the result the server cache would return for `run`.
+  function showsCachedResult(panel: DashboardPanel, run: RefreshRun): boolean {
+    const shown = state.data.value.panelStates[panel.id];
+    if (panel.locked || run.effTtl === 0 || !shown?.range || !shown.cachedUntil || run.nowMs >= shown.cachedUntil) return false;
+    const next = panelRange(panel, run.range, run.nowMs, run.effTtl);
+    return (
+      shown.range.start === next.start &&
+      shown.range.end === next.end &&
+      shown.range.zone === next.zone &&
+      shown.querySignature === execSignature(panel)
+    );
+  }
+
+  async function refreshAllPanels({ skipCached = false } = {}) {
     const dashboard = state.data.value.current;
     if (!dashboard) return;
 
@@ -728,22 +760,26 @@ export const useDashboardsStore = defineStore("dashboards", () => {
     // Only the tab on screen runs. A hidden tab's results belong to an earlier
     // refresh: drop them, so the tab holds no frames while hidden and runs
     // with this refresh's range when it is shown.
-    const run: RefreshRun = { range, nowMs, effTtl, cache, signal, queued: new Set(), completed: new Set() };
+    const run: RefreshRun = { range, nowMs, effTtl, cache, signal, queued: new Map(), completed: new Set() };
     refreshRun = run;
     const panels = activeTabPanels();
+    if (skipCached) {
+      for (const panel of panels) if (showsCachedResult(panel, run)) run.completed.add(panel.id);
+    }
     const shown = new Set(panels.map((p) => p.id));
     state.data.value.panelStates = Object.fromEntries(
       Object.entries(state.data.value.panelStates).filter(([id]) => shown.has(id)),
     );
-    await runPanels(panels, run);
+    await runPanels(panels.filter((p) => !run.completed.has(p.id)), run);
   }
 
   // Automatic refresh: unlike refreshAllPanels, it never restarts a batch that is
-  // still running, and a hidden browser tab sends nothing. Returns whether it ran.
+  // still running, skips panels whose cached result cannot have changed, and a
+  // hidden browser tab sends nothing. Returns whether it ran.
   function autoRefresh(minAgeMs = 0): boolean {
     if (document.hidden || refreshRun?.queued.size) return false;
     if (Date.now() - (refreshRun?.nowMs ?? 0) < minAgeMs) return false;
-    void refreshAllPanels();
+    void refreshAllPanels({ skipCached: true });
     return true;
   }
 
@@ -752,9 +788,9 @@ export const useDashboardsStore = defineStore("dashboards", () => {
   // Execute a single panel into panelStates (used after add/edit so the panel
   // renders immediately without a full-dashboard refresh).
   function executeSinglePanel(panel: DashboardQueryPanel) {
-    // Supersede any prior in-flight execution of the SAME panel (rapid edits)
-    // and track the controller so teardown/refresh can cancel it.
-    singlePanelAborts.get(panel.id)?.abort();
+    // Supersede any prior in-flight execution of the SAME panel (rapid edits, a
+    // running refresh) and track the controller so teardown/refresh can cancel it.
+    abortPanel(panel.id);
     const controller = new AbortController();
     singlePanelAborts.set(panel.id, controller);
     const run = refreshRun;
@@ -829,6 +865,7 @@ export const useDashboardsStore = defineStore("dashboards", () => {
         const edited = editedById.get(saved.id);
         if (!saved.locked && edited && !edited.locked &&
           execSignature(saved) !== execSignature(edited)) {
+          abortPanel(saved.id);
           delete state.data.value.panelStates[saved.id];
           refreshRun?.completed.delete(saved.id);
         }
@@ -965,6 +1002,7 @@ export const useDashboardsStore = defineStore("dashboards", () => {
     if (execSignature(current) !== execSignature(merged)) {
       const { [merged.id]: _stale, ...rest } = state.data.value.panelStates;
       state.data.value.panelStates = rest;
+      abortPanel(merged.id);
       if (merged.team_id > 0 && merged.source_id > 0) {
         executeSinglePanel(merged);
       }

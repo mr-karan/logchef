@@ -35,7 +35,6 @@ const { initialize: initializeContext } = useContextSync({ basePath: "/logs/aler
 
 const teamId = computed(() => contextStore.teamId);
 const isLoading = computed(() => store.isLoadingOperation("fetchDestinations"));
-const loadError = computed(() => (store.error ? { message: store.error.message } : null));
 
 function teamName(id: number | undefined): string {
   return teamsStore.userTeams.find((team) => team.id === id)?.name ?? t("destinations.teamUnknown", { id });
@@ -176,12 +175,12 @@ onMounted(initializeContext);
 
     <Card>
       <CardContent class="pt-6">
-        <div v-if="loadError" class="mb-4">
-          <ErrorAlert :error="loadError" :title="t('alerts.loadDestinationsFailed')" @retry="load" />
+        <div v-if="store.loadError" class="mb-4">
+          <ErrorAlert :error="store.loadError" :title="t('alerts.loadDestinationsFailed')" @retry="load" />
         </div>
         <LoadingState v-if="isLoading && !store.destinations.length" :label="t('destinations.loading')" />
         <EmptyState
-          v-else-if="!store.destinations.length"
+          v-else-if="!store.destinations.length && !store.loadError"
           :icon="Send"
           :title="t('destinations.empty')"
           :description="t('destinations.emptyDescription')"
@@ -193,7 +192,7 @@ onMounted(initializeContext);
             </Button>
           </template>
         </EmptyState>
-        <div v-else class="space-y-4">
+        <div v-else-if="store.destinations.length" class="space-y-4">
           <SearchInput v-model="search" :placeholder="t('destinations.search')" />
           <EmptyState
             v-if="!rows.length"

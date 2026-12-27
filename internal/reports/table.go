@@ -58,13 +58,19 @@ const (
 	columnDate
 )
 
-// kindOf reads a ClickHouse type, unwrapping Nullable and LowCardinality.
+// kindOf reads a ClickHouse type, unwrapping Nullable and LowCardinality
+// in any nesting.
 // VictoriaLogs marks its time fields "DateTime" too.
 func kindOf(chType string) columnKind {
-	for _, wrapper := range []string{"Nullable(", "LowCardinality("} {
-		if strings.HasPrefix(chType, wrapper) && strings.HasSuffix(chType, ")") {
-			chType = chType[len(wrapper) : len(chType)-1]
+	for {
+		inner, wrapped := strings.CutPrefix(chType, "Nullable(")
+		if !wrapped {
+			inner, wrapped = strings.CutPrefix(chType, "LowCardinality(")
 		}
+		if !wrapped {
+			break
+		}
+		chType = strings.TrimSuffix(inner, ")")
 	}
 	switch {
 	case strings.HasPrefix(chType, "DateTime"):

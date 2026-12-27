@@ -57,8 +57,6 @@ type GetAlertHistoryParams struct {
 const (
 	defaultHistoryEpisodes = 20
 	maxHistoryEpisodes     = 100
-	// maxHistoryScan bounds the rows read to apply since and status.
-	maxHistoryScan = 500
 )
 
 // alertHistoryResult names the rule once, so the episodes need not repeat
@@ -178,6 +176,8 @@ func (t *tools) handleGetFieldValues(ctx context.Context, req mcp.CallToolReques
 	return jsonTextResult(result)
 }
 
+const logContextUnsupported = "not supported for this source type. Use query_logchefql with a short start_time to end_time range around the timestamp instead"
+
 // get_log_context returns flexible log data, so it uses a typed handler.
 func (t *tools) handleGetLogContext(ctx context.Context, req mcp.CallToolRequest, params GetLogContextParams) (*mcp.CallToolResult, error) {
 	beforeLimit := params.BeforeLimit
@@ -219,6 +219,9 @@ func (t *tools) handleGetLogContext(ctx context.Context, req mcp.CallToolRequest
 	})
 	if err != nil {
 		read.Err = err
+		if errors.Is(err, datasource.ErrOperationNotSupported) {
+			return t.errorResult(&maskedError{msg: "get log context failed: " + logContextUnsupported, cause: err}), nil
+		}
 		return t.errorResult(t.queryError("get log context failed", err)), nil
 	}
 	read.Rows = int64(len(resp.BeforeLogs) + len(resp.TargetLogs) + len(resp.AfterLogs))
@@ -285,27 +288,16 @@ func (t *tools) handleGetAlertHistory(ctx context.Context, _ mcp.CallToolRequest
 	if err != nil {
 		return t.errorResult(t.storeError(op, err)), nil
 	}
-	scan := limit
-	if !since.IsZero() || status != "" {
-		scan = maxHistoryScan
-	}
-	history, err := core.ListAlertHistory(ctx, t.deps.DB, alert.ID, scan)
+	history, err := core.ListAlertHistory(ctx, t.deps.DB, alert.ID, models.AlertHistoryFilter{Since: since, Status: status, Limit: limit})
 	if err != nil {
 		return t.errorResult(t.storeError(op, err)), nil
 	}
-	kept := make([]*models.AlertHistoryEntry, 0, min(limit, len(history)))
-	for _, entry := range history {
-		if len(kept) == limit {
-			break
-		}
-		if entry.TriggeredAt.Before(since) || (status != "" && entry.Status != status) {
-			continue
-		}
-		kept = append(kept, withoutRuleFields(entry))
+	for i, entry := range history {
+		history[i] = withoutRuleFields(entry)
 	}
 	return jsonTextResult(alertHistoryResult{
 		Alert:   alertHistoryRule{ID: alert.ID, Name: alert.Name, QueryLanguage: alert.QueryLanguage, Query: alert.Query},
-		History: kept,
+		History: history,
 	})
 }
 
@@ -371,7 +363,7 @@ func (t *tools) addInvestigateTools(s *server.MCPServer) {
 	s.AddTool(fieldValuesTool, mcp.NewTypedToolHandler(t.handleGetFieldValues))
 
 	logContextTool := mcp.NewTool("get_log_context",
-		mcp.WithDescription("Get surrounding log entries (before and after) a specific timestamp. Useful for investigating what happened around a particular event."),
+		mcp.WithDescription("Get surrounding log entries (before and after) a specific timestamp. Useful for investigating what happened around a particular event. Works on ClickHouse and Loki sources, which list log_context in their get_sources capabilities. On VictoriaLogs sources, use query_logchefql with a short time range around the timestamp instead."),
 		mcp.WithInputSchema[GetLogContextParams](),
 		mcp.WithTitleAnnotation("Get Log Context"),
 		readOnlyTool,

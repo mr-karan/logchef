@@ -806,10 +806,13 @@ SELECT * FROM alert_history
 WHERE id = $1 AND alert_id = $2;
 
 -- name: ListAlertHistory :many
+-- Newest first. A NULL since or an empty status disables its filter.
 SELECT * FROM alert_history
-WHERE alert_id = $1
+WHERE alert_id = sqlc.arg(alert_id)
+  AND (sqlc.narg(since)::timestamptz IS NULL OR triggered_at >= sqlc.narg(since))
+  AND (sqlc.arg(status)::text = '' OR status = sqlc.arg(status)::text)
 ORDER BY triggered_at DESC, id DESC
-LIMIT $2;
+LIMIT sqlc.arg(row_limit);
 
 -- name: PruneAlertHistory :exec
 -- Keeps every open episode and the newest N closed rows.
@@ -1045,10 +1048,13 @@ SELECT
     sq.created_by AS query_created_by,
     sq.created_at AS query_created_at,
     sq.updated_at AS query_updated_at,
-    s.name AS source_name
+    s.name AS source_name,
+    cu.email AS query_created_by_email,
+    cu.full_name AS query_created_by_name
 FROM collection_items ci
 JOIN saved_queries sq ON sq.id = ci.saved_query_id
 JOIN sources s ON s.id = sq.source_id
+LEFT JOIN users cu ON cu.id = sq.created_by
 WHERE ci.collection_id = $1
 ORDER BY ci.sort_order ASC, ci.created_at ASC;
 
@@ -2116,15 +2122,13 @@ ORDER BY occurred_at DESC, id DESC
 LIMIT 1 OFFSET sqlc.arg(keep_rows)::bigint;
 
 -- name: PruneAuditEvents :execrows
--- Deletes up to batch_size of the oldest events that are older than before or
--- at or below the row-count boundary. A NULL argument disables its rule.
+-- Deletes up to batch_size of the oldest events at or below the position
+-- (cut_at, cut_id).
 DELETE FROM audit_events
 WHERE id IN (
     SELECT id FROM audit_events
-    WHERE (sqlc.narg(before)::timestamptz IS NOT NULL AND occurred_at < sqlc.narg(before))
-       OR (sqlc.narg(bound_at)::timestamptz IS NOT NULL
-           AND (occurred_at < sqlc.narg(bound_at)
-             OR (occurred_at = sqlc.narg(bound_at) AND id <= sqlc.arg(bound_id)::text)))
+    WHERE occurred_at <= sqlc.arg(cut_at)::timestamptz
+      AND (occurred_at < sqlc.arg(cut_at)::timestamptz OR id <= sqlc.arg(cut_id)::text)
     ORDER BY occurred_at ASC, id ASC
     LIMIT sqlc.arg(batch_size)::bigint
 );

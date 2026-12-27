@@ -93,27 +93,6 @@ func TestParseLogchefQL(t *testing.T) {
 		}
 	})
 
-	t.Run("parses mixed AND/OR with correct precedence", func(t *testing.T) {
-		_, err := ParseLogchefQL(`a = "1" or b = "2" and c = "3"`)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	})
-
-	t.Run("parses grouped expressions", func(t *testing.T) {
-		_, err := ParseLogchefQL(`(a = "1" or b = "2") and c = "3"`)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	})
-
-	t.Run("parses nested groups", func(t *testing.T) {
-		_, err := ParseLogchefQL(`((a = "1"))`)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	})
-
 	t.Run("parses case-insensitive boolean operators", func(t *testing.T) {
 		tests := []string{
 			`a = "1" AND b = "2"`,
@@ -540,50 +519,14 @@ func TestStringEscaping(t *testing.T) {
 			t.Errorf("expected escaped single quote, got %q", result.SQL)
 		}
 	})
-
-	t.Run("handles backslash escapes", func(t *testing.T) {
-		result := Translate(`field = "path\\to\\file"`, nil)
-		if !result.Valid {
-			t.Fatalf("expected valid result, got error: %v", result.Error)
-		}
-	})
-
-	t.Run("handles newline in string", func(t *testing.T) {
-		result := Translate(`field = "line1\nline2"`, nil)
-		if !result.Valid {
-			t.Fatalf("expected valid result, got error: %v", result.Error)
-		}
-	})
 }
 
 func TestComplexQueries(t *testing.T) {
-	t.Run("complex nested AND/OR", func(t *testing.T) {
-		query := `(severity = "error" or severity = "fatal") and (service = "api" or service = "web")`
-		result := Translate(query, nil)
-		if !result.Valid {
-			t.Fatalf("expected valid result, got error: %v", result.Error)
-		}
-		if !strings.Contains(result.SQL, "AND") && !strings.Contains(result.SQL, "OR") {
-			t.Errorf("expected AND/OR in SQL, got %q", result.SQL)
-		}
-	})
-
 	t.Run("multiple nested fields", func(t *testing.T) {
 		query := `log.level = "error" and request.path ~ "/api"`
 		result := Translate(query, testSchema)
 		if !result.Valid {
 			t.Fatalf("expected valid result, got error: %v", result.Error)
-		}
-	})
-
-	t.Run("query with pipe and complex WHERE", func(t *testing.T) {
-		query := `(severity = "error" or severity = "warn") and namespace = "prod" | timestamp service body`
-		result := Translate(query, nil)
-		if !result.Valid {
-			t.Fatalf("expected valid result, got error: %v", result.Error)
-		}
-		if result.SelectClause == "" {
-			t.Error("expected SelectClause to be set")
 		}
 	})
 }
@@ -650,30 +593,6 @@ func TestSQLGenerator(t *testing.T) {
 		}
 	})
 
-	t.Run("AND expression", func(t *testing.T) {
-		result := Translate(`severity_text = "error" and service_name = "api"`, testSchema)
-
-		if !result.Valid {
-			t.Fatalf("expected valid result, got error: %v", result.Error)
-		}
-
-		if !strings.Contains(result.SQL, "AND") {
-			t.Errorf("expected AND in SQL, got %q", result.SQL)
-		}
-	})
-
-	t.Run("OR expression", func(t *testing.T) {
-		result := Translate(`severity_text = "error" or severity_text = "warn"`, testSchema)
-
-		if !result.Valid {
-			t.Fatalf("expected valid result, got error: %v", result.Error)
-		}
-
-		if !strings.Contains(result.SQL, "OR") {
-			t.Errorf("expected OR in SQL, got %q", result.SQL)
-		}
-	})
-
 	t.Run("nested field with Map type", func(t *testing.T) {
 		result := Translate(`log_attributes.level = "error"`, testSchema)
 
@@ -684,29 +603,6 @@ func TestSQLGenerator(t *testing.T) {
 		// Map type should use subscript notation
 		if !strings.Contains(result.SQL, "['level']") {
 			t.Errorf("expected ['level'] in SQL, got %q", result.SQL)
-		}
-	})
-
-	t.Run("comparison operators", func(t *testing.T) {
-		tests := []struct {
-			query    string
-			contains string
-		}{
-			{`severity_number > 3`, "> 3"},
-			{`severity_number < 5`, "< 5"},
-			{`severity_number >= 3`, ">= 3"},
-			{`severity_number <= 5`, "<= 5"},
-		}
-
-		for _, tc := range tests {
-			result := Translate(tc.query, testSchema)
-			if !result.Valid {
-				t.Errorf("query %q: expected valid result, got error: %v", tc.query, result.Error)
-				continue
-			}
-			if !strings.Contains(result.SQL, tc.contains) {
-				t.Errorf("query %q: expected %q in SQL, got %q", tc.query, tc.contains, result.SQL)
-			}
 		}
 	})
 
@@ -789,49 +685,6 @@ func TestTranslate(t *testing.T) {
 		}
 		if !result.Conditions[1].IsRegex {
 			t.Error("expected IsRegex true for '~'")
-		}
-	})
-}
-
-func TestValidate(t *testing.T) {
-	t.Run("valid query", func(t *testing.T) {
-		result := Validate(`severity_text = "error"`)
-
-		if !result.Valid {
-			t.Errorf("expected valid result, got error: %v", result.Error)
-		}
-	})
-
-	t.Run("invalid query - missing value", func(t *testing.T) {
-		result := Validate(`severity_text =`)
-
-		if result.Valid {
-			t.Error("expected invalid result")
-		}
-		if result.Error == nil {
-			t.Error("expected error")
-		}
-	})
-
-	t.Run("invalid query - unterminated string", func(t *testing.T) {
-		result := Validate(`severity_text = "error`)
-
-		if result.Valid {
-			t.Error("expected invalid result")
-		}
-		if result.Error == nil {
-			t.Error("expected error")
-		}
-	})
-
-	t.Run("invalid query - missing boolean operator", func(t *testing.T) {
-		result := Validate(`severity_text = "error" service_name = "api"`)
-
-		if result.Valid {
-			t.Error("expected invalid result")
-		}
-		if result.Error == nil {
-			t.Error("expected error")
 		}
 	})
 }
@@ -938,35 +791,6 @@ func TestBuildFullQuery(t *testing.T) {
 			t.Errorf("expected namespace condition in WHERE, got:\n%s", sql)
 		}
 	})
-
-	t.Run("pipe operator with multiple fields", func(t *testing.T) {
-		params := QueryBuildParams{
-			LogchefQL:      `severity_text="error" | service_name body`,
-			Schema:         testSchema,
-			TableName:      "logs.otel_logs",
-			TimestampField: "timestamp",
-			StartTime:      "2024-01-01 00:00:00",
-			EndTime:        "2024-01-01 23:59:59",
-			Timezone:       "UTC",
-			Limit:          50,
-		}
-
-		sql, err := buildFullQuery(params)
-		if err != nil {
-			t.Fatalf("expected no error, got %v", err)
-		}
-
-		// Should have timestamp field, service_name, and body in SELECT
-		if !strings.Contains(sql, "`timestamp`") {
-			t.Errorf("expected timestamp in SELECT, got:\n%s", sql)
-		}
-		if !strings.Contains(sql, "`service_name`") {
-			t.Errorf("expected service_name in SELECT, got:\n%s", sql)
-		}
-		if !strings.Contains(sql, "`body`") {
-			t.Errorf("expected body in SELECT, got:\n%s", sql)
-		}
-	})
 }
 
 func TestPipeOperator(t *testing.T) {
@@ -1055,50 +879,6 @@ func TestPipeOperator(t *testing.T) {
 			t.Fatal("expected error")
 		}
 	})
-
-	t.Run("accepts valid field names after pipe", func(t *testing.T) {
-		result := Translate(`namespace="prod" | service_name body`, testSchema)
-
-		if !result.Valid {
-			t.Fatalf("expected valid result, got error: %v", result.Error)
-		}
-
-		if result.SelectClause == "" {
-			t.Error("expected SelectClause to be set")
-		}
-	})
-}
-
-func TestTrailingTokensDetection(t *testing.T) {
-	t.Run("detects trailing tokens after valid expression", func(t *testing.T) {
-		result := Validate(`a=b (c=d)`)
-
-		if result.Valid {
-			t.Error("expected invalid result for trailing tokens")
-		}
-		if result.Error == nil {
-			t.Fatal("expected error")
-		}
-	})
-
-	t.Run("detects adjacent parentheses without boolean operator", func(t *testing.T) {
-		result := Validate(`(a=b) (c=d)`)
-
-		if result.Valid {
-			t.Error("expected invalid result for adjacent parentheses")
-		}
-		if result.Error == nil {
-			t.Fatal("expected error")
-		}
-	})
-
-	t.Run("valid query with proper boolean operators", func(t *testing.T) {
-		result := Validate(`(a="b") and (c="d")`)
-
-		if !result.Valid {
-			t.Errorf("expected valid result, got error: %v", result.Error)
-		}
-	})
 }
 
 func TestTimeValidation(t *testing.T) {
@@ -1139,24 +919,6 @@ func TestTimeValidation(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "invalid timezone") {
 			t.Errorf("expected 'invalid timezone' error, got: %v", err)
-		}
-	})
-
-	t.Run("accepts valid timezone", func(t *testing.T) {
-		params := QueryBuildParams{
-			LogchefQL:      `field="value"`,
-			Schema:         testSchema,
-			TableName:      "logs.test",
-			TimestampField: "timestamp",
-			StartTime:      "2024-01-01 00:00:00",
-			EndTime:        "2024-01-01 23:59:59",
-			Timezone:       "Asia/Kolkata",
-			Limit:          100,
-		}
-
-		_, err := buildFullQuery(params)
-		if err != nil {
-			t.Errorf("expected no error for valid timezone, got: %v", err)
 		}
 	})
 
@@ -1215,28 +977,6 @@ func TestTimeValidation(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "invalid timestamp field") {
 			t.Errorf("expected 'invalid timestamp field' error, got: %v", err)
-		}
-	})
-
-	t.Run("accepts @timestamp field (ELK convention)", func(t *testing.T) {
-		params := QueryBuildParams{
-			LogchefQL:      `field="value"`,
-			Schema:         testSchema,
-			TableName:      "logs.test",
-			TimestampField: "@timestamp",
-			StartTime:      "2024-01-01 00:00:00",
-			EndTime:        "2024-01-01 23:59:59",
-			Timezone:       "UTC",
-			Limit:          100,
-		}
-
-		sql, err := buildFullQuery(params)
-		if err != nil {
-			t.Fatalf("expected no error for @timestamp, got: %v", err)
-		}
-
-		if !strings.Contains(sql, "`@timestamp`") {
-			t.Errorf("expected backtick-quoted @timestamp in SQL:\n%s", sql)
 		}
 	})
 

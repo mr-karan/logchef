@@ -152,11 +152,7 @@ pub async fn run(args: HistogramArgs, global: GlobalArgs) -> Result<()> {
         .context("Failed to translate query")?;
 
     if !translate.valid {
-        let message = translate
-            .error
-            .map(|e| e.message)
-            .unwrap_or_else(|| "invalid LogchefQL query".to_string());
-        anyhow::bail!("{}", message);
+        anyhow::bail!("{}", translate.error_message());
     }
     if translate.aggregation.is_some() {
         anyhow::bail!(

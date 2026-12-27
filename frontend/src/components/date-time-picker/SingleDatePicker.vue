@@ -132,12 +132,16 @@ function parseInputValue(input: string): Date | null {
   if (!trimmed) return null;
   
   try {
+    // Date rolls a day that does not exist into the next month.
+    const isoDay = trimmed.match(/^\d{4}-\d{2}-\d{2}/);
+    if (isoDay) validateDay(isoDay[0]);
+
     if (trimmed.match(/^\d{4}-\d{2}-\d{2}$/)) {
       const [year, month, day] = trimmed.split('-').map(Number);
       return new Date(year, month - 1, day, 0, 0, 0);
     }
     
-    if (trimmed.match(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)) {
+    if (trimmed.match(/^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/)) {
       const [datePart, timePart] = trimmed.split(' ');
       const [year, month, day] = datePart.split('-').map(Number);
       const [hours, minutes, seconds] = timePart.split(':').map(Number);

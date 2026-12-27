@@ -24,6 +24,8 @@ export function valueUpdater<T>(
 }
 
 export function formatTimestamp(value: string, timezone: 'local' | 'utc' = 'local'): string {
+    // Date reads other text as a date too, such as "svc-12".
+    if (!/^\d{4}-\d{2}-\d{2}[T ]\d{2}:/.test(value)) return value;
     try {
         const date = new Date(value);
 

@@ -8,6 +8,8 @@ import { i18n } from "@/i18n";
 
 interface ReportsState {
   reports: Report[];
+  /** Why the last list load failed. */
+  loadError: string | null;
   scope: ReportScope;
   savedQueries: SavedQuery[];
   dashboards: DashboardSummary[];
@@ -20,9 +22,10 @@ interface ReportsState {
 export const RUNS_PAGE = 20;
 
 export const useReportsStore = defineStore("reports", () => {
-  const state = useBaseStore<ReportsState>({ reports: [], scope: "mine", savedQueries: [], dashboards: [], dashboardTabs: {}, runs: {}, recipientOptions: { users: [], teams: [], external: { enabled: false, domains: [] } } });
+  const state = useBaseStore<ReportsState>({ reports: [], loadError: null, scope: "mine", savedQueries: [], dashboards: [], dashboardTabs: {}, runs: {}, recipientOptions: { users: [], teams: [], external: { enabled: false, domains: [] } } });
 
   const reports = computed(() => state.data.value.reports);
+  const loadError = computed(() => state.data.value.loadError);
   const scope = computed(() => state.data.value.scope);
   const savedQueries = computed(() => state.data.value.savedQueries);
   const dashboards = computed(() => state.data.value.dashboards);
@@ -35,7 +38,12 @@ export const useReportsStore = defineStore("reports", () => {
       operationKey: "fetchReports",
       showToast: false,
       onSuccess: (data) => {
-        if (state.data.value.scope === next) state.data.value.reports = data ?? [];
+        if (state.data.value.scope !== next) return;
+        state.data.value.reports = data ?? [];
+        state.data.value.loadError = null;
+      },
+      onError: (error) => {
+        if (state.data.value.scope === next) state.data.value.loadError = error.message;
       },
     });
   }
@@ -205,6 +213,7 @@ export const useReportsStore = defineStore("reports", () => {
 
   return {
     reports,
+    loadError,
     scope,
     savedQueries,
     dashboards,

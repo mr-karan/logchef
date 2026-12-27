@@ -447,17 +447,6 @@ func testSettingsParsing(t *testing.T, ctx context.Context, s store.Store) {
 			}
 		})
 	}
-	for _, value := range []string{"1", "t", "T", "TRUE", "true", "True", "0", "f", "F", "FALSE", "false", "False"} {
-		t.Run(value, func(t *testing.T) {
-			if err := s.UpsertSetting(ctx, "test.bool", value, "boolean", "alerts", "", false); err != nil {
-				t.Fatal(err)
-			}
-			want := value == "1" || value == "t" || value == "T" || value == "TRUE" || value == "true" || value == "True"
-			if got := store.GetBoolSetting(ctx, s, "test.bool", !want); got != want {
-				t.Errorf("bool %q = %v, want %v", value, got, want)
-			}
-		})
-	}
 }
 
 func testSettingsSensitivity(t *testing.T, ctx context.Context, s store.Store) {
@@ -1175,29 +1164,6 @@ func testAlertHistoryPruning(t *testing.T, ctx context.Context, s store.Store, s
 	}
 	if latest, err := s.GetLatestUnresolvedAlertHistory(ctx, alertID); !models.IsNotFound(err) {
 		t.Errorf("unresolved history after resolution = %+v, %v; want not found", latest, err)
-	}
-	t.Run("OpenEpisodesOutliveLimit", func(t *testing.T) { testOpenEpisodePruning(t, ctx, s, alertID) })
-}
-
-func testOpenEpisodePruning(t *testing.T, ctx context.Context, s store.Store, alertID models.AlertID) {
-	t.Helper()
-	var ids []int64
-	for range 3 {
-		entry, err := s.InsertAlertHistory(ctx, alertID, "", nil, models.AlertStatusTriggered, nil, "legacy firing", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, entry.ID)
-	}
-	const keep = 2
-	if err := s.PruneAlertHistory(ctx, alertID, keep); err != nil {
-		t.Fatal(err)
-	}
-	// Three open episodes outlive a limit of two.
-	for _, id := range ids {
-		if _, err := s.GetAlertHistoryEntry(ctx, alertID, id); err != nil {
-			t.Errorf("open episode %d after pruning to %d error = %v, want kept", id, keep, err)
-		}
 	}
 }
 

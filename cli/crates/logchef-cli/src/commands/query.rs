@@ -1,9 +1,9 @@
 use anyhow::{Context, Result};
 use chrono::{Duration, Utc};
 use clap::Args;
-use inquire::{Select, Text};
+use inquire::Text;
 use logchef_core::Config;
-use logchef_core::api::{AggregationInfo, Client, Column, QueryRequest, QueryStats};
+use logchef_core::api::{AggregationInfo, Column, QueryRequest, QueryStats, TranslateRequest};
 use logchef_core::cache::Cache;
 use logchef_core::highlight::{
     FormatOptions, HighlightOptions, Highlighter, format_log_entry_with_options,
@@ -13,7 +13,8 @@ use serde::Serialize;
 use std::io::{BufWriter, Write};
 
 use crate::cli::GlobalArgs;
-use crate::commands::{cache_sources, resolve_source, resolve_team};
+use crate::commands::prompt::{prompt_source, prompt_team};
+use crate::commands::{resolve_source, resolve_team};
 use crate::session;
 use crate::ui;
 
@@ -77,7 +78,7 @@ pub struct QueryArgs {
     no_timestamp: bool,
 
     /// Trace the server-generated query on stderr after executing. Use
-    /// `--dry-run` to print the query and exit without keeping the results.
+    /// `--dry-run` to print the query without running it.
     #[arg(
         long,
         visible_alias = "explain",
@@ -85,8 +86,8 @@ pub struct QueryArgs {
     )]
     show_sql: bool,
 
-    /// Print the server-generated SQL to stdout and exit. (The server is
-    /// still called once to translate LogChefQL.)
+    /// Print the generated backend query to stdout without running it. The
+    /// server is called once to translate LogchefQL.
     #[arg(long)]
     dry_run: bool,
 
@@ -147,7 +148,7 @@ pub async fn run(args: QueryArgs, global: GlobalArgs) -> Result<()> {
 
     // Resolve team
     let team_id = if is_interactive {
-        prompt_team_interactive(client, &mut cache).await?
+        prompt_team(client, &mut cache).await?
     } else {
         resolve_team(
             client,
@@ -160,7 +161,7 @@ pub async fn run(args: QueryArgs, global: GlobalArgs) -> Result<()> {
 
     // Resolve source
     let source_id = if is_interactive {
-        prompt_source_interactive(client, team_id, &mut cache).await?
+        prompt_source(client, team_id, &mut cache).await?
     } else {
         resolve_source(
             client,
@@ -189,6 +190,31 @@ pub async fn run(args: QueryArgs, global: GlobalArgs) -> Result<()> {
         args.query.unwrap_or_default()
     };
 
+    if args.dry_run {
+        let request = TranslateRequest {
+            variables: Vec::new(),
+            query,
+            start_time: Some(time_range.start),
+            end_time: Some(time_range.end),
+            timezone: Some(time_range.timezone),
+            limit: Some(limit),
+            interval: args.interval,
+        };
+        let translate = client
+            .translate_logchefql(team_id, source_id, &request)
+            .await
+            .context("Failed to translate query")?;
+        if !translate.valid {
+            anyhow::bail!("{}", translate.error_message());
+        }
+        let generated = translate.generated_query();
+        if generated.is_empty() {
+            anyhow::bail!("Server did not return a generated query; cannot --dry-run.");
+        }
+        println!("{}", generated);
+        return Ok(());
+    }
+
     let request = QueryRequest {
         variables: Vec::new(),
         query,
@@ -204,19 +230,6 @@ pub async fn run(args: QueryArgs, global: GlobalArgs) -> Result<()> {
     let result = client.query_logchefql(team_id, source_id, &request).await;
     spinner.finish();
     let response = result.context("Query failed")?;
-
-    if args.dry_run {
-        // Print the generated backend query to stdout (clean, pipeable) and
-        // exit. `generated_query()` falls back to `generated_sql`, so this
-        // works for both engines: ClickHouse returns `generated_sql`, while
-        // VictoriaLogs returns `generated_query` + `generated_query_language:
-        // "logsql"`. Never error just because the source is VictoriaLogs.
-        match response.generated_query() {
-            Some(query) => println!("{}", query),
-            None => anyhow::bail!("Server did not return a generated query; cannot --dry-run."),
-        }
-        return Ok(());
-    }
 
     if args.show_sql
         && let Some(query) = response.generated_query()
@@ -416,7 +429,7 @@ pub(crate) fn print_msg(
     fallback_to_first_column: bool,
 ) -> Result<()> {
     write_msg(
-        std::io::stdout().lock(),
+        crate::output::stdout(),
         entries,
         columns,
         fallback_to_first_column,
@@ -497,62 +510,6 @@ pub(crate) fn print_table(entries: &[logchef_core::api::LogEntry], columns: &[&s
             .collect();
         println!("{}", row.join(" | "));
     }
-}
-
-async fn prompt_team_interactive(client: &Client, cache: &mut Cache) -> Result<i64> {
-    let teams = client.list_teams().await.context("Failed to list teams")?;
-    if teams.is_empty() {
-        anyhow::bail!("No teams available");
-    }
-
-    let options: Vec<String> = teams
-        .iter()
-        .map(|t| format!("{} (ID: {})", t.name, t.id))
-        .collect();
-    let selection = Select::new("Select team:", options)
-        .prompt()
-        .context("Failed to select team")?;
-
-    // Parse team ID from selection
-    let team = teams
-        .iter()
-        .find(|t| selection.starts_with(&t.name))
-        .ok_or_else(|| anyhow::anyhow!("Team not found"))?;
-    cache.set_teams(
-        &teams
-            .iter()
-            .map(|t| (t.name.clone(), t.id))
-            .collect::<Vec<_>>(),
-    );
-    Ok(team.id)
-}
-
-async fn prompt_source_interactive(
-    client: &Client,
-    team_id: i64,
-    cache: &mut Cache,
-) -> Result<i64> {
-    let sources = client
-        .list_sources(team_id)
-        .await
-        .context("Failed to list sources")?;
-    if sources.is_empty() {
-        anyhow::bail!("No sources available for this team");
-    }
-
-    let options: Vec<String> = sources.iter().map(|s| s.display_name()).collect();
-    let selection = Select::new("Select source:", options)
-        .prompt()
-        .context("Failed to select source")?;
-
-    let source = sources
-        .iter()
-        .find(|s| selection.starts_with(&s.name))
-        .ok_or_else(|| anyhow::anyhow!("Source not found"))?;
-
-    cache_sources(cache, team_id, &sources);
-
-    Ok(source.id)
 }
 
 fn prompt_query_interactive() -> Result<String> {

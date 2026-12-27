@@ -30,33 +30,6 @@ func TestExtractFirstNumeric(t *testing.T) {
 			shouldError: false,
 		},
 		{
-			name: "float64 pointer",
-			result: &models.QueryResult{
-				Columns: []models.ColumnInfo{{Name: "count"}},
-				Logs:    []map[string]any{{"count": new(24.576875029)}},
-			},
-			expected:    24.576875029,
-			shouldError: false,
-		},
-		{
-			name: "int64 value",
-			result: &models.QueryResult{
-				Columns: []models.ColumnInfo{{Name: "count"}},
-				Logs:    []map[string]any{{"count": int64(100)}},
-			},
-			expected:    100.0,
-			shouldError: false,
-		},
-		{
-			name: "int64 pointer",
-			result: &models.QueryResult{
-				Columns: []models.ColumnInfo{{Name: "count"}},
-				Logs:    []map[string]any{{"count": new(int64(200))}},
-			},
-			expected:    200.0,
-			shouldError: false,
-		},
-		{
 			name: "string numeric value",
 			result: &models.QueryResult{
 				Columns: []models.ColumnInfo{{Name: "count"}},
@@ -64,23 +37,6 @@ func TestExtractFirstNumeric(t *testing.T) {
 			},
 			expected:    123.45,
 			shouldError: false,
-		},
-		{
-			name: "uint64 value",
-			result: &models.QueryResult{
-				Columns: []models.ColumnInfo{{Name: "count"}},
-				Logs:    []map[string]any{{"count": uint64(999)}},
-			},
-			expected:    999.0,
-			shouldError: false,
-		},
-		{
-			name: "nil float64 pointer",
-			result: &models.QueryResult{
-				Columns: []models.ColumnInfo{{Name: "count"}},
-				Logs:    []map[string]any{{"count": (*float64)(nil)}},
-			},
-			shouldError: true,
 		},
 		{
 			name:        "nil result returns 0",

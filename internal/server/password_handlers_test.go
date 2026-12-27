@@ -382,8 +382,8 @@ func TestAdminCreateUserWithPassword(t *testing.T) {
 	wantStatus(t, resp, http.StatusCreated)
 	wantNoSecrets(t, "create response", resp.body, password)
 	ev := e.only()
-	if ev.Action != "user.create" || detailOf(t, ev)["local_login"] != true {
-		t.Errorf("create event %s detail %s, want local_login", ev.Action, ev.Detail)
+	if ev.Action != "user.create" || ev.TargetLabel != "new@example.com" || detailOf(t, ev)["local_login"] != true {
+		t.Errorf("create event %s %q detail %s, want local_login", ev.Action, ev.TargetLabel, ev.Detail)
 	}
 	wantNoSecrets(t, "create event", eventJSON(t, ev), password)
 	wantStatus(t, e.login("new@example.com", password), http.StatusOK)
@@ -538,19 +538,6 @@ func TestPasswordWritesFailClosedWithoutAudit(t *testing.T) {
 	}
 	if strings.Contains(e.logs.String(), `"stored":true`) {
 		t.Errorf("a log line says stored true: %s", e.logs)
-	}
-}
-
-// The create event of a user made with a password is stored in the same
-// transaction, and the middleware does not store it twice.
-func TestCreateWithPasswordStoresOneEvent(t *testing.T) {
-	t.Parallel()
-	e, _ := newPasswordEnv(t)
-	wantStatus(t, e.do(http.MethodPost, "/api/v1/admin/users",
-		`{"email":"new@example.com","full_name":"New User","password":"created-pass-1"}`, e.cookie), http.StatusCreated)
-	ev := e.only()
-	if ev.Action != "user.create" || ev.TargetLabel != "new@example.com" || detailOf(t, ev)["local_login"] != true {
-		t.Errorf("create event %s %q %s", ev.Action, ev.TargetLabel, ev.Detail)
 	}
 }
 

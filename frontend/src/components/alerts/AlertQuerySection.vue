@@ -179,7 +179,7 @@ defineProps<{
             type="button"
             variant="outline"
             size="sm"
-            :disabled="!form.query.trim() || disabled || isTestingQuery"
+            :disabled="!backtestRequest || disabled || isTestingQuery"
             @click="onTestQuery"
           >
             {{ isTestingQuery ? t('ui.testing') : t('ui.testQuery') }}

@@ -136,6 +136,9 @@ func verifyLinkConversion(t *testing.T, ctx context.Context, s store.Store, f li
 	if err != nil || len(items) != 1 || items[0].Kind != models.CollectionLinkManaged {
 		t.Fatalf("ListCollectionItems = %+v / %v, want one managed item", items, err)
 	}
+	if q := items[0].Query; q.CreatedByName != f.creator.FullName || q.CreatedByEmail != f.creator.Email {
+		t.Errorf("item creator = %q <%s>, want %q <%s>", q.CreatedByName, q.CreatedByEmail, f.creator.FullName, f.creator.Email)
+	}
 	managed := *pin
 	managed.Kind = models.CollectionLinkManaged
 	assertLink(t, ctx, s, f, &managed)

@@ -63,20 +63,16 @@ func (t *tools) handleGetDashboard(ctx context.Context, _ mcp.CallToolRequest, p
 	if err != nil {
 		return t.errorResult(t.storeError(op, err)), nil
 	}
-	visible, err := core.UserCanViewDashboard(ctx, t.deps.DB, p, dashboard)
-	if err != nil {
-		return t.errorResult(t.storeError(op, err)), nil
-	}
-	if !visible {
-		// Not found, so the answer does not confirm that the dashboard exists.
-		return t.errorResult(fmt.Errorf("%s: %w", op, core.ErrDashboardNotFound)), nil
-	}
 	schema := "2"
 	client, err := models.ParseDashboardClient(&schema, strings.Join(models.KnownDashboardFeatures(), ","))
 	if err != nil {
 		return nil, fmt.Errorf("building the dashboard client: %w", err)
 	}
-	resp, err := core.BuildDashboardResponse(ctx, t.deps.DB, t.deps.Log, p, client, dashboard)
+	resp, err := core.ViewDashboard(ctx, t.deps.DB, p, client, dashboard)
+	if errors.Is(err, core.ErrDashboardForbidden) {
+		// Not found, so the answer does not confirm that the dashboard exists.
+		return t.errorResult(fmt.Errorf("%s: %w", op, core.ErrDashboardNotFound)), nil
+	}
 	if err != nil {
 		return t.errorResult(t.storeError(op, err)), nil
 	}

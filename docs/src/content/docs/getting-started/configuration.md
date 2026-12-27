@@ -621,7 +621,9 @@ lookback_margin = "5s"
 
 Each ClickHouse and Grafana Loki poll rescans `lookback_margin` behind the cursor
 to catch late arrivals. Entries with timestamps older than that window can be
-missed. The rescan cannot be turned off: an unset, zero or negative duration
+missed. While a ClickHouse tail finds nothing new, it reads the older part of
+the window less often, so a very late row can take a few more polls to appear.
+The rescan cannot be turned off: an unset, zero or negative duration
 uses the default of `5s`. Set `LOGCHEF_TAIL__LOOKBACK_MARGIN` to override the
 TOML value. VictoriaLogs ignores this setting.
 

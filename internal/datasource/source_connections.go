@@ -95,11 +95,8 @@ func storedConnection(source *models.Source) *sourceConnection {
 // SourceForConnection synchronizes the local provider with an already loaded
 // source. A warm connection needs no additional metadata read.
 func (s *Service) SourceForConnection(ctx context.Context, source *models.Source) (*models.Source, error) {
-	provider, err := s.ProviderForSource(source)
-	if err != nil {
-		return nil, err
-	}
-	return s.syncSourceConnection(ctx, source, provider)
+	source, _, err := s.connectSource(ctx, source)
+	return source, err
 }
 
 func (s *Service) syncSourceConnection(ctx context.Context, source *models.Source, provider Provider) (*models.Source, error) {

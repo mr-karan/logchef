@@ -14,7 +14,7 @@ import (
 // and records them as applied, seeds alert history, then lets postgres.New run
 // the remaining migrations through the production runner.
 func TestAlertInstancesUpgrade(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -50,7 +50,7 @@ func TestAlertInstancesUpgrade(t *testing.T) {
 // and records them as applied, seeds alerts, then lets postgres.New run the
 // remaining migrations through the production runner.
 func TestAlertJobsUpgrade(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -86,7 +86,7 @@ func TestAlertJobsUpgrade(t *testing.T) {
 // add_notification_destinations and records them as applied, seeds rule
 // targets, then lets postgres.New run the remaining migrations.
 func TestAlertDestinationsUpgrade(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -123,7 +123,7 @@ func TestAlertDestinationsUpgrade(t *testing.T) {
 // episodes with delivery bookkeeping, then lets postgres.New run the
 // remaining migrations.
 func TestAlertDeliveriesUpgrade(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -159,7 +159,7 @@ func TestAlertDeliveriesUpgrade(t *testing.T) {
 // add_report_owner_recipients and records them as applied, seeds reports,
 // then lets postgres.New run the rest (RFC 0008 unit R8).
 func TestReportOwnerRecipientsUpgrade(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -203,7 +203,7 @@ func TestReportOwnerRecipientsUpgrade(t *testing.T) {
 // add_report_external_settings and records them as applied, seeds a
 // setting, then lets postgres.New run the rest (RFC 0008 unit R9).
 func TestReportExternalSettingsUpgrade(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -255,7 +255,7 @@ func TestReportExternalSettingsUpgrade(t *testing.T) {
 // at first boot, which skips a table that has rows, so the migration adds
 // no rows to an empty table.
 func TestReportExternalSettingsLeaveAnEmptyTable(t *testing.T) {
-	dsn := postgrestest.DSN(t)
+	dsn := postgrestest.EmptyDSN(t)
 	s := opener(dsn)(t)
 	settings, err := s.ListSettings(context.Background())
 	if err != nil || len(settings) != 0 {
@@ -268,30 +268,40 @@ func TestReportExternalSettingsLeaveAnEmptyTable(t *testing.T) {
 // the rest.
 func TestAIModelUpgrade(t *testing.T) {
 	const version = 34
+	ctx := context.Background()
+	// Every case starts from the same schema: migrate it once and copy it.
+	template := postgrestest.EmptyDSN(t)
+	conn, err := pgx.Connect(ctx, template)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	if _, err := conn.Exec(ctx, `CREATE TABLE schema_migrations (
+		version BIGINT PRIMARY KEY,
+		applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range upMigrationsBefore(t, version) {
+		if _, err := conn.Exec(ctx, readMigration(t, name)); err != nil {
+			t.Fatalf("apply %s: %v", name, err)
+		}
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO schema_migrations (version) SELECT generate_series(1, $1::bigint)`, version-1); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range storetest.AIModelUpgradeCases {
 		t.Run(c.Name, func(t *testing.T) {
-			dsn := postgrestest.DSN(t)
+			dsn := postgrestest.CloneDSN(t, template)
 			ctx := context.Background()
 			conn, err := pgx.Connect(ctx, dsn)
 			if err != nil {
 				t.Fatalf("connect: %v", err)
 			}
 			defer func() { _ = conn.Close(ctx) }()
-
-			if _, err := conn.Exec(ctx, `CREATE TABLE schema_migrations (
-				version BIGINT PRIMARY KEY,
-				applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-			)`); err != nil {
-				t.Fatal(err)
-			}
-			for _, name := range upMigrationsBefore(t, version) {
-				if _, err := conn.Exec(ctx, readMigration(t, name)); err != nil {
-					t.Fatalf("apply %s: %v", name, err)
-				}
-			}
-			if _, err := conn.Exec(ctx, `INSERT INTO schema_migrations (version) SELECT generate_series(1, $1::bigint)`, version-1); err != nil {
-				t.Fatal(err)
-			}
 			for _, query := range c.Seed {
 				if _, err := conn.Exec(ctx, query); err != nil {
 					t.Fatalf("seed: %v\n%s", err, query)

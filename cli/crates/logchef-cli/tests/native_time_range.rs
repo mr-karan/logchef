@@ -159,6 +159,7 @@ fn variables_and_calendar_ranges_reach_both_commands_and_dialects() {
                 "America/New_York",
             );
             assert_success(&out);
+            assert_eq!(requests[0]["timezone"], "America/New_York");
             for (key, epoch) in [
                 ("start_time", 1793511000000_i64),
                 ("end_time", 1793514600000_i64),
@@ -223,44 +224,6 @@ fn show_sql_lists_resolution_and_translates_dsl() {
                     .unwrap();
                 assert_eq!(end - start, chrono::Duration::minutes(15));
             }
-        }
-    }
-}
-
-#[test]
-fn stored_calendar_ranges_run_in_both_commands() {
-    for command in ["collections", "saved-queries"] {
-        for relative in ["today", "yesterday"] {
-            let (out, _) = execute(command, json!({"relative":relative}), &[], false, "UTC");
-            assert_success(&out);
-        }
-    }
-}
-
-#[test]
-fn fallback_hour_bounds_preserve_distinct_instants_in_both_commands() {
-    for command in ["collections", "saved-queries"] {
-        let (out, requests) = execute(
-            command,
-            json!({"absolute":{
-                "start":1793511000000_i64,"end":1793514600000_i64
-            }}),
-            &[],
-            true,
-            "America/New_York",
-        );
-        assert_success(&out);
-        assert_eq!(requests[0]["timezone"], "America/New_York");
-        for (key, epoch) in [
-            ("start_time", 1793511000000_i64),
-            ("end_time", 1793514600000_i64),
-        ] {
-            assert_eq!(
-                DateTime::parse_from_rfc3339(requests[0][key].as_str().unwrap())
-                    .unwrap()
-                    .timestamp_millis(),
-                epoch
-            );
         }
     }
 }
@@ -465,4 +428,27 @@ fn a_trailing_line_comment_keeps_the_since_filter_live() {
         live.contains("fromUnixTimestamp64Milli"),
         "time condition is inside the comment: {query}"
     );
+}
+
+#[test]
+fn show_sql_prints_the_translation_error_as_text() {
+    let server = FakeServer::start(false);
+    server.state().saved_query = json!({
+        "id": 7, "source_id": 2, "name": "Window", "query_language": "logchefql",
+        "editor_mode": "builder",
+        "query_content": json!({"version": 2, "content": "level=", "limit": 10}).to_string()
+    });
+    server.state().translate_responses.push_back(json!({
+        "valid": false,
+        "error": {"code": "UNEXPECTED_END", "message": "expected a value after =", "position": {"line": 1, "column": 7}}
+    }));
+    let home = TestHome::new("show-sql-error");
+    home.write_config(&config_with(&server.url, json!({"token": PAT})));
+    let mut cmd = home.logchef();
+    cmd.args(["saved-queries", "7", "-t", "1", "-S", "2", "--show-sql"]);
+    let out = run(cmd);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("expected a value after ="), "{stderr}");
+    assert!(!stderr.contains("QueryParseError"), "{stderr}");
 }

@@ -7,9 +7,11 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -31,7 +33,7 @@ const preDatasourceVersion = 24
 // editor_mode).
 func TestDatasourceUpgradeFromV24(t *testing.T) {
 	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "upgrade.db")
+	dbPath := snapshot(t, preDatasourceVersion)
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -40,12 +42,7 @@ func TestDatasourceUpgradeFromV24(t *testing.T) {
 
 	m := newMigrator(t, db)
 
-	// 1. Bring the schema to the last pre-datasource version.
-	if err := m.Migrate(preDatasourceVersion); err != nil {
-		t.Fatalf("migrate to v%d: %v", preDatasourceVersion, err)
-	}
-
-	// 2. Seed legacy-shaped rows.
+	// 1. Seed legacy-shaped rows.
 	mustExec(t, db, `INSERT INTO users (id, email, full_name, role, status) VALUES (1, 'admin@test.dev', 'Admin', 'admin', 'active')`)
 	mustExec(t, db, `INSERT INTO teams (id, name) VALUES (1, 'team-a')`)
 	mustExec(t, db, `INSERT INTO sources (
@@ -64,12 +61,12 @@ func TestDatasourceUpgradeFromV24(t *testing.T) {
 			(1, 1, 'native alert', 'sql', 'SELECT count(*) FROM t', NULL, 'gt', 10, 'warning', 1),
 			(2, 2, 'builder alert', 'condition', 'SELECT count(*) FROM t WHERE x', '{"field":"x"}', 'gte', 1, 'critical', NULL)`)
 
-	// 3. Apply the datasource migrations.
+	// 2. Apply the datasource migrations.
 	if err := m.Up(); err != nil {
 		t.Fatalf("migrate up from v%d: %v", preDatasourceVersion, err)
 	}
 
-	// 4. Sources: flat columns became connection_config + identity_key.
+	// 3. Sources: flat columns became connection_config + identity_key.
 	var (
 		sourceType, connConfig, identityKey string
 		password, database, tableName       string
@@ -102,18 +99,18 @@ func TestDatasourceUpgradeFromV24(t *testing.T) {
 		t.Errorf("sources count = %d, want 2", got)
 	}
 
-	// 5. Saved queries: query_type became query_language + editor_mode.
+	// 4. Saved queries: query_type became query_language + editor_mode.
 	assertRow(t, db, `SELECT query_language || '/' || editor_mode FROM saved_queries WHERE id = 1`, "logchefql/builder")
 	assertRow(t, db, `SELECT query_language || '/' || editor_mode FROM saved_queries WHERE id = 2`, "clickhouse-sql/native")
 	assertRow(t, db, `SELECT query_content FROM saved_queries WHERE id = 1`, `{"content":"status>=500"}`)
 	// created_from_team_id and created_by survive the table rebuild.
 	assertRow(t, db, `SELECT COALESCE(created_from_team_id, -1) || '/' || COALESCE(created_by, -1) FROM saved_queries WHERE id = 1`, "1/1")
 
-	// 6. Alerts: sql → native, condition → condition; language always clickhouse-sql.
+	// 5. Alerts: sql → native, condition → condition; language always clickhouse-sql.
 	assertRow(t, db, `SELECT query_language || '/' || editor_mode FROM alerts WHERE id = 1`, "clickhouse-sql/native")
 	assertRow(t, db, `SELECT query_language || '/' || editor_mode FROM alerts WHERE id = 2`, "clickhouse-sql/condition")
 
-	// 7. Legacy columns are gone.
+	// 6. Legacy columns are gone.
 	for _, q := range []string{
 		`SELECT host FROM sources LIMIT 1`,
 		`SELECT query_type FROM saved_queries LIMIT 1`,
@@ -124,7 +121,7 @@ func TestDatasourceUpgradeFromV24(t *testing.T) {
 		}
 	}
 
-	// 8. No FK breakage from the table rebuilds.
+	// 7. No FK breakage from the table rebuilds.
 	rows, err := db.Query(`PRAGMA foreign_key_check`)
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
@@ -143,16 +140,13 @@ func TestDatasourceUpgradeFromV24(t *testing.T) {
 // collections, members, and items are untouched and the new relation exists.
 func TestCollectionTeamsUpgradeFromV33(t *testing.T) {
 	t.Parallel()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "upgrade.db"))
+	db, err := sql.Open("sqlite", snapshot(t, 33))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	defer db.Close()
 
 	m := newMigrator(t, db)
-	if err := m.Migrate(33); err != nil {
-		t.Fatalf("migrate to v33: %v", err)
-	}
 
 	mustExec(t, db, `INSERT INTO users (id, email, full_name, role, status) VALUES
 			(1, 'owner@test.dev', 'Owner', 'member', 'active'),
@@ -191,15 +185,12 @@ const alertInstancesVersion = 43
 // history row; PRAGMA foreign_key_check alone would not show a cascade delete.
 func TestAlertInstancesUpgrade(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "upgrade.db")
+	path := snapshot(t, alertInstancesVersion-1)
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	m := newMigrator(t, raw)
-	if err := m.Migrate(alertInstancesVersion - 1); err != nil {
-		t.Fatalf("migrate to v%d: %v", alertInstancesVersion-1, err)
-	}
 	for _, query := range storetest.AlertInstancesUpgradeSeed {
 		mustExec(t, raw, query)
 	}
@@ -243,17 +234,14 @@ const allowLokiSourceTypeVersion = 47
 // that the child foreign keys point at the rebuilt table.
 func TestAllowLokiSourceTypeUpgrade(t *testing.T) {
 	t.Parallel()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "upgrade.db"))
+	before := previousMigrationVersion(t, allowLokiSourceTypeVersion)
+	db, err := sql.Open("sqlite", snapshot(t, before))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	defer db.Close()
 
 	m := newMigrator(t, db)
-	before := previousMigrationVersion(t, allowLokiSourceTypeVersion)
-	if err := m.Migrate(before); err != nil {
-		t.Fatalf("migrate to v%d: %v", before, err)
-	}
 
 	mustExec(t, db, `INSERT INTO users (id, email, full_name, role, status) VALUES (1, 'admin@test.dev', 'Admin', 'admin', 'active')`)
 	mustExec(t, db, `INSERT INTO teams (id, name) VALUES (1, 'team-a'), (2, 'team-b')`)
@@ -335,16 +323,13 @@ func TestAllowLokiSourceTypeUpgrade(t *testing.T) {
 // and asserts that it keeps the rows and the AUTOINCREMENT high-water mark.
 func TestAllowLokiSourceTypeDowngrade(t *testing.T) {
 	t.Parallel()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "downgrade.db"))
+	db, err := sql.Open("sqlite", snapshot(t, allowLokiSourceTypeVersion))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	defer db.Close()
 
 	m := newMigrator(t, db)
-	if err := m.Migrate(allowLokiSourceTypeVersion); err != nil {
-		t.Fatalf("migrate to v%d: %v", allowLokiSourceTypeVersion, err)
-	}
 	mustExec(t, db, `INSERT INTO teams (id, name) VALUES (1, 'team-a')`)
 	mustExec(t, db, `INSERT INTO sources (id, name, _meta_is_auto_created, connection_config, identity_key) VALUES (1, 'app', 0, '{}', 'clickhouse:app'), (5, 'gone', 0, '{}', 'clickhouse:gone')`)
 	mustExec(t, db, `DELETE FROM sources WHERE id = 5`)
@@ -435,16 +420,13 @@ const alertJobsVersion = 48
 // older binaries wrote, schedules the same as the RFC 3339 form.
 func TestAlertJobsUpgrade(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "upgrade.db")
+	before := lastVersionBefore(t, alertJobsVersion)
+	path := snapshot(t, before)
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	m := newMigrator(t, raw)
-	before := lastVersionBefore(t, alertJobsVersion)
-	if err := m.Migrate(before); err != nil {
-		t.Fatalf("migrate to v%d: %v", before, err)
-	}
 	for _, query := range storetest.AlertJobsUpgradeSeed {
 		mustExec(t, raw, query)
 	}
@@ -503,16 +485,13 @@ const alertDestinationsVersion = 50
 // the remaining migrations.
 func TestAlertDestinationsUpgrade(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "upgrade.db")
+	before := lastVersionBefore(t, alertDestinationsVersion)
+	path := snapshot(t, before)
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	before := lastVersionBefore(t, alertDestinationsVersion)
 	m := newMigrator(t, raw)
-	if err := m.Migrate(before); err != nil {
-		t.Fatalf("migrate to v%d: %v", before, err)
-	}
 	for _, query := range storetest.AlertDestinationsUpgradeSeed {
 		mustExec(t, raw, query)
 	}
@@ -540,16 +519,13 @@ const alertDeliveriesVersion = 55
 // through New, which runs the remaining migrations.
 func TestAlertDeliveriesUpgrade(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "upgrade.db")
+	before := lastVersionBefore(t, alertDeliveriesVersion)
+	path := snapshot(t, before)
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	before := lastVersionBefore(t, alertDeliveriesVersion)
 	m := newMigrator(t, raw)
-	if err := m.Migrate(before); err != nil {
-		t.Fatalf("migrate to v%d: %v", before, err)
-	}
 	for _, query := range storetest.AlertDeliveriesUpgradeSeed {
 		mustExec(t, raw, query)
 	}
@@ -574,16 +550,13 @@ const reportOwnerRecipientsVersion = 56
 
 func TestReportOwnerRecipientsUpgrade(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "upgrade.db")
+	before := lastVersionBefore(t, reportOwnerRecipientsVersion)
+	path := snapshot(t, before)
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	m := newMigrator(t, raw)
-	before := lastVersionBefore(t, reportOwnerRecipientsVersion)
-	if err := m.Migrate(before); err != nil {
-		t.Fatalf("migrate to v%d: %v", before, err)
-	}
 	for _, query := range storetest.ReportOwnerRecipientsSeed {
 		mustExec(t, raw, query)
 	}
@@ -620,17 +593,14 @@ const reportExternalSettingsVersion = 57
 
 func TestReportExternalSettingsUpgrade(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "upgrade.db")
+	before := lastVersionBefore(t, reportExternalSettingsVersion)
+	path := snapshot(t, before)
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	defer raw.Close()
 	m := newMigrator(t, raw)
-	before := lastVersionBefore(t, reportExternalSettingsVersion)
-	if err := m.Migrate(before); err != nil {
-		t.Fatalf("migrate to v%d: %v", before, err)
-	}
 	for _, query := range storetest.ReportExternalSettingsSeed {
 		mustExec(t, raw, query)
 	}
@@ -675,15 +645,12 @@ func TestReportExternalSettingsUpgrade(t *testing.T) {
 // migration adds nothing to it.
 func TestReportExternalSettingsLeaveAnEmptyTable(t *testing.T) {
 	t.Parallel()
-	raw, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "empty.db"))
+	raw, err := sql.Open("sqlite", snapshot(t, lastVersionBefore(t, reportExternalSettingsVersion)))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	defer raw.Close()
 	m := newMigrator(t, raw)
-	if err := m.Migrate(lastVersionBefore(t, reportExternalSettingsVersion)); err != nil {
-		t.Fatal(err)
-	}
 	mustExec(t, raw, `DELETE FROM system_settings`)
 	if err := m.Migrate(reportExternalSettingsVersion); err != nil {
 		t.Fatal(err)
@@ -697,15 +664,10 @@ const aiModelVersion = 60
 func TestAIModelUpgrade(t *testing.T) {
 	t.Parallel()
 	before := lastVersionBefore(t, aiModelVersion)
-	// Every case starts from the same schema: migrate it once and copy it.
-	template := migratedTemplate(t, before)
 	for _, c := range storetest.AIModelUpgradeCases {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
-			path := filepath.Join(t.TempDir(), "upgrade.db")
-			if err := os.WriteFile(path, template, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			path := snapshot(t, before)
 			raw, err := sql.Open("sqlite", path)
 			if err != nil {
 				t.Fatalf("open sqlite: %v", err)
@@ -746,25 +708,58 @@ func TestAIModelUpgrade(t *testing.T) {
 	}
 }
 
-// migratedTemplate returns the bytes of a database file migrated to version.
-func migratedTemplate(t *testing.T, version uint) []byte {
+// snapshots holds the bytes of an empty database at every migration version.
+var (
+	snapshotsOnce sync.Once
+	snapshots     map[uint][]byte
+)
+
+// snapshot returns the path of a new database file migrated to version, so a
+// test that needs an older or the latest schema does not replay the migrations
+// before it. All snapshots come from one climb with the production files.
+func snapshot(t *testing.T, version uint) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "template.db")
-	raw, err := sql.Open("sqlite", path)
+	snapshotsOnce.Do(func() { snapshots = buildSnapshots(t) })
+	b, ok := snapshots[version]
+	if !ok {
+		t.Fatalf("no database snapshot at v%d", version)
+	}
+	path := filepath.Join(t.TempDir(), "snapshot.db")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func buildSnapshots(t *testing.T) map[uint][]byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "climb.db")
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	m := newMigrator(t, raw)
-	if err := m.Migrate(version); err != nil {
-		t.Fatalf("migrate to v%d: %v", version, err)
+	defer db.Close()
+	m := newMigrator(t, db)
+	built := map[uint][]byte{}
+	for latest := latestVersion(t); built[latest] == nil; {
+		if err := m.Steps(1); err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+		version, _, err := m.Version()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A snapshot opens on a new connection, which would lose these settings.
+		assertRow(t, db, `SELECT foreign_keys || ' ' || journal_mode FROM pragma_foreign_keys, pragma_journal_mode`, "0 delete")
+		// Without a WAL the file holds every committed change.
+		if built[version], err = os.ReadFile(path); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// Closing the last connection leaves the whole database in the file.
-	if sourceErr, dbErr := m.Close(); sourceErr != nil || dbErr != nil {
-		t.Fatalf("close migrator: %v, %v", sourceErr, dbErr)
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
+	return built
+}
+
+func latestVersion(t *testing.T) uint {
+	t.Helper()
+	return lastVersionBefore(t, math.MaxUint)
 }

@@ -89,8 +89,12 @@ const coverage = computed(() => {
 function formatDuration(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
-  if (hours > 0) return t("alerts.backtestHoursMinutes", { hours, minutes });
-  return t("alerts.backtestMinutes", { minutes: Math.max(minutes, seconds > 0 ? 1 : 0) });
+  const rest = seconds % 60;
+  const parts: string[] = [];
+  if (hours > 0) parts.push(t("alerts.backtestHoursMinutes", { hours, minutes }));
+  else if (minutes > 0) parts.push(t("alerts.backtestMinutes", { minutes }));
+  if (rest > 0) parts.push(t("alerts.backtestSeconds", { seconds: rest }));
+  return parts.join(" ");
 }
 
 const statusClass: Record<BacktestStatus, string> = {

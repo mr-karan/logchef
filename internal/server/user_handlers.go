@@ -559,6 +559,11 @@ func (s *Server) loadServiceAccount(c fiber.Ctx) (*models.User, bool) {
 		return nil, false
 	}
 	account, err := core.GetUser(c.Context(), s.store, userID)
+	if err != nil && !errors.Is(err, core.ErrUserNotFound) {
+		s.log.Error("failed to get service account", "error", err, "user_id", userID)
+		s.sendLoadFailure(c, fiber.StatusInternalServerError, "Error getting service account", models.GeneralErrorType)
+		return nil, false
+	}
 	if err != nil || account.AccountType != models.UserAccountTypeService {
 		s.sendLoadFailure(c, fiber.StatusNotFound, "Service account not found", models.GeneralErrorType)
 		return nil, false

@@ -789,10 +789,13 @@ SELECT * FROM alert_history
 WHERE id = ? AND alert_id = ?;
 
 -- name: ListAlertHistory :many
+-- Newest first. An empty since or status disables its filter.
 SELECT * FROM alert_history
-WHERE alert_id = ?
+WHERE alert_id = sqlc.arg(alert_id)
+  AND (CAST(sqlc.arg(since) AS TEXT) = '' OR datetime(triggered_at) >= CAST(sqlc.arg(since) AS TEXT))
+  AND (CAST(sqlc.arg(status) AS TEXT) = '' OR status = CAST(sqlc.arg(status) AS TEXT))
 ORDER BY triggered_at DESC, id DESC
-LIMIT ?;
+LIMIT sqlc.arg(row_limit);
 
 -- name: PruneAlertHistory :exec
 -- Keeps every open episode and the newest N closed rows.
@@ -2097,15 +2100,13 @@ ORDER BY occurred_at DESC, id DESC
 LIMIT 1 OFFSET sqlc.arg(keep_rows);
 
 -- name: PruneAuditEvents :execrows
--- Deletes up to batch_size of the oldest events that are older than before or
--- at or below the row-count boundary. An empty argument disables its rule.
+-- Deletes up to batch_size of the oldest events at or below the position
+-- (cut_at, cut_id).
 DELETE FROM audit_events
 WHERE id IN (
     SELECT id FROM audit_events
-    WHERE (CAST(sqlc.arg(before) AS TEXT) <> '' AND occurred_at < CAST(sqlc.arg(before) AS TEXT))
-       OR (CAST(sqlc.arg(bound_id) AS TEXT) <> ''
-           AND (occurred_at < CAST(sqlc.arg(bound_at) AS TEXT)
-             OR (occurred_at = CAST(sqlc.arg(bound_at) AS TEXT) AND id <= sqlc.arg(bound_id))))
+    WHERE occurred_at <= CAST(sqlc.arg(cut_at) AS TEXT)
+      AND (occurred_at < CAST(sqlc.arg(cut_at) AS TEXT) OR id <= CAST(sqlc.arg(cut_id) AS TEXT))
     ORDER BY occurred_at ASC, id ASC
     LIMIT sqlc.arg(batch_size)
 );

@@ -35,12 +35,18 @@ const (
 	// over.
 	reservationLease = 2 * time.Minute
 	sendTimeout      = 60 * time.Second
-	batchSize        = 50
-	sendWorkers      = 4
+	// sendGrace is how long a send in flight may go on after its run ended.
+	// It fits in the 5 seconds that the app gives its jobs to stop.
+	sendGrace   = 3 * time.Second
+	batchSize   = 50
+	sendWorkers = 4
 	// maxAttempts is the reservations a row gets before it fails.
 	maxAttempts = 5
 	// keepFinished is how long sent, failed and unknown rows are kept.
 	keepFinished = 30 * 24 * time.Hour
+	// pruneInterval is the shortest time between two prunes of finished rows
+	// by one drainer.
+	pruneInterval = time.Hour
 	// writeTimeout bounds each outcome write, which outlives a cancelled run.
 	writeTimeout = 10 * time.Second
 	// minHold is the shortest wait of a held row, so a hold that ends
@@ -145,10 +151,15 @@ type Drainer struct {
 	keep    map[string]time.Duration
 	log     *slog.Logger
 	owner   string
-	// lease and sendTimeout are the reservation and per-send deadline; tests
-	// shorten them.
+	// lastPrune is when this drainer last pruned without an error. The drain
+	// job runs one at a time, so it needs no lock.
+	lastPrune time.Time
+	// lease, sendTimeout and sendGrace are the reservation, the per-send
+	// deadline and the time a send gets after its run ended; tests shorten
+	// them.
 	lease       time.Duration
 	sendTimeout time.Duration
+	sendGrace   time.Duration
 }
 
 func NewDrainer(opts DrainerOptions) *Drainer {
@@ -162,6 +173,7 @@ func NewDrainer(opts DrainerOptions) *Drainer {
 		owner:       owner,
 		lease:       reservationLease,
 		sendTimeout: sendTimeout,
+		sendGrace:   sendGrace,
 	}
 }
 
@@ -191,7 +203,8 @@ func (d *Drainer) Pending() float64 {
 }
 
 // Drain runs once: it ends email attempts that a crash interrupted, deletes
-// old finished rows, then sends due rows batch by batch until none is due.
+// old finished rows if pruneInterval has passed, then sends due rows batch by
+// batch until none is due.
 func (d *Drainer) Drain(ctx context.Context) error {
 	if n, err := d.db.ExpireEmailAttempts(ctx, errInterruptedSMTP); err != nil {
 		return err
@@ -201,13 +214,8 @@ func (d *Drainer) Drain(ctx context.Context) error {
 			metrics.RecordNotificationDelivery(string(models.DestinationTypeEmail), string(models.DeliveryUnknown))
 		}
 	}
-	if _, err := d.db.PruneDeliveries(ctx, keepFinished); err != nil {
-		d.log.Warn("failed to prune finished deliveries", "error", err)
-	}
-	for producer, age := range d.keep {
-		if _, err := d.db.PruneProducerDeliveries(ctx, producer, age); err != nil {
-			d.log.Warn("failed to prune finished deliveries", "producer", producer, "error", err)
-		}
+	if time.Since(d.lastPrune) >= pruneInterval {
+		d.prune(ctx)
 	}
 	destinations := newDestinationCache(d.db)
 	for ctx.Err() == nil {
@@ -221,6 +229,24 @@ func (d *Drainer) Drain(ctx context.Context) error {
 		d.sendBatch(ctx, destinations, rows)
 	}
 	return ctx.Err()
+}
+
+// prune deletes old finished rows. After an error the next drain tries again.
+func (d *Drainer) prune(ctx context.Context) {
+	start, ok := time.Now(), true
+	if _, err := d.db.PruneDeliveries(ctx, keepFinished); err != nil {
+		d.log.Warn("failed to prune finished deliveries", "error", err)
+		ok = false
+	}
+	for producer, age := range d.keep {
+		if _, err := d.db.PruneProducerDeliveries(ctx, producer, age); err != nil {
+			d.log.Warn("failed to prune finished deliveries", "producer", producer, "error", err)
+			ok = false
+		}
+	}
+	if ok {
+		d.lastPrune = start
+	}
 }
 
 func (d *Drainer) sendBatch(ctx context.Context, destinations *destinationCache, rows []*models.NotificationDelivery) {
@@ -326,6 +352,10 @@ func (d *Drainer) attempt(ctx context.Context, log *slog.Logger, dest *models.No
 			return errReservationLost
 		}
 	}
+	// The run can end during the checks above.
+	if ctx.Err() != nil {
+		return errNotStarted
+	}
 	if dest.Type == models.DestinationTypeEmail {
 		var marked bool
 		var err error
@@ -340,8 +370,12 @@ func (d *Drainer) attempt(ctx context.Context, log *slog.Logger, dest *models.No
 			return errReservationLost
 		}
 	}
-	sendCtx, cancel := context.WithTimeout(ctx, d.sendTimeout)
+	// A send cut off by a shutdown is sent again later, although the receiver
+	// may already have the message, so a send in flight gets sendGrace to end.
+	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.sendTimeout)
 	defer cancel()
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(d.sendGrace, cancel) })
+	defer stop()
 	return sender.Send(sendCtx, dest, row.Recipient, row.ID, msg)
 }
 

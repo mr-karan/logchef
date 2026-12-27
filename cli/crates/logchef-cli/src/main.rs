@@ -1,3 +1,6 @@
+#[macro_use]
+mod output;
+
 mod banner;
 mod cli;
 mod commands;

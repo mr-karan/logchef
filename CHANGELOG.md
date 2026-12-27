@@ -9,28 +9,183 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Dashboard auto-refresh pauses while the browser tab is hidden and refreshes
-  once on return if an interval has passed. It no longer cancels a refresh that
-  is still running.
-- Explorer skips the histogram query while the chart is hidden, and loads it for
-  the results on screen when you open the chart. Windowed VictoriaLogs searches
-  still count while the chart is hidden.
-- The web UI serves its Geist font itself and no longer contacts Google Fonts.
-  Pages now load without delay on networks that block Google.
-- The CLI waits 6 hours before it retries a failed update check. On networks
-  that block GitHub, commands no longer pause for up to 1.5 seconds each time.
-- A VictoriaLogs or Loki source that stays down logs one warning when it fails
-  and one line when it recovers, not a warning every 30 seconds. Repeated
-  failures are logged at debug level.
-- The CLI accepts gzip responses, so query results and `sql --stream` rows use
-  less bandwidth. CSV export downloads and live tail stay uncompressed.
-- MCP tools and AI query generation send JSON without indentation, so models
-  read fewer tokens and Ask Chef fits more field values in one tool result.
+- A ClickHouse live tail whose filter matches nothing no longer rereads its
+  whole session on every poll. While a tail is idle, a row that arrives much
+  later than usual can take a few more polls to appear: up to 4 seconds more for
+  a row 30 seconds late, up to 32 seconds for one 2 minutes late.
+- The server starts without waiting for VictoriaLogs and Loki sources. Before,
+  each source that did not answer delayed the UI, API, alerts and health
+  endpoint by 5 seconds. A source shows as disconnected until its first health
+  check, which runs right after the start. Sources that provisioning creates are
+  still checked once before the server starts.
 
 ### Fixed
 
 - The Explorer histogram no longer draws a thin bar for a group that has no logs
   in a time bucket.
+- A restart no longer cuts off a notification that is being sent. The server
+  gives it up to 3 seconds to finish. Before, the receiver could get the same
+  alert twice.
+- The Silences, Destinations and Reports pages show only the error and a Retry
+  button when their list fails to load. Silences and Destinations also said that
+  nothing exists yet, and Reports showed no error.
+
+## [2.10.0] - 2026-12-26
+
+### Check before you upgrade
+
+- **No database migration.** The metadata database stays at version 62 (SQLite)
+  or 36 (Postgres), so you can go back to 2.9.0 on the same database.
+- **Look for alert rules with a threshold of 0 that nobody meant to set.** Saving
+  a rule with an empty threshold used to store 0. The upgrade does not change
+  stored rules. In the web UI, look for a 0 in the **Condition** column of
+  **Alert Rules**, or run this on the metadata database:
+  `SELECT id, name, threshold_operator FROM alerts WHERE threshold_value = 0`.
+  The API still stores 0 when `threshold_value` is missing.
+- **A restart can send an alert twice.** If Logchef stops while it sends an alert
+  to a webhook, it sends that alert again after about 30 seconds. Both copies
+  have the same `Logchef-Delivery-Id` header, so a receiver can drop the second.
+  Earlier versions do this too.
+- **Scripts that rename teams:** `PUT /api/v1/teams/{id}` without `description`
+  now keeps the description. Send an empty `description` to clear it.
+- **Scripts that read the audit log:** a LogchefQL query with a syntax error no
+  longer writes a `query.run` event.
+- **Scripts that use the CLI**, when you move to CLI 0.7.0:
+  - `logchef find` stops with exit code 2 when it cannot read `--since`. It used
+    to search a different window.
+  - A command whose reader stops early, such as `logchef query … | head -1`,
+    exits with 141.
+  - When names differ only in case, the CLI takes the exact spelling. If none
+    matches exactly, output version 1 warns and takes the first match, and output
+    version 2 stops with exit code 6.
+  - The SQL that `logchef query --dry-run` prints for ClickHouse ends with a
+    `LIMIT`.
+
+### Changed
+
+- Dashboard auto-refresh pauses while the browser tab is hidden and refreshes
+  once on return if an interval has passed. It no longer cancels a refresh that
+  is still running.
+- Dashboard auto-refresh no longer requests a panel again while its cached result
+  is still current. The refresh button always requests every panel.
+- Explorer skips the histogram query while the chart is hidden, and loads it for
+  the results on screen when you open the chart. Windowed VictoriaLogs searches
+  still count while the chart is hidden.
+- Leaving Explorer during a download cancels the export on the server, so the
+  query stops and the next download can start at once. Switching source during
+  a download no longer makes it fail.
+- The web UI serves its Geist font itself and no longer contacts Google Fonts.
+  Pages now load without delay on networks that block Google.
+- A VictoriaLogs or Loki source that stays down logs one warning when it fails
+  and one line when it recovers, not a warning every 30 seconds. Repeated
+  failures are logged at debug level.
+- Pressing Run in the Explorer sends one request for a LogchefQL query, not a
+  syntax check and then the query. Failed LogchefQL queries show their error
+  without the "LogchefQL query error:" prefix.
+- A LogchefQL query with a syntax error sent to the query API no longer writes a
+  `query.run` audit event or counts as a failed query. This also applies to the
+  CLI and API tokens. Every other failed query is still recorded.
+- MCP tools and AI query generation send JSON without indentation, so models
+  read fewer tokens and Ask Chef fits more field values in one tool result.
+
+### Fixed
+
+- Clicking a value made only of digits in the Explorer sidebar filters on that
+  exact value. Before, `0123` became `123` and long IDs were rounded, so the
+  filter found the wrong logs or none.
+- Names such as `svc-12` in Explorer results are no longer shown as a date.
+- Sidebar field values load for a VictoriaLogs source with the optimizer on when
+  some logs lack the field. Those logs are counted as `(empty)`.
+- Opening `/logs` or `/settings` shows the Explorer or your profile, not a Not
+  Found page.
+- A link with a time range past the year 9999 opens with the default range
+  instead of `NaN` dates and an "Invalid time value" error.
+- Saving an alert with an empty threshold no longer stores 0. The form asks for
+  a value, and a typed 0 still works.
+- The Sources, Teams, People, Service Tokens, Dashboards and Alerts pages show an
+  error with a Retry button when their list fails to load. They used to say that
+  nothing exists yet.
+- Renaming a team through the API with only `name` keeps its description. It used
+  to be erased. Send an empty `description` to clear it.
+- Every copy button works when Logchef is opened over plain HTTP, including the
+  one for a new service or API token.
+- A new token stays on screen until you close it with a button. Clicking outside
+  the dialog or pressing Escape no longer hides a secret that is shown only once.
+- Pressing Enter twice, or double-clicking Create, no longer makes a second token
+  or service account.
+- The server still removes expired sessions and expired sign-in data of
+  connected apps when it cannot read the list of expired exports. Before, that
+  cleanup was skipped until the list could be read again.
+- Editing a dashboard panel during a refresh no longer lets the old query's
+  result replace the new one.
+- When the metadata database fails, the service account and collection member
+  requests answer with a server error. Before, they said the account was not
+  found, or showed the raw database error.
+- A LogchefQL variable right after a backslash in quotes keeps its value. Before,
+  `"\{{name}}"` turned a value such as `name` into a line break and `ame`.
+- CSV downloads and report attachments write large decimal numbers in full, such
+  as `123456789`. They used to be written as `1.23456789e+08`.
+- The alert list shows how often a rule runs exactly, such as `30s` or `1h 30m`.
+  It used to round 30 seconds to `1m` and 90 minutes to `2h`. A backtest also
+  shows the seconds in its firing time.
+- The error for a query timeout that is too long names the real limit, 3600
+  seconds. It used to say 300.
+- The variable settings show the current value of a number variable set to 0. It
+  used to be blank.
+- The date and time picker for variables does not apply a day that does not exist,
+  such as 31 February, or an hour such as 25:00. It used to change them to a
+  later date without a warning.
+- Shortened counts in Explorer, in autocomplete and in the CLI histogram move to
+  the next unit when they round up. 999,999 shows as `1.0M`, not `1000.0K`, and a
+  billion shows as `1.0B`.
+- A dashboard chart with only negative values ends at zero. It used to leave an
+  empty band above it.
+- MCP and Ask Chef say that `get_log_context` works on ClickHouse and Loki
+  sources only. On a VictoriaLogs source the error names `query_logchefql` with
+  a short time range as the alternative.
+- On Postgres, collection items show who created the query, not "Unknown".
+- MCP `get_alert_history` applies `since` and `status` to an alert's whole
+  history. It looked at the newest 500 episodes only and missed older matches.
+- Reports show dates in `LowCardinality(Nullable(Date))` columns as dates, not as
+  full timestamps.
+- The TTL and data retention of a ClickHouse source leave out `TO DISK` and
+  `TO VOLUME` rules, which move data, and no longer include table settings.
+- A chat or webhook notification keeps all five tries when the server stops just
+  before it is sent. It could lose one without sending anything.
+
+### CLI 0.7.0
+
+The CLI has its own release and works with older servers.
+
+- The CLI waits 6 hours before it retries a failed update check. On networks
+  that block GitHub, commands no longer pause for up to 1.5 seconds each time.
+- `logchef find` searches a source that several teams share once, not once per
+  team, and fetches samples only for the columns that matched.
+- `logchef find` searches 3 sources at once by default, not 4, to stay within the
+  server's default query limit per user. It names the samples it could not fetch.
+- `logchef query --dry-run` no longer runs the query. It asks the server only to
+  translate the LogchefQL. ClickHouse SQL now ends with the `LIMIT` from
+  `--limit`.
+- The CLI accepts gzip responses, so query results and `sql --stream` rows use
+  less bandwidth. CSV export downloads and live tail stay uncompressed.
+- The CLI's prompts for a team, source or collection could use a different one
+  whose name is the start of the name you picked: picking `api-prod` could query
+  `api`. They now use the entry you pick.
+- When two teams, sources or saved queries have names that differ only in case,
+  the CLI picks the one spelled exactly as you typed it. If none is, output
+  version 1 still uses the first match, and now prints a warning that names it.
+- `logchef find --since 30s` and `--since 1y` searched the last 24 minutes of
+  ClickHouse sources. `find` now searches the window you give, in seconds up to
+  years, and stops with an error when it cannot read the value.
+- The `teams`, `sources`, `collections`, `saved-queries`, `history` and
+  `config list` tables no longer crash on long names or descriptions with
+  non-English letters. Shortened text now ends in `…`.
+- CLI commands piped into a reader that stops early, such as
+  `logchef query … | head -1`, end quietly instead of with a panic message.
+  The exit status is 141, as for other command-line tools.
+- The CLI's text output shows a list as `tags=["a",1]`, not in an internal
+  notation. `logchef saved-queries … --show-sql` shows why a query cannot be
+  translated in the server's words.
 
 ## [2.9.0] - 2026-12-17
 
@@ -3011,7 +3166,8 @@ Initial public release.
 - Embedded web UI
 - Prometheus metrics endpoint
 
-[Unreleased]: https://github.com/mr-karan/logchef/compare/v2.9.0...HEAD
+[Unreleased]: https://github.com/mr-karan/logchef/compare/v2.10.0...HEAD
+[2.10.0]: https://github.com/mr-karan/logchef/compare/v2.9.0...v2.10.0
 [2.9.0]: https://github.com/mr-karan/logchef/compare/v2.8.3...v2.9.0
 [2.8.3]: https://github.com/mr-karan/logchef/compare/v2.8.2...v2.8.3
 [2.8.2]: https://github.com/mr-karan/logchef/compare/v2.8.1...v2.8.2

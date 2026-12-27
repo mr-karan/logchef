@@ -71,7 +71,7 @@ func TestVisibilityForPrincipal(t *testing.T) {
 			// The history route and the MCP history tool list an alert's
 			// history only after GetAlertForPrincipal returned it.
 			if tc.visible {
-				if history, err := ListAlertHistory(ctx, db, gotAlert.ID, 10); err != nil || history == nil {
+				if history, err := ListAlertHistory(ctx, db, gotAlert.ID, models.AlertHistoryFilter{Limit: 10}); err != nil || history == nil {
 					t.Fatalf("ListAlertHistory = %v, %v", history, err)
 				}
 			}
