@@ -390,7 +390,7 @@ func TestLegacySettingsRemainSensitive(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	raw, err := sql.Open("sqlite", path)
+	raw, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,7 +638,7 @@ func TestTierCRoutesRejectWildcardAPIToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rawDB, err := sql.Open("sqlite", dbPath)
+	rawDB, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}

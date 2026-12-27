@@ -47,7 +47,7 @@ const availableSources = computed(() => sourcesStore.teamSources || []);
 const silences = computed(() => silencesStore.silencesOf(currentSourceId.value));
 const rules = computed(() => alertsStore.alerts.filter((a) => a.source_id === currentSourceId.value));
 const isLoading = computed(() => !!currentSourceId.value && silencesStore.isLoadingOperation(`fetchSilences-${currentSourceId.value}`));
-const loadError = computed(() => (silencesStore.error ? { message: silencesStore.error.message } : null));
+const loadError = computed(() => silencesStore.loadErrorOf(currentSourceId.value));
 
 function ruleName(s: AlertSilence): string {
   if (s.alert_id == null) return t("silences.allRules");
@@ -187,7 +187,7 @@ onMounted(initializeContext);
         <EmptyState v-if="!currentTeamId" :icon="BellOff" :description="t('ui.selectATeamToManageAlerts')" />
         <EmptyState v-else-if="!currentSourceId" :icon="BellOff" :description="t('silences.selectSource')" />
         <LoadingState v-else-if="isLoading && !silences.length" :label="t('silences.loading')" />
-        <EmptyState v-else-if="!silences.length" :icon="BellOff" :title="t('silences.empty')" :description="t('silences.emptyDescription')">
+        <EmptyState v-else-if="!silences.length && !loadError" :icon="BellOff" :title="t('silences.empty')" :description="t('silences.emptyDescription')">
           <template #action>
             <Button @click="openNew">
               <Plus class="-ml-1 mr-2 h-4 w-4" />
@@ -195,7 +195,7 @@ onMounted(initializeContext);
             </Button>
           </template>
         </EmptyState>
-        <div v-else class="space-y-4">
+        <div v-else-if="silences.length" class="space-y-4">
           <SearchInput v-model="search" :placeholder="t('silences.search')" />
           <EmptyState
             v-if="!rows.length"
