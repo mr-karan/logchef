@@ -518,6 +518,22 @@ describe("Explorer history navigation", () => {
     expect(vi.mocked(exploreApi.getHistogramData).mock.lastCall?.[1]).toMatchObject({ group_by: "level", variables: [{ name: "env", value: "prod" }] });
   });
 
+  it("fetches one histogram per search with the default severity grouping, on the first load and after a source change", async () => {
+    const withSeverity = (sourceId: number) => ({ ...sourceById(sourceId), _meta_severity_field: `level_${sourceId}`, columns: [{ name: `level_${sourceId}`, type: "String" }] });
+    const { nav } = await mountExplorer({ ...evidenceA, source: String(source.id) }, () => {
+      vi.mocked(sourcesApi.getTeamSource).mockImplementation((_teamId: number, sourceId: number) => ok(withSeverity(sourceId)) as never);
+    });
+    await settle();
+    const groupings = () => vi.mocked(exploreApi.getHistogramData).mock.calls.map(([id, request]) => [id, request.group_by]);
+    expect(groupings()).toEqual([[source.id, `level_${source.id}`]]);
+    nav.run();
+    await settle();
+    expect(groupings()).toHaveLength(2);
+    await nav.selectSource(otherSource.id);
+    await settle();
+    expect(groupings().slice(2)).toEqual([[otherSource.id, `level_${otherSource.id}`]]);
+  });
+
   it.each(["failed", "stopped"])("keeps the shown histogram after a %s Run", async (outcome) => {
     const { store, query, nav } = await mountExplorer(evidenceA, () => {
       vi.mocked(exploreApi.getHistogramData).mockReturnValue(ok({ data: [{ bucket: "2026-10-19T04:00:00Z", log_count: 3 }], granularity: "1m" }) as never);

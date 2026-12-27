@@ -19,11 +19,11 @@ interface HistogramState {
 // Fields belong to the source, so every team that reads it shares one grouping.
 const groupByKey = (sourceId: number) => `logchef-histogramGroupBy-${sourceId}`;
 
-function readGroupBy(sourceId: number): string {
+function readGroupBy(sourceId: number): string | null {
   try {
-    return localStorage.getItem(groupByKey(sourceId)) ?? "";
+    return localStorage.getItem(groupByKey(sourceId));
   } catch {
-    return "";
+    return null;
   }
 }
 
@@ -39,10 +39,10 @@ export const useExploreHistogramStore = defineStore("exploreHistogram", () => {
     notice: null,
     granularity: null,
   });
-  // The last grouping picked for the source outside a view that sets one.
-  const sourceGroupBy = ref("");
+  // The last grouping picked for the source outside a view that sets one. Null when none was.
+  const sourceGroupBy = ref<string | null>(null);
   watch(sourceId, (id) => {
-    sourceGroupBy.value = id === null ? "" : readGroupBy(id);
+    sourceGroupBy.value = id === null ? null : readGroupBy(id);
   }, { immediate: true, flush: "sync" });
 
   // Cancels a superseded histogram fetch so a slower earlier request can't
@@ -56,9 +56,11 @@ export const useExploreHistogramStore = defineStore("exploreHistogram", () => {
   const histogramGranularity = computed(() => state.value.granularity);
   /** The field the chart groups by. Empty means no grouping. */
   const groupByField = computed(() => {
-    const field = savedViews.groupBy ?? sourceGroupBy.value;
-    // ClickHouse rejects a column the table no longer has, so such a grouping is skipped.
     const source = sources.currentSourceDetails;
+    // Loki counts groups with extra queries over the whole range, so it has no default.
+    const severity = source?.source_type === "loki" ? "" : source?._meta_severity_field ?? "";
+    const field = savedViews.groupBy ?? sourceGroupBy.value ?? severity;
+    // ClickHouse rejects a column the table no longer has, so such a grouping is skipped.
     const columns = source?.source_type === "clickhouse" ? source.columns : undefined;
     return !columns?.length || columns.some((column) => column.name === field) ? field : "";
   });
