@@ -13,6 +13,9 @@ import UsersList from '@/views/access/users/UsersList.vue'
 import ServiceTokens from '@/views/access/service-accounts/ServiceTokens.vue'
 import DashboardsList from '@/views/dashboards/DashboardsList.vue'
 import AlertsOverview from '@/views/alerts/AlertsOverview.vue'
+import AlertSilences from '@/views/alerts/AlertSilences.vue'
+import NotificationDestinations from '@/views/alerts/NotificationDestinations.vue'
+import ReportsList from '@/views/reports/ReportsList.vue'
 
 const admin = { id: '1', email: 'admin@example.com', full_name: 'Admin', role: 'admin', status: 'active' }
 const team = { id: 1, name: 'Platform', role: 'member', member_count: 1, created_at: '2026-01-01T00:00:00Z' }
@@ -25,6 +28,9 @@ const pages: { name: string; page: Component; url: string; empty: string }[] = [
   { name: 'service accounts', page: ServiceTokens, url: '/admin/service-accounts', empty: 'access.noServiceAccounts' },
   { name: 'dashboards', page: DashboardsList, url: '/dashboards', empty: 'ui.noDashboardsYet' },
   { name: 'alerts', page: AlertsOverview, url: '/alerts', empty: 'ui.noAlertsYetCreateYourFirstAlertToReceiveNotificationsWhenLog' },
+  { name: 'silences', page: AlertSilences, url: '/alert-silences', empty: 'silences.empty' },
+  { name: 'destinations', page: NotificationDestinations, url: '/notification-destinations', empty: 'destinations.empty' },
+  { name: 'reports', page: ReportsList, url: '/reports', empty: 'reports.empty' },
 ]
 
 describe('a list page whose load failed', () => {
