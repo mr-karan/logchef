@@ -24,7 +24,7 @@ type JobRunResult struct {
 	ScheduleExpr string
 	Timezone     string
 	NextRunAt    time.Time
-	Status       string // "ok", "error" or "skipped"
+	Status       string // "ok", "error", "skipped", or "lost" for a run stopped to start over
 	Error        string // "" stores NULL
 }
 

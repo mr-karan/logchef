@@ -6,6 +6,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/mr-karan/logchef/internal/store/postgres/sqlc"
 	"github.com/mr-karan/logchef/pkg/models"
 )
@@ -57,7 +59,7 @@ func (s *Store) KickJob(ctx context.Context, kind, key string) error {
 	return nil
 }
 
-func (s *Store) ClaimJobs(ctx context.Context, kind, owner string, lease time.Duration, limit int) ([]*models.ScheduledJob, error) {
+func (s *Store) ClaimJobs(ctx context.Context, kind, owner string, lease time.Duration, limit int, slowAfter time.Duration) ([]*models.ScheduledJob, error) {
 	if limit < 1 || limit > math.MaxInt32 {
 		return nil, fmt.Errorf("error claiming %s jobs: limit %d is out of range", kind, limit)
 	}
@@ -65,8 +67,27 @@ func (s *Store) ClaimJobs(ctx context.Context, kind, owner string, lease time.Du
 		Owner:        text(owner),
 		LeaseSeconds: lease.Seconds(),
 		Kind:         kind,
+		SlowAfter:    pgtype.Float8{Float64: slowAfter.Seconds(), Valid: slowAfter > 0},
 		MaxJobs:      int32(limit),
 	})
+	return claimedJobs(kind, rows, err)
+}
+
+func (s *Store) ClaimSlowJobs(ctx context.Context, kind, owner string, lease time.Duration, limit int, slowAfter time.Duration) ([]*models.ScheduledJob, error) {
+	if limit < 1 || limit > math.MaxInt32 {
+		return nil, fmt.Errorf("error claiming %s jobs: limit %d is out of range", kind, limit)
+	}
+	rows, err := s.q.ClaimSlowJobs(ctx, sqlc.ClaimSlowJobsParams{
+		Owner:        text(owner),
+		LeaseSeconds: lease.Seconds(),
+		Kind:         kind,
+		SlowAfter:    slowAfter.Seconds(),
+		MaxJobs:      int32(limit),
+	})
+	return claimedJobs(kind, rows, err)
+}
+
+func claimedJobs(kind string, rows []sqlc.Job, err error) ([]*models.ScheduledJob, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error claiming %s jobs: %w", kind, err)
 	}

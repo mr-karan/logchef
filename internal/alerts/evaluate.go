@@ -46,6 +46,11 @@ func (m *Manager) evaluateAlert(ctx context.Context, alert *models.Alert, at tim
 		LookbackSeconds: alert.LookbackSeconds,
 		QueryTimeout:    &timeout,
 	})
+	// What is left is short, and it writes. A run that the runner already
+	// starts over records nothing, not even the error of its query.
+	if err := jobs.KeepSlot(ctx); err != nil {
+		return err
+	}
 	if err != nil {
 		m.recordEvaluationError(ctx, alert, fmt.Errorf("alert query failed: %w", err))
 		return fmt.Errorf("alert query failed: %w", err)
@@ -174,11 +179,16 @@ func (m *Manager) commitEvaluation(ctx context.Context, alert *models.Alert, seq
 		return err
 	}
 	err = m.commit(ctx, alert.ID, seq, func(tx store.StoreOps) error { return plan.write(ctx, tx, alert.ID) })
-	if err != nil {
+	switch {
+	case err == nil:
+	case models.IsNotFound(err) || models.IsConflict(err):
+		return nil
+	case ctx.Err() != nil:
+		// Shutdown or the timeout cut the commit short, so the tick is not done.
+		return fmt.Errorf("failed to commit alert evaluation: %w", ctx.Err())
+	default:
 		// Nothing was enqueued, so nothing is sent; the next tick evaluates again.
-		if !models.IsNotFound(err) && !models.IsConflict(err) {
-			m.log.Error("failed to commit alert evaluation", "alert_id", alert.ID, "error", err)
-		}
+		m.log.Error("failed to commit alert evaluation", "alert_id", alert.ID, "error", err)
 		return nil
 	}
 	if plan.newEpisode {

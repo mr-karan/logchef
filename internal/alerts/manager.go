@@ -21,6 +21,10 @@ import (
 // source wedges.
 const alertEvaluationTimeout = (models.DefaultQueryTimeoutSeconds + 30) * time.Second
 
+// slowEvaluation is how long a rule may keep a slot that quick rules need. A
+// slow or silent source then delays only the slow rules.
+const slowEvaluation = 2 * time.Second
+
 // kickTimeout bounds the write that makes the delivery drain due now.
 const kickTimeout = 2 * time.Second
 

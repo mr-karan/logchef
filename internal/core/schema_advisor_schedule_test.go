@@ -120,7 +120,7 @@ func testScheduledSchemaAdvice(t *testing.T, db store.Store) {
 	if err := db.KickJob(ctx, string(SchemaAdviceRefreshKind), job.Key); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := db.ClaimJobs(ctx, string(SchemaAdviceRefreshKind), "replica-a", time.Minute, 10)
+	claimed, err := db.ClaimJobs(ctx, string(SchemaAdviceRefreshKind), "replica-a", time.Minute, 10, 0)
 	if err != nil || len(claimed) != 1 || claimed[0].Key != job.Key {
 		t.Fatalf("claimed %+v, %v; want the scheduled source's job alone", claimed, err)
 	}

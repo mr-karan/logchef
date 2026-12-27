@@ -33,6 +33,8 @@ type Querier interface {
 	// also passes over a job whose handler holds its row through jobs.Hold, so
 	// the token cannot rise before that handler commits.
 	// last_started_at is the database clock at the claim.
+	// A job whose last run took at least slow_after is left to ClaimSlowJobs; a NULL
+	// slow_after claims every job.
 	ClaimJobs(ctx context.Context, arg ClaimJobsParams) ([]Job, error)
 	// Record the first decision on a pending, unexpired request. Zero rows means
 	// the request is unknown, expired or already decided.
@@ -42,6 +44,11 @@ type Querier interface {
 	// owner is inactive, can be claimed; the condition sits in the update so
 	// two claims at once cannot both win.
 	ClaimReport(ctx context.Context, arg ClaimReportParams) (int64, error)
+	// ClaimJobs for the jobs whose last run took at least slow_after. Each second
+	// of that run lets others go ahead that are due up to a minute later: a job
+	// slowed once by a hiccup then does not queue behind jobs that hang, and those
+	// still get their turn. A lost run was stopped early, so it counts for more.
+	ClaimSlowJobs(ctx context.Context, arg ClaimSlowJobsParams) ([]Job, error)
 	ClearOAuthGrantWritesForUser(ctx context.Context, arg ClearOAuthGrantWritesForUserParams) (OauthGrant, error)
 	// Clear the default of one scope and source, except on keep_id. The partial
 	// unique index leaves at most one row. A NULL owner column compares as 0.

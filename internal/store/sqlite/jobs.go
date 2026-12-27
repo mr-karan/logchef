@@ -58,13 +58,29 @@ func (db *DB) KickJob(ctx context.Context, kind, key string) error {
 	return nil
 }
 
-func (db *DB) ClaimJobs(ctx context.Context, kind, owner string, lease time.Duration, limit int) ([]*models.ScheduledJob, error) {
+func (db *DB) ClaimJobs(ctx context.Context, kind, owner string, lease time.Duration, limit int, slowAfter time.Duration) ([]*models.ScheduledJob, error) {
 	rows, err := db.writeQueries.ClaimJobs(ctx, sqlc.ClaimJobsParams{
 		Owner:         nullString(owner),
-		LeaseModifier: fmt.Sprintf("+%.3f seconds", lease.Seconds()),
+		LeaseModifier: secondsModifier(lease),
 		Kind:          kind,
+		SlowAfter:     sql.NullString{String: secondsModifier(slowAfter), Valid: slowAfter > 0},
 		MaxJobs:       int64(limit),
 	})
+	return claimedJobs(kind, rows, err)
+}
+
+func (db *DB) ClaimSlowJobs(ctx context.Context, kind, owner string, lease time.Duration, limit int, slowAfter time.Duration) ([]*models.ScheduledJob, error) {
+	rows, err := db.writeQueries.ClaimSlowJobs(ctx, sqlc.ClaimSlowJobsParams{
+		Owner:         nullString(owner),
+		LeaseModifier: secondsModifier(lease),
+		Kind:          kind,
+		SlowAfter:     secondsModifier(slowAfter),
+		MaxJobs:       int64(limit),
+	})
+	return claimedJobs(kind, rows, err)
+}
+
+func claimedJobs(kind string, rows []sqlc.Job, err error) ([]*models.ScheduledJob, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error claiming %s jobs: %w", kind, translateBusy(err))
 	}

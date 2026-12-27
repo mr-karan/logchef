@@ -75,7 +75,24 @@ func Hold(ctx context.Context, tx store.JobStore, job Job) error {
 // the runner stops. A handler that gives up because the runner stopped
 // returns its context's error, possibly wrapped, and the runner hands the
 // tick to another process. Any other error is recorded as a failed run.
+//
+// In a kind with SlowAfter, the runner may also cancel the context to start
+// the tick over, until the handler calls KeepSlot.
 type HandlerFunc func(ctx context.Context, job Job) error
+
+type keepSlotKey struct{}
+
+// KeepSlot tells the runner that the rest of the run is short and must not be
+// started over. A handler of a kind with SlowAfter calls it before its first
+// write. An error means that the tick already starts over: the handler
+// returns it and writes nothing. After nil, only the kind's Timeout or the
+// end of the runner cancels the run. Outside a runner it does nothing.
+func KeepSlot(ctx context.Context) error {
+	if keep, ok := ctx.Value(keepSlotKey{}).(func() error); ok {
+		return keep()
+	}
+	return nil
+}
 
 // KindSpec is registered once per process, at startup.
 type KindSpec struct {
@@ -83,6 +100,12 @@ type KindSpec struct {
 	Handler     HandlerFunc
 	Timeout     time.Duration // the handler's deadline
 	Concurrency int           // runs of this kind at once, per process
+	// SlowAfter keeps slow runs from holding up the others. A run that takes
+	// longer moves to a second set of Concurrency slots; when that set is
+	// full, its context is cancelled and the same tick starts over there,
+	// unless the handler has called KeepSlot. A job whose last run took that
+	// long starts there at once. Zero gives the kind one set of slots.
+	SlowAfter time.Duration
 }
 
 // Spec is the stored definition of one job.
@@ -186,8 +209,89 @@ type Runner struct {
 }
 
 type kindRunner struct {
-	spec  KindSpec
-	slots chan struct{}
+	spec KindSpec
+	// slowDue means that slow jobs may be due without a poll. Only the loop
+	// uses it.
+	slowDue bool
+
+	mu     sync.Mutex
+	active map[*activeRun]struct{}
+}
+
+// activeRun is a claimed run. It holds a slot of its lane until it returns.
+type activeRun struct {
+	started time.Time
+	cancel  context.CancelCauseFunc
+
+	// Guarded by kindRunner.mu.
+	slow   bool
+	kept   bool // the handler called KeepSlot in time
+	outran bool // cancelled with errOutranSlot
+}
+
+// errOutranSlot cancels a run that reached SlowAfter with no slow slot free.
+// It wraps context.Canceled because an HTTP request returns its context's
+// cause, and handlers treat a cancelled run as one that never happened.
+var errOutranSlot = fmt.Errorf("jobs: the run outran its slot: %w", context.Canceled)
+
+// free returns how many more runs the lane can take.
+func (k *kindRunner) free(slow bool) int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.freeLocked(slow)
+}
+
+func (k *kindRunner) freeLocked(slow bool) int {
+	n := k.spec.Concurrency
+	for run := range k.active {
+		if run.slow == slow {
+			n--
+		}
+	}
+	return n
+}
+
+func (k *kindRunner) begin(run *activeRun) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.active[run] = struct{}{}
+}
+
+func (k *kindRunner) end(run *activeRun) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.active, run)
+}
+
+// keep is KeepSlot for one run.
+func (k *kindRunner) keep(run *activeRun) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if run.outran {
+		return errOutranSlot
+	}
+	run.kept = true
+	return nil
+}
+
+// clearSlow takes the runs that reached SlowAfter out of the quick lane. A
+// run that called KeepSlot stays there when the slow lane is full.
+func (k *kindRunner) clearSlow() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for run := range k.active {
+		if run.slow || time.Since(run.started) < k.spec.SlowAfter {
+			continue
+		}
+		switch {
+		case k.freeLocked(true) > 0:
+			run.slow = true
+		case !run.kept:
+			run.outran = true
+			run.cancel(errOutranSlot)
+			k.slowDue = true
+		}
+	}
 }
 
 // New returns a runner with a random owner id, made fresh for each process.
@@ -206,7 +310,7 @@ func New(opts Options) *Runner {
 // Register adds a kind. It panics on an invalid spec, a duplicate kind or a
 // call after Start, which are programming errors.
 func (r *Runner) Register(spec KindSpec) {
-	if spec.Kind == "" || spec.Handler == nil || spec.Timeout <= 0 || spec.Concurrency < 1 {
+	if spec.Kind == "" || spec.Handler == nil || spec.Timeout <= 0 || spec.Concurrency < 1 || spec.SlowAfter < 0 {
 		panic(fmt.Sprintf("jobs: invalid KindSpec for kind %q", spec.Kind))
 	}
 	r.mu.Lock()
@@ -219,7 +323,7 @@ func (r *Runner) Register(spec KindSpec) {
 			panic(fmt.Sprintf("jobs: kind %q registered twice", spec.Kind))
 		}
 	}
-	r.kinds = append(r.kinds, &kindRunner{spec: spec, slots: make(chan struct{}, spec.Concurrency)})
+	r.kinds = append(r.kinds, &kindRunner{spec: spec, active: map[*activeRun]struct{}{}})
 }
 
 // Start begins claiming. Handlers run under ctx. Start after Start or Stop
@@ -306,7 +410,8 @@ func (r *Runner) write(runCtx context.Context, fn func(ctx context.Context)) boo
 // models.ErrNotFound when the job does not exist. A run in progress
 // overwrites the kick when it records its next run. A kicked cron job runs
 // with At set to the kick, which is not an occurrence; its next run is the
-// first occurrence after that.
+// first occurrence after that. A job whose last run was slow (see
+// KindSpec.SlowAfter) may wait for the next poll.
 func (r *Runner) Kick(ctx context.Context, kind Kind, key string) error {
 	if err := r.db.KickJob(ctx, string(kind), key); err != nil {
 		return err
@@ -327,39 +432,56 @@ func (r *Runner) loop(loopCtx, runCtx context.Context) {
 	defer close(r.loopDone)
 	ticker := time.NewTicker(r.poll)
 	defer ticker.Stop()
+	polling := true
 	for {
 		for _, k := range r.kinds {
 			if loopCtx.Err() != nil {
 				return
 			}
-			r.claim(loopCtx, runCtx, k)
+			if k.spec.SlowAfter > 0 {
+				k.clearSlow()
+				// Every run wakes the loop when it ends. Without this check a
+				// kind with no slow jobs would claim twice for each run.
+				if polling || k.slowDue {
+					k.slowDue = r.claim(loopCtx, runCtx, k, true)
+				}
+			}
+			r.claim(loopCtx, runCtx, k, false)
 		}
 		select {
 		case <-loopCtx.Done():
 			return
 		case <-ticker.C:
+			polling = true
 		case <-r.wake:
+			polling = false
 		}
 	}
 }
 
-func (r *Runner) claim(loopCtx, runCtx context.Context, k *kindRunner) {
-	free := cap(k.slots) - len(k.slots)
+// claim starts due jobs in the lane's free slots. It reports whether more may
+// be due.
+func (r *Runner) claim(loopCtx, runCtx context.Context, k *kindRunner, slow bool) bool {
+	free := k.free(slow)
 	if free == 0 {
-		return
+		return true
+	}
+	claim := r.db.ClaimJobs
+	if slow {
+		claim = r.db.ClaimSlowJobs
 	}
 	// The claim is not cancelled by Stop: a claim that commits after its
 	// caller gave up would leave leases that no handler owns.
 	var claimed []*models.ScheduledJob
 	var err error
 	if !r.write(loopCtx, func(ctx context.Context) {
-		claimed, err = r.db.ClaimJobs(ctx, string(k.spec.Kind), r.owner, k.spec.Timeout+leaseMargin, free)
+		claimed, err = claim(ctx, string(k.spec.Kind), r.owner, k.spec.Timeout+leaseMargin, free, k.spec.SlowAfter)
 	}) {
-		return
+		return false
 	}
 	if err != nil {
 		r.log.Error("failed to claim jobs", "kind", k.spec.Kind, "error", err)
-		return
+		return false
 	}
 	for _, row := range claimed {
 		if loopCtx.Err() != nil {
@@ -367,16 +489,23 @@ func (r *Runner) claim(loopCtx, runCtx context.Context, k *kindRunner) {
 			r.release(runCtx, row)
 			continue
 		}
-		k.slots <- struct{}{}
+		ctx, cancel := context.WithCancelCause(runCtx)
+		run := &activeRun{started: time.Now(), cancel: cancel, slow: slow}
+		k.begin(run)
 		r.runs.Add(1)
-		go r.run(runCtx, k, row)
+		go r.run(ctx, k, row, run)
 	}
+	return len(claimed) == free
 }
 
-func (r *Runner) run(runCtx context.Context, k *kindRunner, row *models.ScheduledJob) {
+func (r *Runner) run(runCtx context.Context, k *kindRunner, row *models.ScheduledJob, active *activeRun) {
 	wake := true
+	if k.spec.SlowAfter > 0 {
+		defer time.AfterFunc(k.spec.SlowAfter, r.signal).Stop()
+	}
 	defer func() {
-		<-k.slots
+		active.cancel(nil)
+		k.end(active)
 		r.runs.Done()
 		// A kick that arrived while this run held the slot found no room;
 		// wake the loop so it claims that job now instead of at the next poll.
@@ -422,11 +551,20 @@ func (r *Runner) run(runCtx context.Context, k *kindRunner, row *models.Schedule
 	}
 
 	started := time.Now()
-	stopped, err := call(runCtx, k.spec, job)
+	keep := func() error { return k.keep(active) }
+	stopped, err := call(context.WithValue(runCtx, keepSlotKey{}, keep), k.spec, job)
 	metrics.ObserveJobRunDuration(kind, time.Since(started))
 	switch {
 	case errors.Is(err, ErrGone):
 		r.deleteGone(runCtx, log, job)
+	case err != nil && errors.Is(context.Cause(runCtx), errOutranSlot):
+		// Any error counts: a driver may report an interrupted statement with
+		// an error of its own.
+		log.Info("job outran its slot; its tick starts over among the slow jobs", "slow_after", k.spec.SlowAfter, "error", err)
+		// The tick stays due. The recorded finish is what makes the next claim
+		// see a slow job.
+		result.NextRunAt, result.Status, result.Error = row.NextRunAt, "lost", errOutranSlot.Error()
+		r.handBack(runCtx, log, job, result)
 	case stopped:
 		// Shutdown ended the run, so the tick is handed to another process.
 		log.Info("job stopped by shutdown", "error", err)
@@ -483,6 +621,17 @@ func (r *Runner) finish(runCtx context.Context, log *slog.Logger, job Job, resul
 		metrics.RecordJobRun(string(job.Kind), "lost")
 	default:
 		metrics.RecordJobRun(string(job.Kind), result.Status)
+	}
+}
+
+// handBack ends a run that starts over and leaves its tick due.
+func (r *Runner) handBack(runCtx context.Context, log *slog.Logger, job Job, result models.JobRunResult) {
+	metrics.RecordJobRun(string(job.Kind), "deferred")
+	var err error
+	if r.write(runCtx, func(ctx context.Context) {
+		_, err = r.db.FinishJob(ctx, job.ID, job.LeaseToken, result)
+	}) && err != nil {
+		log.Error("failed to hand back a job; its lease ends by time", "error", err)
 	}
 }
 

@@ -52,6 +52,7 @@ func (m *Manager) EvaluationKind() jobs.KindSpec {
 		Handler:     m.runEvaluation,
 		Timeout:     alertEvaluationTimeout,
 		Concurrency: m.cfg.MaxConcurrentEvaluations,
+		SlowAfter:   slowEvaluation,
 	}
 }
 

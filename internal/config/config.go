@@ -506,7 +506,8 @@ type JobsConfig struct {
 // are stored in the database and managed via Admin UI.
 type AlertsConfig struct {
 	Enabled bool `koanf:"enabled"`
-	// MaxConcurrentEvaluations bounds the rules this replica evaluates at once.
+	// MaxConcurrentEvaluations bounds the quick rules, and separately the slow
+	// ones, that this replica evaluates at once.
 	MaxConcurrentEvaluations int              `koanf:"max_concurrent_evaluations"`
 	DefaultLookback          time.Duration    `koanf:"default_lookback"`
 	HistoryLimit             int              `koanf:"history_limit"`

@@ -186,7 +186,7 @@ func TestReportEditWaitsForRunCommit(t *testing.T) {
 	e := newPGReportEnv(t)
 	ctx := context.Background()
 	r, tick := e.createDaily(0)
-	claimed, err := e.db.ClaimJobs(ctx, string(reports.JobKind), "replica-a", time.Minute, 1)
+	claimed, err := e.db.ClaimJobs(ctx, string(reports.JobKind), "replica-a", time.Minute, 1, 0)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claim = %v, %v", claimed, err)
 	}

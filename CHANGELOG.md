@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Slow alert rules no longer delay the others. A rule whose evaluation takes
+  longer than 2 seconds runs in slots of its own, as many as
+  `[alerts] max_concurrent_evaluations`, so a replica can run up to twice that
+  many evaluations at once while rules are slow.
 - A ClickHouse live tail whose filter matches nothing no longer rereads its
   whole session on every poll. While a tail is idle, a row that arrives much
   later than usual can take a few more polls to appear: up to 4 seconds more for
@@ -28,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An alert evaluation that a restart cuts off while it saves its result runs again
+  after the restart. Before, that evaluation was skipped.
 - The Explorer histogram no longer draws a thin bar for a group that has no logs
   in a time bucket.
 - A restart no longer cuts off a notification that is being sent. The server
