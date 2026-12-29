@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mr-karan/logchef/internal/queryescape"
 	"github.com/mr-karan/logchef/internal/template"
@@ -474,11 +475,16 @@ func (g *SQLGenerator) generateComparisonExpression(field sqlField, operator Ope
 	if (operator == OpRegex || operator == OpNotRegex) && field.columnType != "" && !g.isStringType(field.columnType) {
 		columnExpression = "toString(" + columnExpression + ")"
 	}
+	// positionCaseInsensitive folds ASCII letters only.
+	position := "positionCaseInsensitive"
+	if strings.IndexFunc(formattedValue, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 {
+		position = "positionCaseInsensitiveUTF8"
+	}
 	switch operator {
 	case OpRegex:
-		return fmt.Sprintf("positionCaseInsensitive(%s, %s) > 0", columnExpression, formattedValue), nil
+		return fmt.Sprintf("%s(%s, %s) > 0", position, columnExpression, formattedValue), nil
 	case OpNotRegex:
-		return fmt.Sprintf("positionCaseInsensitive(%s, %s) = 0", columnExpression, formattedValue), nil
+		return fmt.Sprintf("%s(%s, %s) = 0", position, columnExpression, formattedValue), nil
 	case OpEquals:
 		return fmt.Sprintf("%s = %s", columnExpression, formattedValue), nil
 	case OpNotEquals:
