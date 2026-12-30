@@ -1268,16 +1268,13 @@ Listed in landing order (`P1 → P2 → P4 → P3 → P5 … P18`):
   - *Unit:* `just check` and `just check-cli` — HTTP request-line tests for each new CLI command, MCP unit tests for each new read tool (including `ReadOnlyHint: true` and scope filtering), and parity tests pass.
   - *Live:* Against dev server: `logchef collections list --output json` returns the auto-created personal collection; `logchef sources stats <id> --output json` returns source stats; MCP `tools/call` for `get_alert`, `list_alert_instances`, and `get_source_stats` returns structured JSON matching the HTTP responses.
 
-### P8. Write-time outbound policy (S3)
+### P8. Landed (`24e9c03f` to `0563f41a`): Write-time outbound policy (S3)
 
-- [ ] **Depends on:** `P2`.
-- [ ] **Files it edits:** `pkg/models/reports.go`, `internal/core/{outbound,alerts,saved_queries,dashboards,reports,report_runs}.go`, `internal/audit/actions.go`.
-- [ ] **The one change it builds:** Implements S3's write-time outbound policy (no send-time provenance columns and no `held` delivery state): shared `core.OutboundExposure` evaluator tracing effective outside destinations and report dependencies (saved queries and dashboards), write-time `outbound_approval_required` refusal for `AuthOAuth` callers across alerts, saved queries, dashboards, and reports (gating those writes behind S4 approvals once `P12` lands), and for reports refused by outbound policy at send time, recording the existing `skipped` run status with a reason and notifying the owner. Alerts use write-time refusal only.
-- [ ] **The result you see:** An OAuth grant cannot silently exfiltrate logs by attaching a global webhook, editing an alert attached to one, running/resuming an external report, or editing a saved query/dashboard feeding an external report; alert pages are never held, and any report send refused by outbound policy lands in `skipped` with a reason and notifies its owner.
-- [ ] **Verification:**
-  - *Unit:* `just check` — SQLite + Postgres test matrix covering all S3 exfiltration scenarios (attach global webhook -> `403`, edit webhook-attached alert -> `403`, resolve webhook-attached alert -> `403`, resume/run external report -> `403`, edit saved query or dashboard under external report -> `403`, report send refused by outbound policy -> `skipped` run status with reason + owner notification; internal recipients and session/API-token writes unaffected).
-  - *Live:* Create an alert attached to a webhook destination in UI; attempt `logchef alerts update <id> ...` via an OAuth `alerts:write` grant -> fails with exit `4` and `error_type: "outbound_approval_required"`; trigger a report whose send is refused by outbound policy -> run history records `skipped` with a reason and notifies the owner with zero outbound email sent.
-  - *Perf:* `UpdateSavedQuery` and `UpdateDashboard` dependent-report checks use indexed `saved_query_id` / `dashboard_id` lookups with no N+1 query per dependent report.
+- [x] **Depends on:** `P2`.
+- [x] **Files edited:** `internal/core/{outbound,alerts,saved_queries,dashboards,reports,report_recipients,report_runs}.go`, `internal/alerts/manager.go`, the HTTP handlers in `internal/server/`, both SQL stores and their generated bindings, `internal/reports/run.go`, and `pkg/models/reports.go`.
+- [x] **The one change it built:** `core.OutboundExposure` lists outside alert destinations and groups external email addresses by report ID. A saved query or dashboard includes every dependent report, even when paused. OAuth writes check both the current and proposed recipients. Until `P12` provides approvals, an outbound write fails with `403 outbound_approval_required`. The grant action table and live scopes stay unchanged.
+- [x] **The result you see:** Alerts keep paging. When external email policy prevents a report from reaching anyone, its run records `skipped` with reason `outbound_policy`. The owner gets a notice after the run commits. Eligible internal recipients still receive their copies.
+- [x] **Verification:** `just check` passed with SQLite and Postgres. `TestOutboundExposure`, `TestOutboundWrites`, and `TestOutboundReportDelivery` cover S3 on both stores. The handler tests inject the authenticated principal so the scope and action gates cannot mask an outbound check. `ListDependentReportEmails` reads all email rows in one query through `idx_reports_saved_query` or `idx_reports_dashboard` and `idx_report_recipients_target`.
 
 ### P9. Core and HTTP idempotency keys
 
