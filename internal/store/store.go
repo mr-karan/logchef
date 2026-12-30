@@ -347,6 +347,9 @@ type DestinationStore interface {
 	// DeleteNotificationDestination returns models.ErrNotFound for a missing
 	// destination and models.ErrConflict while a rule uses it.
 	DeleteNotificationDestination(ctx context.Context, id models.DestinationID) error
+	// LockNotificationDestinations prevents changes to the checked targets
+	// through commit. The store locks them in ascending ID order.
+	LockNotificationDestinations(ctx context.Context, ids []models.DestinationID) error
 	GetNotificationDestination(ctx context.Context, id models.DestinationID) (*models.NotificationDestination, error)
 	ListNotificationDestinations(ctx context.Context) ([]*models.NotificationDestination, error)
 	// ListUsableNotificationDestinations returns the user's private

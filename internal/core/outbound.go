@@ -13,6 +13,17 @@ import (
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
+// Lock order for writes to existing rows, skipping rows a path does not need:
+//
+//   jobs, dashboards, saved queries, reports, alerts, notification destinations
+//   (ascending ID), alert history.
+//
+// New rows and their new jobs are private until commit. A report insert takes
+// a key share lock on its source through the foreign key. An edit takes the
+// same lock explicitly before updating the report. Source writers take FOR
+// UPDATE before reading dependencies in a separate statement so READ COMMITTED
+// sees recipients committed while they waited. Resolve uses the locked alert
+// for both the check and the outbox. Hold all locks through commit.
 var ErrOutboundApprovalRequired = errors.New("this change affects delivery outside Logchef and requires human approval. Use the web UI or an API token")
 
 // Exposure identifies the targets a reviewer must approve. Recipient addresses
@@ -89,6 +100,18 @@ func OutboundExposure[T outboundTarget](ctx context.Context, db store.StoreOps, 
 		out.ReportEmails[id] = append(out.ReportEmails[id], r.Email)
 	}
 	return out, nil
+}
+
+// Lock the union once so changing the destination list cannot invert the
+// lock order. Previews use checkOutbound without taking write-path locks.
+func checkAlertWrite(ctx context.Context, tx store.StoreOps, p access.Principal, ids []models.DestinationID) error {
+	if p.Method != access.AuthOAuth || len(ids) == 0 {
+		return nil
+	}
+	if err := tx.LockNotificationDestinations(ctx, ids); err != nil {
+		return fmt.Errorf("locking alert destinations: %w", err)
+	}
+	return checkOutbound(ctx, tx, p, &models.Alert{DestinationIDs: ids})
 }
 
 func checkOutbound[T outboundTarget](ctx context.Context, db store.StoreOps, p access.Principal, target T) error {

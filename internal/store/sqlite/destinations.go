@@ -76,6 +76,11 @@ func (db *DB) DeleteNotificationDestination(ctx context.Context, id models.Desti
 	return nil
 }
 
+// The write transaction already excludes other writers.
+func (db *DB) LockNotificationDestinations(context.Context, []models.DestinationID) error {
+	return nil
+}
+
 func (db *DB) GetNotificationDestination(ctx context.Context, id models.DestinationID) (*models.NotificationDestination, error) {
 	row, err := db.readQueries.GetNotificationDestination(ctx, int64(id))
 	if err != nil {

@@ -7060,26 +7060,12 @@ func (q *Queries) LockCollection(ctx context.Context, id int64) (int64, error) {
 }
 
 const lockDashboard = `-- name: LockDashboard :one
-SELECT id FROM dashboards WHERE id = $1 FOR NO KEY UPDATE
+SELECT id FROM dashboards WHERE id = $1 FOR UPDATE
 `
 
 // Lock a dashboard row until the transaction ends
 func (q *Queries) LockDashboard(ctx context.Context, id int64) (int64, error) {
 	row := q.db.QueryRow(ctx, lockDashboard, id)
-	var id_2 int64
-	err := row.Scan(&id_2)
-	return id_2, err
-}
-
-const lockDashboardKey = `-- name: LockDashboardKey :one
-SELECT id FROM dashboards WHERE id = $1 FOR UPDATE
-`
-
-// FOR UPDATE, unlike LockDashboard, conflicts with the key share lock of a
-// foreign key check, so no report can be added to the dashboard until the
-// transaction ends.
-func (q *Queries) LockDashboardKey(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRow(ctx, lockDashboardKey, id)
 	var id_2 int64
 	err := row.Scan(&id_2)
 	return id_2, err
@@ -7092,6 +7078,17 @@ SELECT pg_advisory_xact_lock($1)
 // Hold a transaction-scoped advisory lock
 func (q *Queries) LockMembershipWrites(ctx context.Context, pgAdvisoryXactLock int64) error {
 	_, err := q.db.Exec(ctx, lockMembershipWrites, pgAdvisoryXactLock)
+	return err
+}
+
+const lockNotificationDestinations = `-- name: LockNotificationDestinations :exec
+SELECT id FROM notification_destinations
+WHERE id = ANY($1::bigint[])
+ORDER BY id FOR SHARE
+`
+
+func (q *Queries) LockNotificationDestinations(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, lockNotificationDestinations, ids)
 	return err
 }
 
@@ -7109,23 +7106,12 @@ func (q *Queries) LockReport(ctx context.Context, id int64) (int64, error) {
 }
 
 const lockSavedQuery = `-- name: LockSavedQuery :one
-SELECT id FROM saved_queries WHERE id = $1 FOR NO KEY UPDATE
+SELECT id FROM saved_queries WHERE id = $1 FOR UPDATE
 `
 
 // Lock a saved query row until the transaction ends
 func (q *Queries) LockSavedQuery(ctx context.Context, id int64) (int64, error) {
 	row := q.db.QueryRow(ctx, lockSavedQuery, id)
-	var id_2 int64
-	err := row.Scan(&id_2)
-	return id_2, err
-}
-
-const lockSavedQueryKey = `-- name: LockSavedQueryKey :one
-SELECT id FROM saved_queries WHERE id = $1 FOR UPDATE
-`
-
-func (q *Queries) LockSavedQueryKey(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRow(ctx, lockSavedQueryKey, id)
 	var id_2 int64
 	err := row.Scan(&id_2)
 	return id_2, err
@@ -8935,6 +8921,30 @@ type SetUserPasswordHashParams struct {
 func (q *Queries) SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) error {
 	_, err := q.db.Exec(ctx, setUserPasswordHash, arg.PasswordHash, arg.ID)
 	return err
+}
+
+const shareDashboardKey = `-- name: ShareDashboardKey :one
+SELECT id FROM dashboards WHERE id = $1 FOR KEY SHARE
+`
+
+// An unchanged foreign key skips the key share lock taken by an insert.
+// Take it explicitly before replacing a report and its recipients.
+func (q *Queries) ShareDashboardKey(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, shareDashboardKey, id)
+	var id_2 int64
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const shareSavedQueryKey = `-- name: ShareSavedQueryKey :one
+SELECT id FROM saved_queries WHERE id = $1 FOR KEY SHARE
+`
+
+func (q *Queries) ShareSavedQueryKey(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, shareSavedQueryKey, id)
+	var id_2 int64
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const supersedeDeliveries = `-- name: SupersedeDeliveries :execrows

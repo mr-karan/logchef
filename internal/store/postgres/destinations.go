@@ -78,6 +78,14 @@ func (s *Store) DeleteNotificationDestination(ctx context.Context, id models.Des
 	return nil
 }
 
+func (s *Store) LockNotificationDestinations(ctx context.Context, ids []models.DestinationID) error {
+	keys := make([]int64, len(ids))
+	for i, id := range ids {
+		keys[i] = int64(id)
+	}
+	return s.q.LockNotificationDestinations(ctx, keys)
+}
+
 func (s *Store) GetNotificationDestination(ctx context.Context, id models.DestinationID) (*models.NotificationDestination, error) {
 	row, err := s.q.GetNotificationDestination(ctx, int64(id))
 	if err != nil {
