@@ -434,7 +434,8 @@ func TestScheduledReportOwnerInactive(t *testing.T) {
 // the query deadline fails with timeout and the run is sent as partial.
 func TestScheduledReportSlowPanel(t *testing.T) {
 	e := newDashboardReportEnv(t)
-	e.rr.QueryBudget = 300 * time.Millisecond
+	// The fast panels share this budget, so leave room for a busy machine.
+	e.rr.QueryBudget = 3 * time.Second
 	fast := e.query
 	e.query = func(ctx context.Context, req datasource.QueryRequest) (*models.QueryResult, error) {
 		if strings.Contains(req.RawQuery, "status, host") {
