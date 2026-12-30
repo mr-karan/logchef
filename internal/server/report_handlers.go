@@ -82,7 +82,9 @@ func (s *Server) sendReportError(c fiber.Ctx, err error, action string) error {
 }
 
 func (s *Server) sendReport(c fiber.Ctx, status int, r *models.Report) error {
-	resp, err := core.BuildReportResponse(c.Context(), s.reportDeps(), principalFromLocals(c), r)
+	ctx, cancel := responseBuildContext(c)
+	defer cancel()
+	resp, err := core.BuildReportResponse(ctx, s.reportDeps(), principalFromLocals(c), r)
 	if err != nil {
 		return s.sendReportError(c, err, "load the report")
 	}

@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/mr-karan/logchef/internal/store"
@@ -35,6 +36,9 @@ func (db *DB) SealIdempotencyKey(ctx context.Context, id string, expires time.Ti
 }
 
 func (db *DB) CompleteIdempotencyKey(ctx context.Context, id string, status int, body string, expires time.Time) (bool, error) {
+	if status < 100 || status > 599 {
+		return false, fmt.Errorf("invalid idempotency response status %d", status)
+	}
 	n, err := db.writeQueries.CompleteIdempotencyKey(ctx, sqlc.CompleteIdempotencyKeyParams{
 		ReservationID: id, StatusCode: int64(status), ResponseBody: body, ExpiresAt: expires.UnixMilli(),
 	})
