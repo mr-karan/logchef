@@ -686,6 +686,21 @@ fn column_counter(index: usize) -> String {
     format!("__lc_m{index}")
 }
 
+/// `positionCaseInsensitive` folds ASCII letters only, so a pattern with other
+/// letters needs the UTF-8 form. LogchefQL's `~` makes the same choice.
+fn contains_sql(column: &str, pattern: &str) -> String {
+    let function = if pattern.is_ascii() {
+        "positionCaseInsensitive"
+    } else {
+        "positionCaseInsensitiveUTF8"
+    };
+    format!(
+        "{function}(toString({}), '{}') > 0",
+        sql_identifier(column),
+        sql_string(pattern)
+    )
+}
+
 fn find_sql(
     table: &str,
     timestamp_field: &str,
@@ -696,13 +711,7 @@ fn find_sql(
 ) -> String {
     let predicates = columns
         .iter()
-        .map(|column| {
-            format!(
-                "positionCaseInsensitive(toString({}), '{}') > 0",
-                sql_identifier(column),
-                sql_string(pattern)
-            )
-        })
+        .map(|column| contains_sql(column, pattern))
         .collect::<Vec<_>>();
     let mut counts = "count() AS matches".to_string();
     if per_column {
@@ -938,10 +947,8 @@ fn sample_sql(
     let interval = since.clickhouse();
     let ts = sql_identifier(timestamp_field);
     let col = sql_identifier(column);
-    let pat = sql_string(pattern);
-    let where_clause = format!(
-        "positionCaseInsensitive(toString({col}), '{pat}') > 0 AND {ts} >= now() - {interval}",
-    );
+    let contains = contains_sql(column, pattern);
+    let where_clause = format!("{contains} AND {ts} >= now() - {interval}",);
 
     if is_sample_only_column(column) {
         // Free-form text: one truncated sample row is more useful than a
@@ -1098,6 +1105,22 @@ mod tests {
         );
         assert!(sql.contains("positionCaseInsensitive(toString(`service`), 'api') > 0"));
         assert!(sql.contains("INTERVAL 2 HOUR"));
+    }
+
+    #[test]
+    fn non_ascii_patterns_use_utf8_case_folding() {
+        let want = "positionCaseInsensitiveUTF8(toString(`msg`), 'MÜLLER') > 0";
+        let count = find_sql(
+            "logs.app",
+            "ts",
+            &["msg".to_string()],
+            "MÜLLER",
+            &lookback("1h"),
+            false,
+        );
+        assert!(count.contains(want), "{count}");
+        let sample = sample_sql("logs.app", "ts", "msg", "MÜLLER", &lookback("1h"));
+        assert!(sample.contains(want), "{sample}");
     }
 
     #[test]

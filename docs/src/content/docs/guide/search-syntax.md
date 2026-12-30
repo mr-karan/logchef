@@ -211,7 +211,9 @@ When you use LogchefQL, Logchef converts it to the selected datasource's native 
 
 For ClickHouse sources, LogchefQL converts to optimized SQL queries:
 
-- The `~` and `!~` operators use ClickHouse's `positionCaseInsensitive` function for efficient partial matches
+- The `~` and `!~` operators use ClickHouse's `positionCaseInsensitive` function for efficient partial matches,
+  or `positionCaseInsensitiveUTF8` when the value has non-ASCII characters.
+  Turkish `İ` and `i` do not match each other
 - Nested field access on Map columns uses subscript notation: `column['key']`
 - Nested field access on a String column that holds JSON uses `JSONExtractString`,
   which returns a JSON number as text (`400` as `"400"`). `msg.status=400`

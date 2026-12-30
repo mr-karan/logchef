@@ -36,8 +36,10 @@ field filter for anything wider.
 ### What the operators actually do
 
 - **ClickHouse sources:** `~` → `positionCaseInsensitive(col, val) > 0` and `!~`
-  → `... = 0`. Despite the internal name, `~` is a **case-insensitive substring**
-  match, **not** a regular expression. `=`/`!=` are exact equality.
+  → `... = 0`. A value with non-ASCII characters uses
+  `positionCaseInsensitiveUTF8`. Despite the internal name, `~` is a
+  **case-insensitive substring** match, **not** a regular expression. `=`/`!=`
+  are exact equality.
 - **VictoriaLogs sources:** `=`→`field:=value`, `!=`→`NOT field:=value`,
   `~`→`field:~<regex>` (your substring is regex-escaped, so it stays a literal
   substring match), `!~`→`NOT field:~…`, comparisons→`field:>value` etc.
