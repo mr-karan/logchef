@@ -2,15 +2,12 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use clap::{Args, Subcommand};
 use logchef_core::Config;
-use logchef_core::api::{Report, ReportRun, ReportSchedule};
+use logchef_core::api::{Client, Report, ReportAction, ReportRun, ReportSchedule};
 use logchef_core::auth::API_TOKENS_PAGE;
 
 use super::documents::{DeleteArgs, Input, Output, Target, document_session};
 use crate::cli::GlobalArgs;
-use crate::ui::WriteAction;
-use logchef_core::api::{Client, ReportAction};
-
-use crate::ui;
+use crate::ui::{self, WriteAction};
 
 #[derive(Args)]
 #[command(after_help = format!("EXAMPLES:
@@ -98,6 +95,12 @@ struct RunsArgs {
     /// Maximum number of runs, 1 to 100.
     #[arg(long, short = 'l', default_value_t = 20)]
     limit: u32,
+    /// Show runs older than this run ID
+    #[arg(long,visible_alias="before",value_parser=clap::value_parser!(i64).range(1..))]
+    cursor: Option<i64>,
+    /// Return all retained runs, ignoring --limit
+    #[arg(long)]
+    all: bool,
 }
 
 #[derive(Args)]
@@ -151,7 +154,7 @@ pub async fn run(args: ReportsArgs, global: GlobalArgs) -> Result<()> {
     let c = &s.client;
     match args.command {
         List(a) => list(a, c, args.output).await,
-        Runs(a) => runs(a, c, args.output).await,
+        Runs(a) => runs(a, c, args.output, version).await,
         Run(a) => {
             let id = resolve(c, &a.target, "mine").await?;
             let data = c
@@ -280,16 +283,43 @@ async fn list(args: ListArgs, client: &Client, output: OutputFormat) -> Result<(
     Ok(())
 }
 
-async fn runs(args: RunsArgs, client: &Client, output: OutputFormat) -> Result<()> {
-    if !(1..=100).contains(&args.limit) {
+async fn runs(
+    args: RunsArgs,
+    client: &Client,
+    output: OutputFormat,
+    version: crate::cli::OutputVersion,
+) -> Result<()> {
+    const RETAINED: u32 = 100;
+    let limit = if args.all { RETAINED } else { args.limit };
+    if !(1..=RETAINED).contains(&limit) {
         return Err(logchef_core::Error::invalid_input("--limit must be 1 to 100").into());
     }
     let id = resolve(client, &args.target, "mine").await?;
-    let runs = client
-        .list_report_runs(id, args.limit)
+    // The server keeps at most 100 completed runs. Look ahead by one
+    // so a full final page does not advertise an empty next page.
+    let paged = version.is_v2() && matches!(output, OutputFormat::Json);
+    let take = if paged {
+        (limit + 1).min(RETAINED)
+    } else {
+        limit
+    };
+    let mut runs = client
+        .report_runs_before(id, take, args.cursor)
         .await
         .map_err(|err| explain(err, "read the run history", Some(id), "reports:read"))?;
     match output {
+        OutputFormat::Json if paged => {
+            let next = if runs.len() > limit as usize {
+                runs.truncate(limit as usize);
+                runs.last().map(|r| r.id.to_string())
+            } else {
+                None
+            };
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&ui::PagedList::new(&runs, next.as_deref()))?
+            );
+        }
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&runs)?),
         OutputFormat::Table => print!("{}", render_runs(&runs)),
     }

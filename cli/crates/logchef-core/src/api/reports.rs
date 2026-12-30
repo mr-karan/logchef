@@ -176,9 +176,20 @@ impl Client {
     /// Lists up to `limit` runs of a report, newest first. Only the owner
     /// and global admins read them. Needs `reports:read` on an API token.
     pub async fn list_report_runs(&self, report_id: i64, limit: u32) -> Result<Vec<ReportRun>> {
-        let response: ApiResponse<Vec<ReportRun>> = self
-            .get(&format!("/api/v1/reports/{report_id}/runs?limit={limit}"))
-            .await?;
+        self.report_runs_before(report_id, limit, None).await
+    }
+
+    pub async fn report_runs_before(
+        &self,
+        report_id: i64,
+        limit: u32,
+        before: Option<i64>,
+    ) -> Result<Vec<ReportRun>> {
+        let mut path = format!("/api/v1/reports/{report_id}/runs?limit={limit}");
+        if let Some(id) = before {
+            path.push_str(&format!("&before={id}"));
+        }
+        let response: ApiResponse<Vec<ReportRun>> = self.get(&path).await?;
         Ok(response.data)
     }
 
