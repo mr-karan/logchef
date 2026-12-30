@@ -1278,9 +1278,32 @@ Listed in landing order (`P1 → P2 → P4 → P3 → P5 … P18`):
 
 ### P9. Core and HTTP idempotency keys
 
-- [ ] **Depends on:** `P2`.
-- [ ] **Files it edits:** `internal/store/{sqlite,postgres}/{migrations/*,queries.sql,sqlc/*}`, `internal/core/idempotency.go`, `internal/server/{idempotency.go,server.go,meta_handlers.go}`, `cli/crates/logchef-core/src/api/{mod,reports}.rs`, `cli/crates/logchef-cli/src/commands/reports.rs`, `.agents/skills/logchef/**`, `cli/crates/logchef-cli/skill/**`.
-- [ ] **The one change it builds:** Adds `idempotency_keys` table (SQLite + Postgres, 24h TTL pruned by background cleanup) and a shared `internal/core/idempotency.go` helper keyed on `(principal_key, S2 ActionID, key)` that inserts an `in_progress` row **before** executing (returning `409 idempotency_in_progress` to concurrent duplicates, replaying completed identical requests, and returning `409 idempotency_conflict` on payload mismatch). Wires the Fiber `Idempotency-Key` middleware on all create and send routes (reused by MCP tools in `P11`), exposes `capabilities.idempotency_keys` in `/meta`, adds CLI `--idempotency-key` + auto-generation on creates/sends, and adds `--output json` on `reports run` (preserving v1 compatibility; v2 envelope is opt-in via `P6`).
+- [x] **Server landed.** P2 supplies the action IDs. SQLite migration 63
+  and Postgres migration 37 add `idempotency_keys`. The HTTP middleware
+  calls `core.DoIdempotent` after the route's access checks. The same helper
+  is available to P11. `GET /api/v1/meta` advertises
+  `capabilities.idempotency_keys`.
+  - A session uses its user ID. API tokens and OAuth grants also include
+    their token or grant ID. The hash covers the target and JSON input,
+    including path IDs, query options and dashboard schema headers.
+  - A reservation has a two-minute lease. An expired reservation can be
+    replaced atomically. Only the current reservation ID can commit a
+    create or start a send. The create or report claim transaction marks
+    the reservation as sealed. A direct send seals it before delivery.
+  - Validation failures and rollbacks release unsealed keys. A sealed
+    failure replays its status without provider details. If a server loses
+    the result after sealing, retries receive `409 idempotency_outcome_unknown`
+    after the lease. Check the object or delivery before using another key.
+    Completed and sealed keys expire after 24 hours. Background cleanup
+    removes expired rows.
+  - Token and query share creates return their secret only once. A retry
+    gets `409 idempotency_response_unavailable`. Source and destination
+    creates replay the ID. Destination tests replay the overall `ok` flag.
+    Manual alert resolution also accepts keys because it queues notifications.
+    Streaming log downloads, previews and reads create no object.
+- [ ] **CLI remains open.** Add `--idempotency-key` and automatic keys on
+  creates and sends, update the bundled skills, and add `--output json` on
+  `reports run`. Preserve v1 compatibility and keep P6's v2 envelope opt-in.
 - [ ] **The result you see:** Retrying a timed-out `reports run` or `alerts create` with the same `--idempotency-key` never creates duplicate objects or sends duplicate emails, concurrent duplicate retries get `409 idempotency_in_progress`, and reusing a key with a changed payload returns exit `6` (`409`).
 - [ ] **Verification:**
   - *Unit:* `just check` and `just check-cli` — SQLite + Postgres conformance tests for `internal/core/idempotency.go` and HTTP middleware covering pre-execution insert, concurrent duplicate -> `409 idempotency_in_progress`, completed replay (`Idempotency-Replayed: true`), body-mismatch `409 idempotency_conflict`, principal and `ActionID` isolation, TTL pruning, and CLI `--idempotency-key` header emission.
