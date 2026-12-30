@@ -522,7 +522,7 @@ chat or the shell history.
    `POST /collections/<id>/items` (`saved_query_id`, `kind` `managed` so
    collection editors may edit it, or `pin`), then `POST /collections/<id>/teams`
    (`team_id`) when shared.
-4. **Views**: `POST /teams/<team>/sources/<source>/views` with `name`,
+4. **Views**: `logchef views create -t <team> -S <source> -f "$TMP/view.json" --output json` with `name`,
    `description`, `scope` and `definition`:
    `{"version": 1, "columns": [{"name": "..."}], "sort": [{"column": "<timestamp column>", "desc": true}], "display_mode": "table", "filter": "<logchefql>", "time_range": "1h"}`.
    Unknown keys are refused.

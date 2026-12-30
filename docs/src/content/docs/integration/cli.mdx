@@ -779,7 +779,20 @@ logchef open -t production -S app-logs --view 'Checkout errors'
 
 ### Saved Views
 
-The `views list` command lists the saved Explorer views of a source: your personal views, the team's views and the source's views. It is read-only. Create and edit views in the web UI.
+The `views list` command lists the saved Explorer views of a source: your personal views, the team's views and the source's views. Writes require an API token with `saved_views:write`. OAuth sign-in can only write alerts.
+For a new view, include the scope (`personal`, `team`, or `source`). Updating replaces the name, description and definition.
+Send the loaded revision in the body or with `--if-revision`. A stale save returns HTTP 409 and exits 6 under output version 2.
+
+```bash
+echo '{"name":"Table","scope":"personal","definition":{"version":1,"display_mode":"table"}}' |
+  logchef views create -t 2 -S 2
+logchef views get 7 -t 2 -S 2 --output json |
+  jq '{name:"Wide",description,definition,revision}' |
+  logchef views update 7 -t 2 -S 2
+logchef views set-default 7 -t 2 -S 2
+logchef views clear-default 7 -t 2 -S 2
+logchef views delete 7 -t 2 -S 2 --yes
+```
 
 ```bash
 logchef views list -t production -S app-logs

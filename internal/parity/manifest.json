@@ -610,36 +610,42 @@
     "route": "POST /api/v1/teams/:teamID/sources/:sourceID/views",
     "tier": "A",
     "effect": "write",
+    "cli": "views create",
     "planned": true
   },
   {
     "route": "GET /api/v1/teams/:teamID/sources/:sourceID/views/:viewID",
     "tier": "A",
     "effect": "read",
+    "cli": "views get",
     "planned": true
   },
   {
     "route": "PUT /api/v1/teams/:teamID/sources/:sourceID/views/:viewID",
     "tier": "A",
     "effect": "write",
+    "cli": "views update",
     "planned": true
   },
   {
     "route": "DELETE /api/v1/teams/:teamID/sources/:sourceID/views/:viewID",
     "tier": "A",
     "effect": "destructive",
+    "cli": "views delete",
     "planned": true
   },
   {
     "route": "PUT /api/v1/teams/:teamID/sources/:sourceID/views/:viewID/default",
     "tier": "A",
     "effect": "write",
+    "cli": "views set-default",
     "planned": true
   },
   {
     "route": "DELETE /api/v1/teams/:teamID/sources/:sourceID/views/:viewID/default",
     "tier": "A",
     "effect": "write",
+    "cli": "views clear-default",
     "planned": true
   },
   {

@@ -174,7 +174,7 @@ enum Commands {
     #[command(name = "saved-queries", about = "List, run and manage saved queries")]
     SavedQueries(saved_queries::SavedQueriesArgs),
 
-    #[command(about = "List saved Explorer views")]
+    #[command(about = "List and manage saved Explorer views")]
     Views(views::ViewsArgs),
 
     #[command(about = "List audit events (global admins, API token with audit:read)")]
