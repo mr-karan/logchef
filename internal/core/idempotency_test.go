@@ -194,7 +194,7 @@ func testIdempotencyRollback(t *testing.T, db store.Store, req IdempotencyReques
 		t.Fatal(err)
 	}
 	send := func(r *Reservation) (IdempotencyResult, error) {
-		return IdempotencyResult{StatusCode: http.StatusBadGateway, Body: "provider details"}, r.Seal(ctx, db)
+		return IdempotencyResult{StatusCode: http.StatusBadGateway, Body: "provider details", ConfirmedFailure: true}, r.Seal(ctx, db)
 	}
 	if _, replay, err := DoIdempotent(ctx, db, req, send); err != nil || replay {
 		t.Fatalf("retry after rollback: %v %v", err, replay)

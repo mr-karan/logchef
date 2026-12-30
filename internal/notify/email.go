@@ -50,7 +50,7 @@ func (s *EmailSender) Send(ctx context.Context, _ *models.NotificationDestinatio
 		return err
 	}
 	mailer := s.mailer(ctx)
-	err = mailer.SendMessage(ctx, to, mailer.message(to, MailMessage{Subject: msg.Title, Text: msg.Text}))
+	err = mailer.SendClassified(ctx, to, MailMessage{Subject: msg.Title, Text: msg.Text})
 	if err == nil {
 		return nil
 	}

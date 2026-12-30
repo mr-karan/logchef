@@ -42,6 +42,9 @@ type IdempotencyRequest struct {
 type IdempotencyResult struct {
 	StatusCode int
 	Body       string
+	// ConfirmedFailure permits replay of a known send failure after sealing.
+	// An error building a response says nothing about the committed effect.
+	ConfirmedFailure bool
 }
 
 type Reservation struct{ id string }
@@ -62,13 +65,22 @@ func (r *Reservation) Seal(ctx context.Context, db store.IdempotencyStore) error
 
 // DoIdempotent calls run only for the owner. The bool reports a replay.
 // run must Seal before any effect and return only a replay-safe result.
-// A failed request releases only an unsealed key. A sealed failure replays
-// its status without retaining provider errors or other sensitive text.
+// A failed request releases only an unsealed key. A confirmed send failure
+// replays its status without retaining provider errors or other sensitive text.
 func DoIdempotent(ctx context.Context, db store.IdempotencyStore, req IdempotencyRequest, run func(*Reservation) (IdempotencyResult, error)) (IdempotencyResult, bool, error) {
 	r, prior, err := reserveIdempotency(ctx, db, req, time.Now())
 	if err != nil || r == nil {
 		return prior, err == nil, err
 	}
+	defer func() {
+		if v := recover(); v != nil {
+			finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			// The store only releases unsealed reservations owned by this attempt.
+			_, _ = db.ReleaseIdempotencyKey(finish, r.id)
+			panic(v)
+		}
+	}()
 	result, runErr := run(r)
 	// The client may have timed out while the write committed.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -78,8 +90,11 @@ func DoIdempotent(ctx context.Context, db store.IdempotencyStore, req Idempotenc
 		if err != nil {
 			return result, false, errors.Join(runErr, err)
 		}
-		if released || runErr != nil {
+		if released {
 			return result, false, runErr
+		}
+		if runErr != nil || !result.ConfirmedFailure {
+			return IdempotencyResult{}, false, ErrIdempotencyUnknown
 		}
 		result.Body = ""
 	}
@@ -116,7 +131,7 @@ func reserveIdempotency(ctx context.Context, db store.IdempotencyStore, req Idem
 		case prior.RequestHash != hash:
 			return nil, empty, ErrIdempotencyConflict
 		case prior.Completed:
-			return nil, IdempotencyResult{StatusCode: prior.StatusCode, Body: prior.ResponseBody}, nil
+			return nil, IdempotencyResult{StatusCode: prior.StatusCode, Body: prior.ResponseBody, ConfirmedFailure: prior.StatusCode >= 400}, nil
 		case prior.Sealed && !now.Before(prior.ReservedAt.Add(reservationLease)):
 			return nil, empty, ErrIdempotencyUnknown
 		default:

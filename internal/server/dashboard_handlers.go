@@ -34,7 +34,9 @@ func dashboardClient(c fiber.Ctx) (models.DashboardClient, error) {
 
 // sendDashboard builds and sends the one response shape for a stored row.
 func (s *Server) sendDashboard(c fiber.Ctx, status int, p access.Principal, client models.DashboardClient, dashboard *models.Dashboard) error {
-	resp, err := core.BuildDashboardResponse(c.Context(), s.store, s.log, p, client, dashboard)
+	ctx, cancel := responseBuildContext(c)
+	defer cancel()
+	resp, err := core.BuildDashboardResponse(ctx, s.store, s.log, p, client, dashboard)
 	if err != nil {
 		s.log.Error("failed to build dashboard response", "dashboard_id", dashboard.ID, "error", err)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to load dashboard", models.GeneralErrorType)

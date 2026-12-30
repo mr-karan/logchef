@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -19,6 +21,21 @@ type reservationKey struct{}
 func requestReservation(c fiber.Ctx) *core.Reservation {
 	r, _ := c.Locals(reservationKey{}).(*core.Reservation)
 	return r
+}
+
+// A sealed send runs to the provider's timeout even if the client disconnects.
+func sendContext(c fiber.Ctx) context.Context {
+	if requestReservation(c) != nil {
+		return context.WithoutCancel(c.Context())
+	}
+	return c.Context()
+}
+
+func responseBuildContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
+	if requestReservation(c) == nil {
+		return c.Context(), func() {}
+	}
+	return context.WithTimeout(context.WithoutCancel(c.Context()), 5*time.Second)
 }
 
 func sealReservation(c fiber.Ctx, db store.IdempotencyStore) error {
@@ -51,7 +68,10 @@ func (s *Server) idempotency(c fiber.Ctx) error {
 			return core.IdempotencyResult{}, err
 		}
 		status := c.Response().StatusCode()
-		return core.IdempotencyResult{StatusCode: status, Body: replayBody(action.ID, status, c.Response().Body())}, nil
+		return core.IdempotencyResult{
+			StatusCode: status, Body: replayBody(action.ID, status, c.Response().Body()),
+			ConfirmedFailure: action.ID == oauth.ActionID(audit.SettingTest) && status == fiber.StatusBadGateway,
+		}, nil
 	})
 	if err != nil {
 		return sendIdempotencyError(c, err)

@@ -463,11 +463,20 @@ func (s *Server) handleTestEmail(c fiber.Ctx) error {
 	auditTarget(c, audit.SettingTestTarget("email"))
 	auditDetail(c, "kind", "email")
 
-	// Send test email
-	if err := sealReservation(c, s.store); err != nil {
-		return sendIdempotencyError(c, err)
+	send := mailer.Send
+	if r := requestReservation(c); r != nil {
+		if err := r.Seal(c.Context(), s.store); err != nil {
+			return sendIdempotencyError(c, err)
+		}
+		send = mailer.SendClassified
 	}
-	if err := mailer.Send(c.Context(), recipientEmail, alerts.TestEmail()); err != nil {
+	if err := send(sendContext(c), recipientEmail, alerts.TestEmail()); err != nil {
+		if failure, ok := errors.AsType[*notify.SendError](err); ok {
+			if failure.Class == notify.SendUnknown {
+				return core.ErrIdempotencyUnknown
+			}
+			err = failure.Err
+		}
 		s.log.Error("failed to send test email", "error", err, "recipient", recipientEmail, "user", user.Email)
 		return SendError(c, fiber.StatusBadGateway, fmt.Sprintf("Failed to send test email: %v", err))
 	}

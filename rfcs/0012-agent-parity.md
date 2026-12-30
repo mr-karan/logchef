@@ -1274,6 +1274,13 @@ Listed in landing order (`P1 → P2 → P4 → P3 → P5 … P18`):
 - [x] **Files edited:** `internal/core/{outbound,alerts,saved_queries,dashboards,reports,report_recipients,report_runs}.go`, `internal/alerts/manager.go`, the HTTP handlers in `internal/server/`, both SQL stores and their generated bindings, `internal/reports/run.go`, and `pkg/models/reports.go`.
 - [x] **The one change it built:** `core.OutboundExposure` lists outside alert destinations and groups external email addresses by report ID. A saved query or dashboard includes every dependent report, even when paused. OAuth writes check both the current and proposed recipients. Until `P12` provides approvals, an outbound write fails with `403 outbound_approval_required`. The grant action table and live scopes stay unchanged.
 - [x] **The result you see:** Alerts keep paging. When external email policy prevents a report from reaching anyone, its run records `skipped` with reason `outbound_policy`. The owner gets a notice after the run commits. Eligible internal recipients still receive their copies.
+- [x] **Concurrent writes.** The lock order in `internal/core/outbound.go`
+  keeps report sources and alert destinations stable through the write.
+  An OAuth manual run carries its delivery policy in memory. Any outside
+  address added after the claim gets a skipped delivery with reason
+  `outbound_policy`. If the process stops before execution, no other worker
+  resumes the run. Cleanup marks it `interrupted` with reason `process_stopped`
+  after the deadline and grace period.
 - [x] **Verification:** `just check` passed with SQLite and Postgres. `TestOutboundExposure`, `TestOutboundWrites`, and `TestOutboundReportDelivery` cover S3 on both stores. The handler tests inject the authenticated principal so the scope and action gates cannot mask an outbound check. `ListDependentReportEmails` reads all email rows in one query through `idx_reports_saved_query` or `idx_reports_dashboard` and `idx_report_recipients_target`.
 
 ### P9. Core and HTTP idempotency keys
@@ -1289,11 +1296,16 @@ Listed in landing order (`P1 → P2 → P4 → P3 → P5 … P18`):
   - A reservation has a two-minute lease. An expired reservation can be
     replaced atomically. Only the current reservation ID can commit a
     create or start a send. The create or report claim transaction marks
-    the reservation as sealed. A direct send seals it before delivery.
-  - Validation failures and rollbacks release unsealed keys. A sealed
-    failure replays its status without provider details. If a server loses
-    the result after sealing, retries receive `409 idempotency_outcome_unknown`
-    after the lease. Check the object or delivery before using another key.
+    the reservation as sealed. A keyed manual run takes its cooldown in
+    that same transaction. A direct send seals the key before delivery.
+  - Validation failures, rollbacks and panics release unsealed keys.
+    After sealing, a disconnect does not cancel a test send or the reads
+    needed to build a response. A confirmed SMTP rejection replays its
+    status without provider details. If the response cannot be built or
+    the SMTP acknowledgement is lost, the caller gets
+    `409 idempotency_outcome_unknown`. The key stays sealed. Retries get
+    the same error once the lease ends. Check the object or delivery
+    before using another key.
     Completed and sealed keys expire after 24 hours. Background cleanup
     removes expired rows.
   - Token and query share creates return their secret only once. A retry

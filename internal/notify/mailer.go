@@ -168,6 +168,12 @@ func (s *Mailer) Send(ctx context.Context, to string, msg MailMessage) error {
 	return nil
 }
 
+// SendClassified sends plain text and preserves SendMessage's distinction
+// between a rejection and a missing acknowledgement.
+func (s *Mailer) SendClassified(ctx context.Context, to string, msg MailMessage) error {
+	return s.SendMessage(ctx, to, s.message(to, msg))
+}
+
 // message renders the headers and body. A header value can carry text from
 // log data, such as a group value in a subject, so it is kept on one line and
 // cannot add a header.

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -58,7 +59,7 @@ func (db *disconnectStore) ListTeamsForUser(ctx context.Context, id models.UserI
 	return db.Store.ListTeamsForUser(ctx, id)
 }
 
-func (db *disconnectStore) post(t *testing.T, e *auditRouteEnv, user *models.User, path, body string, handler fiber.Handler) auditResp {
+func keyedDisconnectPost(t *testing.T, e *auditRouteEnv, user *models.User, path, body string, handler fiber.Handler) auditResp {
 	t.Helper()
 	app := fiber.New()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -88,7 +89,7 @@ func TestIdempotencyDisconnect(t *testing.T) {
 			{"/api/v1/reports", reportBody("report", q), e.admin, e.s.handleCreateReport},
 		} {
 			t.Run(tc.path, func(t *testing.T) {
-				post := func() auditResp { return wrapped.post(t, e, tc.user, tc.path, tc.body, tc.handler) }
+				post := func() auditResp { return keyedDisconnectPost(t, e, tc.user, tc.path, tc.body, tc.handler) }
 				first := post()
 				again := post()
 				wantReplay(t, first, again)
@@ -98,7 +99,7 @@ func TestIdempotencyDisconnect(t *testing.T) {
 		t.Run("unknown", func(t *testing.T) {
 			wrapped.failRead = true
 			post := func() auditResp {
-				return wrapped.post(t, e, f.member, "/api/v1/dashboards", `{"name":"other","panels":`+emptyDashboard+"}", e.s.handleCreateDashboard)
+				return keyedDisconnectPost(t, e, f.member, "/api/v1/dashboards", `{"name":"other","panels":`+emptyDashboard+"}", e.s.handleCreateDashboard)
 			}
 			first := post()
 			if _, err := raw.ExecContext(t.Context(), "UPDATE idempotency_keys SET reserved_at = 0"); err != nil {
@@ -125,7 +126,7 @@ func TestIdempotencySealedSend(t *testing.T) {
 	s := &Server{store: db, log: e.s.log, alertsManager: alerts.NewManager(alerts.Options{DB: e.db, Logger: e.s.log, Senders: map[models.DestinationType]notify.Sender{models.DestinationTypeWebhook: sender}})}
 	body := fmt.Sprintf(`{"name":"probe","type":"webhook","scope":"private","secret":%q}`, receiver.URL+"/test")
 	for range 2 {
-		wantStatus(t, db.post(t, e, e.admin, destinationsPath+"/test", body, s.handleTestDestination), http.StatusOK)
+		wantStatus(t, keyedDisconnectPost(t, e, e.admin, destinationsPath+"/test", body, s.handleTestDestination), http.StatusOK)
 	}
 	if calls.Load() != 1 {
 		t.Errorf("webhook deliveries = %d, want 1", calls.Load())
@@ -144,9 +145,20 @@ func TestIdempotencySealedSend(t *testing.T) {
 			if err != nil {
 				return
 			}
-			connections.Add(1)
-			_, _ = fmt.Fprint(conn, "554 rejected\r\n")
-			_ = conn.Close()
+			if connections.Add(1) == 1 {
+				_, _ = fmt.Fprint(conn, "554 rejected\r\n")
+				_ = conn.Close()
+				continue
+			}
+			// Read DATA and drop the connection without acknowledging it.
+			smtp := textproto.NewConn(conn)
+			for _, reply := range []int{220, 250, 250, 250} {
+				_ = smtp.PrintfLine("%d OK", reply)
+				_, _ = smtp.ReadLine()
+			}
+			_ = smtp.PrintfLine("354 send message")
+			_, _ = smtp.ReadDotBytes()
+			_ = smtp.Close()
 		}
 	}()
 	host, port, err := net.SplitHostPort(ln.Addr().String())
@@ -159,9 +171,13 @@ func TestIdempotencySealedSend(t *testing.T) {
 		}
 	}
 	for range 2 {
-		wantStatus(t, db.post(t, e, e.admin, "/api/v1/admin/settings/test-email", "{}", s.handleTestEmail), http.StatusBadGateway)
+		wantStatus(t, keyedDisconnectPost(t, e, e.admin, "/api/v1/admin/settings/test-email", "{}", s.handleTestEmail), http.StatusBadGateway)
 	}
 	if connections.Load() != 1 {
 		t.Errorf("SMTP connections = %d, want 1", connections.Load())
 	}
+	t.Run("missing SMTP reply", func(t *testing.T) {
+		got := keyedDisconnectPost(t, e, e.admin, "/api/v1/admin/settings/test-email", "{}", s.handleTestEmail)
+		wantIdempotencyConflict(t, got, "idempotency_outcome_unknown")
+	})
 }
