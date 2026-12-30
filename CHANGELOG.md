@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   too, so `logchef find "MÜLLER"` finds "Müller". SQL that the AI assistant
   writes is told to do the same.
   ([#540](https://github.com/mr-karan/logchef/issues/540))
+- When external email settings block a report and nobody receives it,
+  Logchef marks the run as skipped and emails the owner. These skips no
+  longer count toward the failures that pause a report. Eligible internal
+  recipients still receive their copies.
 
 ## [2.11.1] - 2026-12-30
 

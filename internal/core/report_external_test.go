@@ -11,6 +11,7 @@ import (
 
 	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/datasource"
+	"github.com/mr-karan/logchef/internal/jobs"
 	"github.com/mr-karan/logchef/internal/reports"
 	"github.com/mr-karan/logchef/pkg/models"
 )
@@ -324,5 +325,96 @@ func TestExternalRecipientNeverSeesOwnerLockedPanels(t *testing.T) {
 	}
 	if d := deliveriesByTarget(run)[addr]; d.Status != models.ReportDeliverySent || d.Class != models.ReportDeliveryExternal || len(d.LockedPanels) != 0 {
 		t.Errorf("external delivery = %+v, want sent with no recipient lock of its own", d)
+	}
+}
+
+func TestOutboundReportDelivery(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		e := newReportEnv(t)
+		r, tick := e.createDaily(30 * time.Minute)
+		testOutboundReportDelivery(t, e.rr, e.mailer, e.owner, r, tick)
+	})
+	t.Run("postgres", func(t *testing.T) {
+		e := newPGReportEnv(t)
+		r, tick := e.createDaily(1)
+		testOutboundReportDelivery(t, e.runner(e.db), e.mailer, e.owner, r, tick)
+	})
+}
+
+func testOutboundReportDelivery(t *testing.T, rr *ReportRunner, mailer *fakeMailer, owner *models.User, r *models.Report, tick time.Time) {
+	ctx := t.Context()
+	db := rr.DB
+	address := "outside@example.org"
+	if err := db.ReplaceReportRecipients(ctx, r.ID, []models.ReportRecipient{{Kind: models.ReportRecipientEmail, Email: address}}); err != nil {
+		t.Fatal(err)
+	}
+	grant := access.OAuthPrincipal(owner, 1, "client", []models.TokenScope{models.TokenScopeReportsWrite})
+	if _, err := rr.StartManualRun(ctx, grant, r.ID); !errors.Is(err, ErrOutboundApprovalRequired) {
+		t.Errorf("manual run: got %v, want outbound refusal", err)
+	}
+	if runs, err := db.ListReportRuns(ctx, r.ID, 0, 1); err != nil || len(runs) != 0 {
+		t.Fatalf("refusal left runs %v, error %v", runs, err)
+	}
+	check := func(trigger models.ReportRunTrigger, reason string, count int) {
+		t.Helper()
+		runs, err := db.ListReportRuns(ctx, r.ID, 0, 1)
+		if err != nil || len(runs) != 1 {
+			t.Fatalf("run history: %v, %v", runs, err)
+		}
+		run := runs[0]
+		if run.Trigger != trigger || run.Status != models.ReportRunSkipped || run.Reason != "outbound_policy" {
+			t.Errorf("%s: got %s/%s, want skipped/outbound_policy", trigger, run.Status, run.Reason)
+		}
+		if d := deliveriesByTarget(run)[address]; d.Status != models.ReportDeliverySkipped || d.Reason != reason {
+			t.Errorf("outside delivery = %+v, want skipped %s", d, reason)
+		}
+		sent := mailer.messages()
+		if len(sent) != count || sent[count-1].to != owner.Email {
+			t.Errorf("%s: want only an owner notice, got %v", trigger, sent)
+			return
+		}
+		msg := sent[count-1].msg
+		if !strings.Contains(msg.Text, r.Name) || !strings.Contains(msg.Text, "external") || len(msg.Attachments) != 0 {
+			t.Errorf("%s: want a notice naming the report and policy without attachments, got %v", trigger, msg)
+		}
+	}
+	// A refused grant must leave the manual cooldown available to the owner.
+	run, err := rr.StartManualRun(ctx, access.SessionPrincipal(owner), r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr.Execute(ctx, run, ReportRunToAll)
+	check(models.ReportTriggerManual, reports.SkipExternalDisabled, 1)
+
+	if err := db.UpsertSetting(ctx, SettingReportsExternalRecipients, "true", "boolean", "reports", "", false); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := db.ClaimJobs(ctx, string(reports.JobKind), "replica", time.Minute, 1, 0)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim: %v, %v", claimed, err)
+	}
+	job := claimed[0]
+	if err := rr.runScheduled(ctx, jobs.Job{ID: job.ID, Kind: reports.JobKind, Key: job.Key, At: tick, ClaimedAt: *job.LastStartedAt, LeaseToken: job.LeaseToken}); err != nil {
+		t.Fatal(err)
+	}
+	check(models.ReportTriggerSchedule, reports.SkipDomainNotAllowed, 2)
+
+	// An inside-only report can still run through the grant.
+	inside := *r
+	inside.ID, inside.Name = 0, "Internal"
+	if err := db.CreateReport(ctx, &inside); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplaceReportRecipients(ctx, inside.ID, []models.ReportRecipient{{Kind: models.ReportRecipientUser, UserID: &owner.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	run, err = rr.StartManualRun(ctx, grant, inside.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr.Execute(ctx, run, ReportRunToAll)
+	sent := mailer.messages()
+	if len(sent) != 3 || sent[2].to != owner.Email || !strings.Contains(sent[2].msg.HTML, "503") {
+		t.Fatalf("internal recipient did not receive the report: %v", sent)
 	}
 }
