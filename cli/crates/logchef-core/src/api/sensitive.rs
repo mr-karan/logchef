@@ -6,6 +6,11 @@ use serde_json::Value;
 // submitted credential. Never include the raw response in a diagnostic.
 pub(super) fn sanitized<T>(result: Result<Data<T>>, body: &Value) -> Result<Data<T>> {
     let mut data = result.map_err(|err| match err {
+        // Reads have no submitted credentials. Keep the server's explanation
+        // (for example, that the source does not support stream discovery).
+        Error::Api {
+            error_type: Some(_), ..
+        } if body.is_null() => err,
         Error::Api {
             status, error_type, ..
         } => Error::api_with_type(
@@ -46,6 +51,11 @@ fn redact(value: &mut Value, secrets: &[&str]) {
                     "secret" | "password" | "token" | "webhook_url" | "routing_key"
                 )
             });
+            if let Some(headers) = map.get_mut("headers").and_then(Value::as_object_mut) {
+                for value in headers.values_mut() {
+                    *value = Value::String(String::new());
+                }
+            }
             for v in map.values_mut() {
                 redact(v, secrets);
             }

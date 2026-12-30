@@ -110,3 +110,47 @@ fn connection_secrets_are_input_only() {
     assert_eq!(bad.status.code(), Some(2));
     assert!(!stderr(&bad).contains("sensitive"));
 }
+
+#[test]
+fn inspection_preserves_provider_errors_and_redacts_connection_headers() {
+    let api = ApiTest::new("inspect-errors");
+    let path = "/api/v1/teams/2/sources/3";
+    api.server.stub("GET",&format!("{path}/logs/stream-fields"),Stub::json(400,json!({"status":"error","error_type":"ValidationError","message":"Stream discovery unavailable"})));
+    let out = api.invoke(
+        &[
+            "sources",
+            "stream-fields",
+            "3",
+            "-t2",
+            "--output-version",
+            "2",
+        ],
+        "",
+    );
+    assert_eq!(out.status.code(), Some(7));
+    assert!(stdout(&out).contains("Stream discovery unavailable"));
+    let row = api.request(
+        "GET",
+        path,
+        &["sources", "show", "3", "-t2"],
+        Value::Null,
+        json!({"connection":{"headers":{"X-Key":"private-value"}}}),
+    );
+    assert_eq!(row["connection"]["headers"]["X-Key"], "");
+}
+
+#[test]
+fn validation_does_not_echo_an_unreadable_server_response() {
+    let api = ApiTest::new("validate-private");
+    api.server.stub(
+        "POST",
+        "/api/v1/admin/sources/validate",
+        Stub::json(200, json!({"unexpected":"private-value"})),
+    );
+    let out = api.invoke(
+        &["sources", "validate", "--output-version", "2"],
+        r#"{"connection":{"password":"private-value"}}"#,
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!stdout(&out).contains("private-value") && !stderr(&out).contains("private-value"));
+}
