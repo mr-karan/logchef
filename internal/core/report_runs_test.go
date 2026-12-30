@@ -152,7 +152,7 @@ func (e *reportEnv) run(r *models.Report, actor *models.User, to ReportRunRecipi
 	}
 	runCtx, cancel := context.WithDeadline(ctx, *claimed.DeadlineAt)
 	defer cancel()
-	e.rr.Execute(runCtx, claimed, to)
+	e.rr.Execute(runCtx, &ClaimedReportRun{ReportRun: claimed, allowExternal: true}, to)
 	return e.lastRun(r.ID)
 }
 
@@ -388,7 +388,7 @@ func TestReportRunFinalUpdateAfterTheDeadline(t *testing.T) {
 	for _, live := range []time.Duration{300 * time.Millisecond, 0} {
 		runCtx, cancel := context.WithTimeout(ctx, live)
 		start := time.Now()
-		e.rr.Execute(runCtx, claimed, ReportRunToMe)
+		e.rr.Execute(runCtx, &ClaimedReportRun{ReportRun: claimed, allowExternal: true}, ReportRunToMe)
 		cancel()
 		if time.Since(start) > 5*time.Second {
 			t.Fatalf("Execute ran %s past a handler deadline of %s", time.Since(start), live)
@@ -425,7 +425,7 @@ func TestReportRunWaitsForASlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
-	e.rr.Execute(runCtx, claimed, ReportRunToMe)
+	e.rr.Execute(runCtx, &ClaimedReportRun{ReportRun: claimed, allowExternal: true}, ReportRunToMe)
 	cancel()
 	if run := e.lastRun(r.ID); run.Status != models.ReportRunFailed || run.Reason != models.ReportReasonTimeout {
 		t.Fatalf("run without a slot = %s/%s, want failed/timeout", run.Status, run.Reason)
