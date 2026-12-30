@@ -10,9 +10,9 @@ import (
 )
 
 // The logchef-setup skill tells an agent to create a dashboard with an exact
-// body and exact headers. The body must pass the schema 2 validator that
-// POST /dashboards runs, and the features header must declare every feature
-// the body uses, or the agent gets back a dashboard it cannot edit.
+// body through the CLI. The body must pass the schema 2 validator that
+// POST /dashboards runs, and the CLI must declare every feature the body uses,
+// or the agent gets back a dashboard it cannot edit.
 func TestSetupSkillDashboardExample(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", ".agents", "skills", "logchef-setup", "SKILL.md"))
 	if err != nil {
@@ -33,15 +33,14 @@ func TestSetupSkillDashboardExample(t *testing.T) {
 		t.Fatalf("the dashboard body fails the schema 2 validator: %v", err)
 	}
 
-	schema := curlHeader(t, skill, DashboardSchemaHeader)
-	features := curlHeader(t, skill, DashboardFeaturesHeader)
-	client, err := ParseDashboardClient(&schema, features)
-	if err != nil || client.Schema != DashboardPanelsVersion2 {
-		t.Fatalf("%s: %q is not a schema 2 client (%v)", DashboardSchemaHeader, schema, err)
+	features := cliDashboardFeatures(t)
+	client, err := ParseDashboardClient(new("2"), features)
+	if err != nil {
+		t.Fatal(err)
 	}
 	for name := range strings.SplitSeq(features, ",") {
 		if !KnownDashboardFeature(strings.TrimSpace(name)) {
-			t.Errorf("%s declares %q, which this server does not know", DashboardFeaturesHeader, name)
+			t.Errorf("the CLI declares %q, which this server does not know", name)
 		}
 	}
 	canonical, err := CanonicalDashboardPanels(req.Panels)
@@ -50,7 +49,7 @@ func TestSetupSkillDashboardExample(t *testing.T) {
 	}
 	for _, name := range DashboardPanelsStoredFeatures(canonical) {
 		if !client.Supports(name) {
-			t.Errorf("the dashboard body uses %q, which %s %q does not declare", name, DashboardFeaturesHeader, features)
+			t.Errorf("the dashboard body uses %q, which the CLI does not declare: %q", name, features)
 		}
 	}
 }
@@ -74,12 +73,16 @@ func fencedBlockAfter(t *testing.T, doc, marker, lang string) string {
 	return block
 }
 
-// curlHeader returns the value of the one -H "name: value" in doc.
-func curlHeader(t *testing.T, doc, name string) string {
+// cliDashboardFeatures returns the features that the CLI sends to the server.
+func cliDashboardFeatures(t *testing.T) string {
 	t.Helper()
-	matches := regexp.MustCompile(`-H "`+regexp.QuoteMeta(name)+`: ([^"]*)"`).FindAllStringSubmatch(doc, -1)
-	if len(matches) != 1 {
-		t.Fatalf("the skill sends %s %d times, want once", name, len(matches))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "cli", "crates", "logchef-core", "src", "api", "dashboards.rs"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return matches[0][1]
+	match := regexp.MustCompile(`DASHBOARD_FEATURES: &str = "([^"]+)"`).FindSubmatch(raw)
+	if match == nil {
+		t.Fatal("the CLI has no DASHBOARD_FEATURES")
+	}
+	return string(match[1])
 }

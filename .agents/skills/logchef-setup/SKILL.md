@@ -255,11 +255,7 @@ After confirmation, create the dashboard with the CLI.
 logchef dashboards create -f "$TMP/dashboard.json" --output json
 ```
 
-The CLI supplies both headers. In HTTP client notation its schema is
-`-H "X-Logchef-Dashboard-Schema: 2"` and its supported features are
-`-H "X-Logchef-Dashboard-Features: result_frames,formats,result_charts,stat_compare,thresholds,table_rules,column_formats,tabs,free_grid,panel_time,loki_queries"`.
-The example uses `tabs` and `result_charts`. Never copy a feature list from
-a server response into a request header. For edits, save
+For edits, save
 `logchef dashboards export <id>` to a file and keep its revision.
 On conflict, export again and reapply the edits.
 
