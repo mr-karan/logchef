@@ -41,7 +41,6 @@ GET /api/v1/collections/:collectionID
 GET /api/v1/collections/:collectionID/items
 GET /api/v1/collections/:collectionID/members
 GET /api/v1/collections/:collectionID/teams
-GET /api/v1/dashboards/:dashboardID
 GET /api/v1/me/query-history
 GET /api/v1/me/tokens
 GET /api/v1/meta

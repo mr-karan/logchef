@@ -189,7 +189,7 @@ enum Commands {
     #[command(about = "List, create, update, and delete alert silences")]
     Silences(silences::SilencesArgs),
 
-    #[command(about = "List the dashboards you can see")]
+    #[command(about = "List, export and manage dashboards")]
     Dashboards(dashboards::DashboardsArgs),
 
     #[command(about = "List notification destinations")]
@@ -770,7 +770,10 @@ mod tests {
             "Run `logchef alerts list`.",
             "alerts list"
         ));
-        assert!(!skill_documents_command(CORE_SKILL_MD, "dashboards get"));
+        assert!(!skill_documents_command(
+            CORE_SKILL_MD,
+            "dashboards nonexistent"
+        ));
         assert!(!skill_documents_command(
             CORE_SKILL_MD,
             "saved-queries nonexistent"

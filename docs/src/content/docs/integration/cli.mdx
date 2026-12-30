@@ -907,12 +907,26 @@ logchef destinations list --output json
 
 ### Dashboards
 
-`dashboards list` lists the dashboards you can see: those you created and those with a panel on one of your teams. Each row has the ID, name, panel count, tab count, panel kinds, whether you can edit it and when it changed. It reads no panels. Create and edit dashboards in the web UI. A sign-in made before the server offered `dashboards:read` must run `logchef auth` again.
+`dashboards list` lists the dashboards you can see: those you created and those with a panel on one of your teams. Each row has the ID, name, panel count, tab count, panel kinds, whether you can edit it and when it changed. It reads no panels. A sign-in made before the server offered `dashboards:read` must run `logchef auth` again.
 
 ```bash
 logchef dashboards list
 logchef dashboards list --output json
+logchef dashboards get 7 --output json
+logchef dashboards export 7 > dashboard.json
+# Edit dashboard.json, then save the whole document
+logchef dashboards update 7 --file dashboard.json
+# Copy it as a new dashboard
+jq 'del(.revision) | .name = "Copy"' dashboard.json | logchef dashboards create
+logchef dashboards delete 7 --yes
 ```
+
+Writes require an API token with `dashboards:write`. OAuth sign-in can only write alerts.
+Export prints an editable JSON object with `name`, `description`, `panels` and `revision`.
+The CLI sends both dashboard headers and refuses to export locked or unreadable panels.
+Update replaces the entire document. `--if-revision` overrides the file's revision.
+On a conflict (exit 6 with `--output-version 2`), export again and reapply your edits.
+Deletion also removes the dashboard's scheduled reports.
 
 ### Reports
 

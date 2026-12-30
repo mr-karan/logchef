@@ -948,6 +948,7 @@
     "route": "POST /api/v1/dashboards",
     "tier": "A",
     "effect": "write",
+    "cli": "dashboards create",
     "planned": true
   },
   {
@@ -955,18 +956,23 @@
     "tier": "A",
     "effect": "read",
     "mcp": "get_dashboard",
-    "planned": true
+    "cli": [
+      "dashboards get",
+      "dashboards export"
+    ]
   },
   {
     "route": "PUT /api/v1/dashboards/:dashboardID",
     "tier": "A",
     "effect": "write",
+    "cli": "dashboards update",
     "planned": true
   },
   {
     "route": "DELETE /api/v1/dashboards/:dashboardID",
     "tier": "A",
     "effect": "destructive",
+    "cli": "dashboards delete",
     "planned": true
   },
   {
