@@ -32,7 +32,10 @@ enum ConfigCommands {
     #[command(about = "Show configuration file path")]
     Path,
 
-    #[command(about = "Set a configuration value in current context")]
+    /// Set a configuration value in current context
+    ///
+    /// `header.<NAME>` adds a header to every request to the server. An empty
+    /// value removes it.
     Set { key: String, value: String },
 }
 
@@ -139,6 +142,10 @@ fn show_config() -> Result<()> {
     println!("Context: {}", ctx_name);
     println!("Server:  {}", ctx.server_url);
     println!("Timeout: {}s", ctx.timeout_secs);
+    if !ctx.headers.is_empty() {
+        let names: Vec<_> = ctx.headers.names().collect();
+        println!("Headers: {} (values hidden)", names.join(", "));
+    }
 
     match &ctx.auth {
         Some(ContextAuth::Pat { token, expires_at }) => {
@@ -218,6 +225,15 @@ fn apply_setting(config: &mut Config, key: &str, value: &str) -> Result<String> 
         .current_context_mut()
         .ok_or_else(|| anyhow::anyhow!("No current context. Run 'logchef auth' first."))?;
 
+    if let Some(name) = key.strip_prefix("header.") {
+        if !value.trim().is_empty() {
+            ctx.headers.set(name, value)?;
+            return Ok("(hidden)".to_string());
+        }
+        anyhow::ensure!(ctx.headers.remove(name), "Header '{name}' is not set");
+        return Ok("(removed)".to_string());
+    }
+
     match key {
         "timeout" | "timeout_secs" => {
             ctx.timeout_secs = value.parse().context("Invalid timeout value")?;
@@ -244,7 +260,7 @@ fn apply_setting(config: &mut Config, key: &str, value: &str) -> Result<String> 
             ctx.defaults.timezone = Some(tz.to_string());
         }
         _ => anyhow::bail!(
-            "Unknown key: '{}'. Valid keys: team, source, limit, since, timezone, timeout, banner, check-updates",
+            "Unknown key: '{}'. Valid keys: team, source, limit, since, timezone, timeout, header.<NAME>, banner, check-updates",
             key
         ),
     }

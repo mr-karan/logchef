@@ -3,7 +3,7 @@ use clap::Args;
 use logchef_core::Config;
 use logchef_core::api::Client;
 use logchef_core::auth::API_TOKENS_PAGE;
-use logchef_core::config::{Context as CtxConfig, ContextAuth, OAuthCredential};
+use logchef_core::config::{Context as CtxConfig, ContextAuth, ExtraHeaders, OAuthCredential};
 use logchef_core::timerange::{parse_timezone, resolve_timezone};
 use serde::Serialize;
 use std::io::IsTerminal;
@@ -372,7 +372,7 @@ pub(crate) async fn collect_checks(global: &GlobalArgs) -> Diagnosis {
     if let (Some(ContextAuth::OAuth(credential)), Some(resolved), true) =
         (&saved_auth, &resolved, oauth_saved && meta.is_ok())
     {
-        checks.push(scope_check(credential, &resolved.name).await);
+        checks.push(scope_check(credential, &resolved.ctx.headers, &resolved.name).await);
     }
 
     // ---- Defaults --------------------------------------------------------
@@ -396,8 +396,8 @@ pub(crate) async fn collect_checks(global: &GlobalArgs) -> Diagnosis {
 /// Compares the scopes of a saved sign-in with the read scopes the server
 /// offers. A sign-in made before the server added a scope lacks it, and only
 /// a new sign-in grants it.
-async fn scope_check(credential: &OAuthCredential, context: &str) -> Check {
-    match logchef_core::auth::missing_read_scopes(credential).await {
+async fn scope_check(credential: &OAuthCredential, headers: &ExtraHeaders, context: &str) -> Check {
+    match logchef_core::auth::missing_read_scopes(credential, headers).await {
         Ok(missing) if missing.is_empty() => {
             Check::ok("OAuth scopes", "every read scope the server offers")
         }
@@ -436,7 +436,11 @@ fn build_client(
 ) -> Result<Client> {
     match resolved {
         Some(resolved) if token_present => session::client_for(resolved, global, 15),
-        _ => Ok(Client::new(server_url, 15)?),
+        _ => Ok(Client::with_headers(
+            server_url,
+            15,
+            resolved.map_or_else(ExtraHeaders::default, |r| r.ctx.headers.clone()),
+        )?),
     }
 }
 

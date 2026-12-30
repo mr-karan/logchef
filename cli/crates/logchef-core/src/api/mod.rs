@@ -26,14 +26,16 @@ pub use shares::*;
 pub use sources::*;
 
 use crate::auth::{self, API_TOKENS_PAGE, SavedCredential};
+use crate::config::ExtraHeaders;
 use crate::error::{
     APPROVAL_REQUIRED, Error, INSUFFICIENT_SCOPE, OUTBOUND_APPROVAL_REQUIRED, Result,
     WRITE_GRANT_EXPIRED,
 };
 use reqwest::Client as HttpClient;
 use reqwest::header::{
-    AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, USER_AGENT, WWW_AUTHENTICATE,
+    AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION, USER_AGENT, WWW_AUTHENTICATE,
 };
+use reqwest::redirect;
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -53,9 +55,30 @@ where
 
 const USER_AGENT_VALUE: &str = concat!("logchef-cli/", env!("CARGO_PKG_VERSION"));
 
+/// Extra headers may hold a proxy secret, and reqwest repeats default headers
+/// after a redirect. Follow only redirects that stay on the same server.
+fn http_builder(extra: &ExtraHeaders) -> Result<reqwest::ClientBuilder> {
+    let builder = HttpClient::builder();
+    if extra.is_empty() {
+        return Ok(builder);
+    }
+    let same_server = redirect::Policy::custom(|attempt| {
+        let first = attempt.previous().first();
+        if first.is_some_and(|url| url.origin() == attempt.url().origin()) {
+            redirect::Policy::default().redirect(attempt)
+        } else {
+            attempt.stop()
+        }
+    });
+    Ok(builder
+        .default_headers(extra.to_map()?)
+        .redirect(same_server))
+}
+
 pub struct Client {
     http: HttpClient,
     base_url: String,
+    extra: ExtraHeaders,
     credential: Credential,
 }
 
@@ -87,10 +110,15 @@ impl Client {
     }
 
     pub fn new(server_url: &str, timeout_secs: u64) -> Result<Self> {
+        Self::with_headers(server_url, timeout_secs, ExtraHeaders::default())
+    }
+
+    /// A client that sends `extra` with every request to `server_url`.
+    pub fn with_headers(server_url: &str, timeout_secs: u64, extra: ExtraHeaders) -> Result<Self> {
         let base_url = server_url.trim_end_matches('/').to_string();
         let timeout = Duration::from_secs(timeout_secs);
 
-        let http = HttpClient::builder()
+        let http = http_builder(&extra)?
             .timeout(timeout)
             .build()
             .map_err(|e| Error::other(format!("Failed to create HTTP client: {}", e)))?;
@@ -98,6 +126,7 @@ impl Client {
         Ok(Self {
             http,
             base_url,
+            extra,
             credential: Credential::None,
         })
     }
@@ -154,6 +183,7 @@ impl Client {
             .headers(Self::headers(token.as_deref()))
             .send()
             .await?;
+        self.check_redirect(&response)?;
         let (Credential::OAuth(state), Some(used)) = (&self.credential, token) else {
             return Ok(response);
         };
@@ -177,6 +207,26 @@ impl Client {
             return Err(rejected(&state.saved.context));
         }
         Ok(response)
+    }
+
+    /// Only a client with extra headers sees a redirect to another server.
+    /// The usual cause is a proxy that sends an unknown client to its sign-in page.
+    fn check_redirect(&self, response: &Response) -> Result<()> {
+        if self.extra.is_empty() || !response.status().is_redirection() {
+            return Ok(());
+        }
+        let target = response
+            .headers()
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| response.url().join(v).ok())
+            .map_or("another server".to_owned(), |u| {
+                u.origin().ascii_serialization()
+            });
+        Err(Error::other(format!(
+            "{} redirected to {target}. The CLI does not send this context's extra headers to another server. Check that the proxy accepts them",
+            self.base_url
+        )))
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
@@ -309,7 +359,7 @@ impl Client {
         let message = match &self.credential {
             Credential::OAuth(state) => {
                 let saved = state.lock().await.saved.clone();
-                if let Some(reason) = sign_in_lacks(&saved, scope.as_deref()).await {
+                if let Some(reason) = sign_in_lacks(&saved, &self.extra, scope.as_deref()).await {
                     return Error::auth_required(&saved.context, reason);
                 }
                 if let Some(area) = scope.as_deref().and_then(auth::write_area_for_scope) {
@@ -536,7 +586,7 @@ impl Client {
         );
         debug!(url = %url, "GET tail SSE stream");
 
-        let http = HttpClient::builder()
+        let http = http_builder(&self.extra)?
             .connect_timeout(Duration::from_secs(30))
             .no_gzip()
             .build()
@@ -771,7 +821,11 @@ fn denied_scope(challenge: Option<&str>, message: &str) -> Option<Option<String>
 /// Why a saved sign-in was denied, when signing in again would grant the
 /// scope: the denied scope is a read scope the CLI requests, or the server
 /// did not name it and the sign-in lacks a read scope the server offers.
-async fn sign_in_lacks(saved: &SavedCredential, scope: Option<&str>) -> Option<String> {
+async fn sign_in_lacks(
+    saved: &SavedCredential,
+    extra: &ExtraHeaders,
+    scope: Option<&str>,
+) -> Option<String> {
     let lacks = format!(
         "The saved sign-in for context '{}' lacks a scope this command needs",
         saved.context
@@ -781,7 +835,7 @@ async fn sign_in_lacks(saved: &SavedCredential, scope: Option<&str>) -> Option<S
             .split_whitespace()
             .all(|s| auth::READ_SCOPES.contains(&s))
             .then(|| format!("{lacks}: it does not grant {scope}")),
-        None => match auth::missing_read_scopes(&saved.credential).await {
+        None => match auth::missing_read_scopes(&saved.credential, extra).await {
             Ok(missing) if missing.is_empty() => None,
             Ok(missing) => Some(format!("{lacks}: it does not grant {}", missing.join(", "))),
             Err(err) => {

@@ -5,8 +5,8 @@ use logchef_core::Config;
 use logchef_core::api::Client;
 use logchef_core::auth::{self, CallbackLimits, LoginOptions};
 use logchef_core::config::{
-    Context as CtxConfig, ContextAuth, ContextDefaults, context_lock_path, context_name_from_url,
-    lock_exclusive,
+    Context as CtxConfig, ContextAuth, ContextDefaults, ExtraHeaders, context_lock_path,
+    context_name_from_url, lock_exclusive,
 };
 
 use crate::cli::GlobalArgs;
@@ -39,6 +39,11 @@ pub struct AuthArgs {
     /// Every write box starts unchecked on the browser consent screen.
     #[arg(long = "allow-writes", value_name = "AREAS", value_delimiter = ',')]
     allow_writes: Vec<String>,
+
+    /// Send this header with every request to the server, for example for a
+    /// reverse proxy. Repeatable. Saved in the context.
+    #[arg(long = "header", value_name = "NAME: VALUE")]
+    headers: Vec<String>,
 }
 
 #[derive(Subcommand)]
@@ -51,6 +56,10 @@ enum AuthCmd {
 pub async fn run(args: AuthArgs, global: GlobalArgs) -> Result<()> {
     if !args.allow_writes.is_empty() && (args.command.is_some() || args.logout || args.status) {
         anyhow::bail!("--allow-writes applies only to signing in; drop it or the other option");
+    }
+
+    if !args.headers.is_empty() && (args.command.is_some() || args.logout || args.status) {
+        anyhow::bail!("--header applies only to signing in; drop it or the other option");
     }
 
     let config = Config::load().context("Failed to load config")?;
@@ -69,7 +78,7 @@ pub async fn run(args: AuthArgs, global: GlobalArgs) -> Result<()> {
 
     let open_browser = !args.no_browser && ui::interactive();
     let write_scopes = auth::resolve_write_areas(&args.allow_writes)?;
-    login(&config, global, open_browser, write_scopes).await
+    login(&config, global, open_browser, write_scopes, &args.headers).await
 }
 
 fn current(config: &Config, global: &GlobalArgs) -> Result<()> {
@@ -158,9 +167,10 @@ async fn logout(config: &Config, global: &GlobalArgs) -> Result<()> {
 
     let saved = Config::load_from(&config_path)?
         .get_context(&ctx_name)
-        .and_then(|ctx| ctx.auth.clone());
+        .cloned();
+    let (saved, headers) = saved.map_or((None, ExtraHeaders::default()), |c| (c.auth, c.headers));
     let revoked = match &saved {
-        Some(ContextAuth::OAuth(credential)) => auth::revoke(credential).await,
+        Some(ContextAuth::OAuth(credential)) => auth::revoke(credential, &headers).await,
         _ => Ok(()),
     };
 
@@ -252,13 +262,25 @@ async fn login(
     global: GlobalArgs,
     open_browser: bool,
     write_scopes: Vec<String>,
+    extra: &[String],
 ) -> Result<()> {
     let server_url = get_server_url(config, &global)?;
     let server_url = server_url.trim_end_matches('/').to_string();
 
+    let ctx_name = global
+        .context
+        .clone()
+        .or_else(|| {
+            config
+                .find_context_by_url(&server_url)
+                .map(|(n, _)| n.to_string())
+        })
+        .unwrap_or_else(|| context_name_from_url(&server_url));
+    let headers = login_headers(config.get_context(&ctx_name), &server_url, extra)?;
+
     eprintln!("Connecting to {}...", server_url);
 
-    let client = Client::new(&server_url, 30)?;
+    let client = Client::with_headers(&server_url, 30, headers.clone())?;
     let meta = client
         .get_meta()
         .await
@@ -290,34 +312,27 @@ async fn login(
             open_browser,
             limits: CallbackLimits::default(),
             write_scopes: write_scopes.clone(),
+            headers: headers.clone(),
         },
     )
     .await?;
-
-    let ctx_name = global
-        .context
-        .clone()
-        .or_else(|| {
-            config
-                .find_context_by_url(&server_url)
-                .map(|(n, _)| n.to_string())
-        })
-        .unwrap_or_else(|| context_name_from_url(&server_url));
 
     let config_path = Config::config_path()?;
     let lock_path = context_lock_path(&config_path, &ctx_name)?;
     let _lock = tokio::task::spawn_blocking(move || lock_exclusive(&lock_path)).await??;
     let saved_ctx = ctx_name.clone();
     Config::update(move |config| {
-        // A new sign-in replaces only the credential and URL. Defaults and the
+        // A new sign-in replaces the credential, URL and headers. Defaults and the
         // timeout of an existing context stay as they were.
         let ctx = match config.get_context(&saved_ctx) {
             Some(existing) => CtxConfig {
                 server_url: server_url.clone(),
+                headers,
                 auth: Some(ContextAuth::OAuth(credential)),
                 ..existing.clone()
             },
             None => CtxConfig {
+                headers,
                 auth: Some(ContextAuth::OAuth(credential)),
                 defaults: ContextDefaults {
                     timezone: iana_time_zone::get_timezone().ok(),
@@ -373,6 +388,25 @@ async fn login(
     }
 
     Ok(())
+}
+
+/// The saved headers of the context, then the `--header` flags. Saved headers
+/// may hold a proxy secret, so they do not follow a context to another server.
+fn login_headers(
+    saved: Option<&CtxConfig>,
+    server_url: &str,
+    extra: &[String],
+) -> Result<ExtraHeaders> {
+    let mut headers = saved
+        .filter(|ctx| ctx.server_url.trim_end_matches('/') == server_url)
+        .map_or_else(ExtraHeaders::default, |ctx| ctx.headers.clone());
+    for header in extra {
+        let (name, value) = header
+            .split_once(':')
+            .ok_or_else(|| anyhow::anyhow!("--header needs the form 'Name: value'"))?;
+        headers.set(name, value)?;
+    }
+    Ok(headers)
 }
 
 fn print_oauth_write_status(auth: &logchef_core::api::MeAuth) {

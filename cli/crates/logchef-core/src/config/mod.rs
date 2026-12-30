@@ -1,5 +1,7 @@
+mod headers;
 mod schema;
 
+pub use headers::ExtraHeaders;
 pub use schema::*;
 
 use crate::error::{Error, Result};

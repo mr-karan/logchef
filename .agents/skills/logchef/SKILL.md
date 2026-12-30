@@ -103,7 +103,7 @@ source resolve, and prints a fix hint for each problem.
 | `logchef reports update ID -f report.json` | Replace the whole definition, including recipients. Check the recipients before saving. |
 | `logchef reports pause ID`, `logchef reports resume ID`, `logchef reports claim ID` | Stop or restart scheduled delivery, or take ownership. Writes need `reports:write`. |
 | `logchef doctor` | Diagnose config, auth, active/expired OAuth write access, the read scopes a sign-in lacks, server reachability, CLI and server versions, and default team/source — each problem with a `→` fix hint. `--json` for scripts. A 403 that names a missing scope on a `logchef auth` sign-in means the sign-in predates that scope: run `logchef auth` again (or `logchef auth --allow-writes alerts` when a temporary write grant has expired). |
-| `logchef config …` | Contexts + defaults (team, source, limit, since, timezone, timeout). |
+| `logchef config …` | Contexts + defaults (team, source, limit, since, timezone, timeout) and extra headers for a reverse proxy (`config set header.<NAME> <VALUE>`). |
 | `logchef skills get core [--full]` | Print this skill, version-matched to the binary. |
 | `logchef skills install [core\|setup]` | Install or refresh the bundled skills in `~/.claude/skills` and `~/.agents/skills`. `--agent claude\|agents`, `--project` for the current directory, `--dir <path>`, `--dry-run` to preview. Leaves folders it did not create alone unless `--force`. Rerun after upgrading the CLI. |
 | `logchef completions <bash\|zsh\|fish>` | Shell completions. |
