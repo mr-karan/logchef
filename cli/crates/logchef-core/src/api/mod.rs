@@ -1,8 +1,10 @@
+mod advisor;
 mod alerts;
 mod collections;
 mod dashboards;
 mod destinations;
 mod models;
+mod provisioning;
 mod reports;
 mod saved_queries;
 mod sensitive;

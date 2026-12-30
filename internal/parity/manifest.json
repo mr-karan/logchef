@@ -357,19 +357,19 @@
     "route": "PUT /api/v1/admin/sources/:sourceID/advisor/schedule",
     "tier": "B",
     "effect": "write",
-    "planned": true
+    "cli": "advisor schedule"
   },
   {
     "route": "PUT /api/v1/admin/sources/:sourceID/advisor/findings/:findingID/dismissal",
     "tier": "B",
     "effect": "write",
-    "planned": true
+    "cli": "advisor dismiss"
   },
   {
     "route": "DELETE /api/v1/admin/sources/:sourceID/advisor/findings/:findingID/dismissal",
     "tier": "B",
     "effect": "write",
-    "planned": true
+    "cli": "advisor restore"
   },
   {
     "route": "GET /api/v1/admin/query-stats",
@@ -393,7 +393,7 @@
     "route": "GET /api/v1/admin/provisioning/export",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "provisioning export"
   },
   {
     "route": "GET /api/v1/admin/settings",

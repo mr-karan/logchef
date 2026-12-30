@@ -18,6 +18,7 @@ pub mod history;
 pub mod investigate;
 pub mod open;
 pub(crate) mod prompt;
+pub mod provisioning;
 pub mod query;
 pub mod reports;
 pub mod saved_queries;

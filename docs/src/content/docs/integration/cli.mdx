@@ -595,6 +595,18 @@ When replacing it, keep the username, authentication mode and header names
 to retain stored credentials. Leave redacted values blank. A new endpoint
 can require fresh credentials.
 
+### Schedule schema advice and export provisioning
+
+Global admins need `sources:write` to manage schema advice and `settings:read`
+to export provisioning JSON. The export replaces credentials with references.
+
+```bash
+logchef advisor schedule 3 --enabled true
+logchef advisor dismiss 3 FINDING_ID --reason 'Already planned'
+logchef advisor restore 3 FINDING_ID --yes
+logchef provisioning export --output json > provisioning.json
+```
+
 ### Fields
 
 The `fields` command is for field discovery. With no argument it lists the source's fields and types; pass a field name to list its observed values (with counts) over a lookback window.
