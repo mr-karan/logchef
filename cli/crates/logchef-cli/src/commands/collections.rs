@@ -1,9 +1,11 @@
+mod library;
+
 use anyhow::{Context, Result};
 use chrono::{Duration, TimeZone, Utc};
 use clap::Args;
 use logchef_core::Config;
 use logchef_core::api::{
-    AggregationInfo, Client, Collection, CollectionQueryContent, Column, QueryRequest, QueryStats,
+    AggregationInfo, Client, Column, QueryRequest, QueryStats, SavedQuery, SavedQueryContent,
     SqlQueryRequest,
 };
 use logchef_core::cache::{
@@ -22,17 +24,21 @@ use crate::session;
 use crate::ui;
 
 #[derive(Args)]
-#[command(after_help = "EXAMPLES:
-  # List saved collections for a source
-  logchef collections -t platform -S app-logs
+#[command(
+    after_help = "Writes require an API token with collections:write. OAuth sign-in can only write alerts.
 
-  # Run a collection by name over the last hour
-  logchef collections 'Error Dashboard' --since 1h
+  logchef collections list
+  logchef collections items 7
+  logchef collections items add 7 -f pin.json
+  logchef collections members update 7 42 -f role.json
 
-  # Run one with a variable override, as JSON
-  logchef collections 'By Service' --var service=api --output json")]
+Without a subcommand this still lists or runs saved queries. Use -- before a saved query named like a subcommand."
+)]
 pub struct CollectionsArgs {
-    /// Collection name or numeric ID to run (optional - lists collections if not provided)
+    #[command(subcommand)]
+    command: Option<library::Command>,
+
+    /// Legacy saved query name or ID
     #[arg(value_name = "NAME")]
     query: Option<String>,
 
@@ -59,7 +65,7 @@ pub struct CollectionsArgs {
     limit: Option<u32>,
 
     /// Output format
-    #[arg(long, default_value = "text")]
+    #[arg(long, global = true, default_value = "text")]
     output: OutputFormat,
 
     /// Disable syntax highlighting
@@ -113,6 +119,19 @@ struct JsonOutput<'a> {
 }
 
 pub async fn run(args: CollectionsArgs, global: GlobalArgs) -> Result<()> {
+    if let Some(command) = args.command {
+        let output = match args.output {
+            OutputFormat::Text => super::documents::Output::Text,
+            OutputFormat::Json => super::documents::Output::Json,
+            _ => {
+                return Err(logchef_core::Error::invalid_input(
+                    "Collection commands accept --output text or json",
+                )
+                .into());
+            }
+        };
+        return library::run(command, output, global).await;
+    }
     if !global.quiet {
         eprintln!(
             "Deprecated: `logchef collections` lists and runs saved queries; use `logchef saved-queries` instead."
@@ -176,7 +195,7 @@ pub async fn run(args: CollectionsArgs, global: GlobalArgs) -> Result<()> {
 
     // Fetch collections
     let collections = client
-        .list_collections(team_id, source_id)
+        .list_saved_queries(Some(source_id))
         .await
         .context("Failed to list collections")?;
 
@@ -214,13 +233,13 @@ pub async fn run(args: CollectionsArgs, global: GlobalArgs) -> Result<()> {
 }
 
 fn select_collection<'a>(
-    collections: &'a [Collection],
+    collections: &'a [SavedQuery],
     input: &str,
     mode: IdentifierMode,
     output_version: OutputVersion,
-) -> Result<&'a Collection> {
+) -> Result<&'a SavedQuery> {
     let by_name = |name: &str| {
-        let matches: Vec<&Collection> = collections
+        let matches: Vec<&SavedQuery> = collections
             .iter()
             .filter(|c| c.name.eq_ignore_ascii_case(name))
             .collect();
@@ -259,7 +278,7 @@ fn select_collection<'a>(
 }
 
 fn list_collections(
-    collections: &[Collection],
+    collections: &[SavedQuery],
     args: &CollectionsArgs,
     output_version: OutputVersion,
 ) -> Result<()> {
@@ -311,7 +330,7 @@ fn list_collections(
     Ok(())
 }
 
-fn collection_query_label(collection: &Collection) -> &str {
+fn collection_query_label(collection: &SavedQuery) -> &str {
     match collection.query_language.as_str() {
         "logchefql" => "logchefql",
         "logsql" => "logsql",
@@ -326,13 +345,13 @@ async fn run_collection(
     client: &Client,
     team_id: i64,
     source_id: i64,
-    collection: &Collection,
+    collection: &SavedQuery,
     args: &CollectionsArgs,
     ctx: &logchef_core::config::Context,
     quiet: bool,
 ) -> Result<()> {
     // Parse the query content
-    let content: CollectionQueryContent =
+    let content: SavedQueryContent =
         serde_json::from_str(&collection.query_content).context("Failed to parse query content")?;
 
     let variables = content.query_variables(&args.variables)?;
@@ -573,7 +592,7 @@ fn parse_highlight_args(args: &[String]) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-fn prompt_collection_interactive(collections: &[Collection]) -> Result<Collection> {
+fn prompt_collection_interactive(collections: &[SavedQuery]) -> Result<SavedQuery> {
     if collections.is_empty() {
         anyhow::bail!("No collections available for this source");
     }

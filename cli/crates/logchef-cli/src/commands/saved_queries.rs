@@ -3,7 +3,7 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use clap::Args;
 use logchef_core::Config;
 use logchef_core::api::{
-    AggregationInfo, Client, Collection, CollectionQueryContent, Column, QueryRequest, QueryStats,
+    AggregationInfo, Client, Column, QueryRequest, QueryStats, SavedQuery, SavedQueryContent,
     SqlQueryRequest,
 };
 use logchef_core::cache::{
@@ -175,7 +175,7 @@ async fn query_id(client: &Client, query: Target) -> Result<i64> {
         .await
 }
 
-fn summary(query: Collection) {
+fn summary(query: SavedQuery) {
     println!(
         "Saved query {}: {} (source {}, {})",
         query.id, query.name, query.source_id, query.query_language
@@ -319,7 +319,7 @@ pub async fn run(args: SavedQueriesArgs, global: GlobalArgs) -> Result<()> {
 }
 
 fn list_saved_queries(
-    queries: &[Collection],
+    queries: &[SavedQuery],
     args: &SavedQueriesArgs,
     output_version: OutputVersion,
 ) -> Result<()> {
@@ -381,12 +381,12 @@ async fn run_saved_query(
     client: &Client,
     team_id: i64,
     source_id: i64,
-    query: &Collection,
+    query: &SavedQuery,
     args: &SavedQueriesArgs,
     ctx: &logchef_core::config::Context,
     quiet: bool,
 ) -> Result<()> {
-    let content: CollectionQueryContent =
+    let content: SavedQueryContent =
         serde_json::from_str(&query.query_content).context("Failed to parse query content")?;
 
     let variables = content.query_variables(&args.variables)?;
@@ -475,7 +475,7 @@ async fn run_saved_query(
 
 fn print_query_response(
     config: &Config,
-    _query: &Collection,
+    _query: &SavedQuery,
     args: &SavedQueriesArgs,
     response: &logchef_core::api::QueryResponse,
     quiet: bool,
@@ -798,7 +798,7 @@ fn parse_query_param_i64(url: &Url, key: &str) -> Option<i64> {
 
 /// RFC3339 instants and the effective timezone for a saved query.
 fn saved_query_time_range(
-    content: &CollectionQueryContent,
+    content: &SavedQueryContent,
     configured_tz: Option<&str>,
 ) -> Result<ResolvedTimeRange> {
     let (start, end) = parse_time_range(content, configured_tz)?;
@@ -809,7 +809,7 @@ fn saved_query_time_range(
 }
 
 fn parse_time_range(
-    content: &CollectionQueryContent,
+    content: &SavedQueryContent,
     configured_tz: Option<&str>,
 ) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
     if let Some(tr) = &content.time_range {
@@ -890,7 +890,7 @@ mod tests {
     fn saved_query_window_preserves_instants_with_the_effective_zone() {
         let start = Utc.with_ymd_and_hms(2026, 7, 14, 3, 30, 0).unwrap();
         let end = Utc.with_ymd_and_hms(2026, 7, 14, 4, 0, 0).unwrap();
-        let content: CollectionQueryContent = serde_json::from_value(serde_json::json!({
+        let content: SavedQueryContent = serde_json::from_value(serde_json::json!({
             "timeRange": { "absolute": {
                 "start": start.timestamp_millis(),
                 "end": end.timestamp_millis(),
@@ -906,7 +906,7 @@ mod tests {
 
     #[test]
     fn saved_query_relative_window_spans_the_requested_duration() {
-        let content: CollectionQueryContent = serde_json::from_value(serde_json::json!({
+        let content: SavedQueryContent = serde_json::from_value(serde_json::json!({
             "timeRange": { "relative": "1h" }
         }))
         .unwrap();

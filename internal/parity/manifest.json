@@ -698,97 +698,105 @@
     "tier": "A",
     "effect": "write",
     "mcp": "list_collections",
-    "planned": true,
-    "note": "auto-creates personal collection on first call"
+    "note": "auto-creates personal collection on first call",
+    "cli": "collections list"
   },
   {
     "route": "GET /api/v1/collections/:collectionID",
     "tier": "A",
     "effect": "read",
+    "cli": "collections get",
     "planned": true
   },
   {
     "route": "GET /api/v1/collections/:collectionID/members",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "collections members"
   },
   {
     "route": "GET /api/v1/collections/:collectionID/teams",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "collections teams"
   },
   {
     "route": "GET /api/v1/collections/:collectionID/items",
     "tier": "A",
     "effect": "read",
+    "cli": "collections items",
     "planned": true
   },
   {
     "route": "POST /api/v1/collections",
     "tier": "A",
     "effect": "write",
+    "cli": "collections create",
     "planned": true
   },
   {
     "route": "PUT /api/v1/collections/:collectionID",
     "tier": "A",
     "effect": "write",
+    "cli": "collections update",
     "planned": true
   },
   {
     "route": "DELETE /api/v1/collections/:collectionID",
     "tier": "A",
     "effect": "destructive",
+    "cli": "collections delete",
     "planned": true
   },
   {
     "route": "POST /api/v1/collections/:collectionID/members",
     "tier": "B",
     "effect": "access",
-    "planned": true
+    "cli": "collections members add"
   },
   {
     "route": "PUT /api/v1/collections/:collectionID/members/:userID",
     "tier": "B",
     "effect": "access",
-    "planned": true
+    "cli": "collections members update"
   },
   {
     "route": "DELETE /api/v1/collections/:collectionID/members/:userID",
     "tier": "B",
     "effect": "access",
-    "planned": true
+    "cli": "collections members remove"
   },
   {
     "route": "POST /api/v1/collections/:collectionID/teams",
     "tier": "B",
     "effect": "access",
-    "planned": true
+    "cli": "collections teams add"
   },
   {
     "route": "DELETE /api/v1/collections/:collectionID/teams/:teamID",
     "tier": "B",
     "effect": "access",
-    "planned": true
+    "cli": "collections teams remove"
   },
   {
     "route": "POST /api/v1/collections/:collectionID/items",
     "tier": "A",
     "effect": "access",
+    "cli": "collections items add",
     "planned": true
   },
   {
     "route": "PUT /api/v1/collections/:collectionID/items/:queryID",
     "tier": "A",
     "effect": "access",
+    "cli": "collections items update",
     "planned": true
   },
   {
     "route": "DELETE /api/v1/collections/:collectionID/items/:queryID",
     "tier": "A",
     "effect": "write",
+    "cli": "collections items remove",
     "planned": true
   },
   {

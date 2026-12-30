@@ -73,11 +73,10 @@ What each credential can do:
 |---|---|---|---|
 | `logchef auth` sign-in or MCP | Yes | No (read-only) | No |
 | `logchef auth --allow-writes alerts` | Yes | Inside-only alert rules (temporary, 24h default) | No |
-| API token with write scopes | Yes | Yes, via the CLI (alert rules, silences) or the REST API | With `reports:read` and `reports:write` |
+| API token with write scopes | Yes | Yes, via the CLI or the REST API | With `reports:read` and `reports:write` |
 
 A 403 that names a scope on a `logchef auth` sign-in means the sign-in predates
-that scope: run `logchef auth` again. MCP never creates items; the CLI creates
-alert rules and silences. To
+that scope: run `logchef auth` again. MCP never creates items. To
 create items in the Apply phase, the user exports a short-lived personal API
 token as `LOGCHEF_AUTH_TOKEN` (the CLI uses it too), made under the user
 menu > **Profile** > **API tokens** (`/settings/profile`) > **Create Token**,
@@ -94,12 +93,9 @@ Add `destinations:write` only to create a destination, and `reports:read
 reports:write` only for scheduled reports. Without a token, finish discovery,
 and in Apply give exact web UI steps instead of API calls.
 
-REST calls go to `$LOGCHEF_SERVER_URL/api/v1` and wrap results in `data`:
-
-```bash
-curl -sS --fail-with-body -H "Authorization: Bearer $LOGCHEF_AUTH_TOKEN" \
-  "$LOGCHEF_SERVER_URL/api/v1/collections"
-```
+Use JSON files or stdin for CLI writes. Read the created ID from `.data.id`
+with `--output-version 2 --output json`. For destinations and reports,
+REST calls go to `$LOGCHEF_SERVER_URL/api/v1` and wrap results in `data`.
 
 ## Discovery 1: the production team and source
 
@@ -165,8 +161,8 @@ curl -sS --fail-with-body -H "Authorization: Bearer $LOGCHEF_AUTH_TOKEN" \
    - Saved queries: `logchef saved-queries` (MCP `list_saved_queries`).
    - Saved views: `logchef views list -t <team> -S <source>`
      (MCP `list_saved_views`).
-   - Library collections: MCP `list_collections`, or `GET /collections`. The
-     CLI's `logchef collections` lists saved queries, not collections.
+   - Library collections: `logchef collections list` (MCP `list_collections`).
+     Check existing links with `logchef collections items <id>`.
    - Silences: `logchef silences list -S <source>` (MCP `list_alert_silences`).
    - Destinations: `logchef destinations list` (MCP `list_destinations`).
    - Dashboards: `logchef dashboards list` and
@@ -507,10 +503,12 @@ chat or the shell history.
    (`logchefql` with `builder`, or a native language with `native`), and
    `query_content`, a JSON string, not an object:
    `"{\"version\":2,\"sourceId\":<source>,\"timeRange\":{\"relative\":\"24h\"},\"limit\":1000,\"content\":\"<query>\",\"variables\":[]}"`.
-3. **Collection**: `POST /collections` (`name`, `description`), then
-   `POST /collections/<id>/items` (`saved_query_id`, `kind` `managed` so
-   collection editors may edit it, or `pin`), then `POST /collections/<id>/teams`
-   (`team_id`) when shared.
+3. **Collection**: `logchef collections create -f "$TMP/collection.json" --output json`
+   with `name` and `description`. For each query, run
+   `logchef collections items add <id> -f "$TMP/item.json"` with `saved_query_id`
+   and `kind` set to `pin`. Choose `managed` only if the user approved granting
+   collection editors access to edit that query. To share with a team, run
+   `logchef collections teams add <id> -f "$TMP/team.json"` with `team_id`.
 4. **Views**: `logchef views create -t <team> -S <source> -f "$TMP/view.json" --output json` with `name`,
    `description`, `scope` and `definition`:
    `{"version": 1, "columns": [{"name": "..."}], "sort": [{"column": "<timestamp column>", "desc": true}], "display_mode": "table", "filter": "<logchefql>", "time_range": "1h"}`.

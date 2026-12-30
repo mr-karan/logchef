@@ -553,7 +553,7 @@ pub struct QueryStats {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Collection {
+pub struct SavedQuery {
     pub id: i64,
     pub source_id: i64,
     #[serde(default)]
@@ -606,12 +606,12 @@ pub struct SavedView {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResolvedSavedQuery {
     #[serde(flatten)]
-    pub query: Collection,
+    pub query: SavedQuery,
     pub resolved_team_id: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct CollectionQueryContent {
+pub struct SavedQueryContent {
     #[serde(default)]
     pub version: Option<i32>,
     #[serde(default, rename = "sourceId")]
@@ -683,7 +683,7 @@ pub struct TemplateVariable {
     pub origin: &'static str,
 }
 
-impl CollectionQueryContent {
+impl SavedQueryContent {
     pub fn query_variables(
         &self,
         overrides: &[String],
@@ -813,7 +813,7 @@ mod template_request_tests {
 
     #[test]
     fn explicit_empty_override_on_multiselect_sends_empty_list() {
-        let content: CollectionQueryContent = serde_json::from_value(json!({
+        let content: SavedQueryContent = serde_json::from_value(json!({
             "content": "svc IN ({{x}})",
             "variables": [{"name":"x", "inputType":"multiselect", "options":["a","b"], "defaultValue":["a"]}]
         }))
@@ -841,7 +841,7 @@ mod template_request_tests {
                 (Some("multiselect"), json!([])),
                 (Some("multiselect"), json!(["a", "b"])),
             ] {
-                let content: CollectionQueryContent = serde_json::from_value(json!({
+                let content: SavedQueryContent = serde_json::from_value(json!({
                     "content": expression,
                     "variables": [{"name":"x", "inputType":input, "options":options}]
                 }))
@@ -860,7 +860,7 @@ mod template_request_tests {
 
     #[test]
     fn variables_without_defaults_have_unset_origin() {
-        let content: CollectionQueryContent = serde_json::from_value(json!({
+        let content: SavedQueryContent = serde_json::from_value(json!({
             "variables":[{"name":"x"}]
         }))
         .unwrap();
@@ -871,7 +871,7 @@ mod template_request_tests {
 
     #[test]
     fn overrides_on_queries_without_variables_explain_the_problem() {
-        let empty: CollectionQueryContent = serde_json::from_value(json!({})).unwrap();
+        let empty: SavedQueryContent = serde_json::from_value(json!({})).unwrap();
         assert!(
             empty
                 .query_variables(&["x=a".into()])
@@ -884,7 +884,7 @@ mod template_request_tests {
     #[test]
     fn empty_saved_values_use_defaults_but_explicit_empty_clears() {
         for empty in [json!(""), json!(null), json!([])] {
-            let content: CollectionQueryContent = serde_json::from_value(json!({
+            let content: SavedQueryContent = serde_json::from_value(json!({
                 "content": "SELECT {{required}} [[WHERE env = {{env}}]]",
                 "variables": [
                     {"name":"required","type":"number","defaultValue":42},
@@ -904,7 +904,7 @@ mod template_request_tests {
 
     #[test]
     fn saved_values_and_multiselect_overrides_retain_their_shape() {
-        let content: CollectionQueryContent = serde_json::from_value(json!({
+        let content: SavedQueryContent = serde_json::from_value(json!({
             "content":"env IN ( {{env}} )",
             "variables":[{"name":"env","inputType":"multiselect","value":"saved","defaultValue":"default"}]
         }))
@@ -934,7 +934,7 @@ mod template_request_tests {
     fn saved_variables_reach_both_request_dialects_without_rendering() {
         let query =
             "SELECT {{text}}, {{number}}, {{date}}, {{day}} [[WHERE service = {{optional}}]]";
-        let content: CollectionQueryContent = serde_json::from_value(json!({
+        let content: SavedQueryContent = serde_json::from_value(json!({
             "content": query,
             "variables": [
                 {"name": "text", "type": "text", "value": "O'Reilly"},
@@ -982,7 +982,7 @@ mod template_request_tests {
 
     #[test]
     fn overrides_keep_saved_types_and_split_only_the_first_equals() {
-        let content: CollectionQueryContent = serde_json::from_value(json!({"variables": [
+        let content: SavedQueryContent = serde_json::from_value(json!({"variables": [
             {"name": "d", "type": "day", "value": "2026-11-12"},
             {"name": "n", "type": "number", "value": 1},
             {"name": "t", "value": "old"}

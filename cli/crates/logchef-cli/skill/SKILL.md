@@ -75,7 +75,11 @@ source resolve, and prints a fix hint for each problem.
 | `logchef history` | Your recent query history (`--limit`, default 50, max 200; `--output text\|json\|jsonl\|table`). |
 | `logchef tail '<logchefql>'` | Live follow — native server streaming (SSE), works for both backends; `--poll` for the polling fallback. |
 | `logchef find '<pattern>'` | Which sources contain a service / host / message pattern (ClickHouse **and** VictoriaLogs). Searches 3 sources at once (`--concurrency`), skips one that takes longer than `--timeout` (30 s) and names every skipped source on stderr; matches always print. Narrow with `-t` on a server with many sources. |
-| `logchef collections` / `logchef saved-queries` | List/run saved queries (by name, id, or explorer URL; `--var k=v`; `--id` / `--name` to disambiguate numeric names). Legacy `logchef collections` is deprecated and prints a stderr notice pointing to `logchef saved-queries`. |
+| `logchef saved-queries` | List or run saved queries by name, id or Explorer URL. Use `--var k=v` for variables. The legacy `logchef collections <query>` form prints a deprecation notice. |
+| `logchef collections list\|get\|create\|update\|delete` | Manage personal and shared collections by ID or exact name. Writes require an API token with `collections:write`. Create and update from JSON with `name` and `description`. |
+| `logchef collections items ID` | List links. Use `logchef collections items add ID` with `{"saved_query_id":7,"kind":"pin"}`. Use `logchef collections items update ID 7` with `{"kind":"managed"}` only after approval to grant edit rights. Use `logchef collections items remove ID 7 --yes` to unlink. |
+| `logchef collections members ID` | List people. Use `logchef collections members add ID` with `user_id` and `role`, `logchef collections members update ID USER_ID` with `role`, or `logchef collections members remove ID USER_ID --yes`. |
+| `logchef collections teams ID` | List shares. Use `logchef collections teams add ID` with `team_id`, or `logchef collections teams remove ID TEAM_ID --yes`. |
 | `logchef open [query]` | Open a query in the web explorer — carries the query (`--sql` for native), `--since` or `--from/--to`, `--limit`, and `--view <id\|name>` for a saved view; `--print` just prints the URL. |
 | `logchef saved-queries get\|create\|update\|delete` | Inspect by ID or exact name without running. Writes require an API token with `saved_queries:write`. Create with `-f query.json` or stdin. Encode `query_content` as a JSON string. Update accepts a partial object. Delete with `--yes` only after confirmation. |
 | `logchef views list` / `get <id>` | Saved Explorer views of a source (personal, team, source): id, name, scope, default mark, and the parts each sets (columns, sort, display mode, filter, time range). `--output json` for raw data. |
@@ -265,7 +269,7 @@ or silence file are refused.
 
 `logchef open` (or `open --print` for just the URL) hands off to the browser
 explorer. Prefer the UI for: interactive time-series/histogram charts, clicking
-through fields to build a filter, sharing a link, or saving a Collection. The
+through fields to build a filter, or exploring panels. The
 CLI wins for scripting, piping to `jq`/`grep`, tailing, and fast iteration.
 
 ## Output and piping (for agents)
@@ -298,10 +302,10 @@ backward-compatible for existing scripts; output version 2 adds:
   to stderr.
 - **Paged list envelope** (`--output json` on paged commands like `audit list`):
   `{"items": [...], "next_cursor": "..." | null}`.
-- **Uniform write envelope** (`--output json` on `alerts` and `silences` writes):
+- **Uniform write envelope** (`--output json` on writes):
   `{"action": "created"|"updated"|"unchanged"|"deleted", "dry_run": false, "data": ..., "changes": ..., "preview": ...}`.
-  `data` is always the resource object (with `group_by_changed` on alert dry
-  runs); `changes` diffs modified fields on updates and update dry runs;
+  `data` holds the server result. `changes` shows modified fields on updates.
+  Version 2 JSON updates also need read access to compare the previous values.
   `preview` carries dry-run test evaluation results when run.
 - **Identifier disambiguation**: pass the boolean flag `--id` or `--name`
   alongside the positional argument on identifier lookups (`alerts`,
