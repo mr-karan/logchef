@@ -248,7 +248,7 @@ func TestEvaluationKicksDrainAndPrunesClosedHistory(t *testing.T) {
 	if err := db.UpdateAlert(ctx, alert); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.ManualResolve(ctx, alert.ID, nil, "checked", nil); err != nil {
+	if err := m.ManualResolve(ctx, alert.ID, nil, "checked", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if kicker.calls != 1 {

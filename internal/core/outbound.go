@@ -7,29 +7,111 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/reports"
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
-// ErrOutboundApprovalRequired is returned when an OAuth grant tries to attach
-// an outside notification destination or edit a rule already attached to one.
-var ErrOutboundApprovalRequired = errors.New("outbound notification destination requires human approval")
+var ErrOutboundApprovalRequired = errors.New("this change affects delivery outside Logchef and requires human approval. Use the web UI or an API token")
 
-// IsOutsideDestination reports whether a notification destination reaches
-// outside Logchef (RFC 0012 S3, P3). Defined in one place so P8 can extend it
-// for scheduled reports and per-action approvals.
-//
-// Definition:
-//   - Any non-email destination (webhook, slack, pagerduty, alertmanager, or
-//     any unknown type — fail closed) is outside, regardless of scope
-//     (private, team, or global).
-//   - An email destination is inside only when it has at least one recipient
-//     and every recipient resolves to an active human Logchef user:
-//   - every ID in Config.UserIDs is an existing active human user with an email;
-//   - every raw address in Config.Addresses matches (case-insensitively) an
-//     active human Logchef user's email.
-//     Any other email destination is outside.
+// Exposure identifies the targets a reviewer must approve. Recipient addresses
+// and dependent report IDs stay out of the error returned to the editor.
+type Exposure struct {
+	DestinationIDs []models.DestinationID
+	ReportEmails   map[models.ReportID][]string
+}
+
+type outboundTarget interface {
+	*models.Alert | *models.SavedQuery | *models.Dashboard | models.ReportID | *SavedReport
+}
+
+// OutboundExposure follows alert destinations, a report's stored or proposed
+// recipients, or all reports that use a query or dashboard, even paused ones.
+func OutboundExposure[T outboundTarget](ctx context.Context, db store.StoreOps, target T) (Exposure, error) {
+	var out Exposure
+	var recipients []models.ReportRecipient
+	var reportID models.ReportID
+	var err error
+	switch t := any(target).(type) {
+	case *models.Alert:
+		for _, id := range t.DestinationIDs {
+			d, err := db.GetNotificationDestination(ctx, id)
+			if err != nil && !models.IsNotFound(err) {
+				return Exposure{}, fmt.Errorf("checking destination %d: %w", id, err)
+			}
+			outside, err := IsOutsideDestination(ctx, db, d)
+			if err != nil {
+				return Exposure{}, err
+			}
+			if outside {
+				out.DestinationIDs = append(out.DestinationIDs, id)
+			}
+		}
+		return out, nil
+	case *models.SavedQuery:
+		recipients, err = db.ListDependentReportEmails(ctx, &t.ID, nil)
+	case *models.Dashboard:
+		recipients, err = db.ListDependentReportEmails(ctx, nil, &t.ID)
+	case models.ReportID:
+		recipients, err = db.ListReportRecipients(ctx, t)
+	case *SavedReport:
+		reportID = t.Report.ID
+		recipients = t.Recipients
+	}
+	if err != nil {
+		return Exposure{}, err
+	}
+	// Team and user rows can only deliver to Logchef users. Raw addresses
+	// may now belong to a user who joined after the report was saved.
+	var users map[string]*models.User
+	for _, r := range recipients {
+		if r.Kind != models.ReportRecipientEmail {
+			continue
+		}
+		if users == nil {
+			all, err := db.ListUsers(ctx)
+			if err != nil {
+				return Exposure{}, err
+			}
+			users = reports.UsersByAddress(slices.Values(all))
+		}
+		if internalAddress(users, r.Email) {
+			continue
+		}
+		id := r.ReportID
+		if reportID != 0 {
+			id = reportID
+		}
+		if out.ReportEmails == nil {
+			out.ReportEmails = make(map[models.ReportID][]string)
+		}
+		out.ReportEmails[id] = append(out.ReportEmails[id], r.Email)
+	}
+	return out, nil
+}
+
+func checkOutbound[T outboundTarget](ctx context.Context, db store.StoreOps, p access.Principal, target T) error {
+	if p.Method != access.AuthOAuth {
+		return nil
+	}
+	out, err := OutboundExposure(ctx, db, target)
+	if err != nil {
+		return err
+	}
+	if len(out.DestinationIDs) != 0 || len(out.ReportEmails) != 0 {
+		return ErrOutboundApprovalRequired
+	}
+	return nil
+}
+
+func internalAddress(users map[string]*models.User, address string) bool {
+	u := users[strings.ToLower(strings.TrimSpace(address))]
+	return u != nil && reports.CanReceive(u) == ""
+}
+
+// IsOutsideDestination treats missing, unknown and empty destinations as
+// outside. Only email to active human users is internal.
 func IsOutsideDestination(ctx context.Context, db store.StoreOps, d *models.NotificationDestination) (bool, error) {
 	if d == nil {
 		return true, nil
@@ -59,34 +141,10 @@ func IsOutsideDestination(ctx context.Context, db store.StoreOps, d *models.Noti
 		}
 		byAddress := reports.UsersByAddress(slices.Values(users))
 		for _, addr := range d.Config.Addresses {
-			u := byAddress[strings.ToLower(strings.TrimSpace(addr))]
-			if u == nil || reports.CanReceive(u) != "" {
+			if !internalAddress(byAddress, addr) {
 				return true, nil
 			}
 		}
 	}
 	return false, nil
-}
-
-// CheckAlertDestinationsOutbound returns ErrOutboundApprovalRequired when any
-// destination in ids is an outside destination.
-func CheckAlertDestinationsOutbound(ctx context.Context, db store.StoreOps, ids []models.DestinationID) error {
-	for _, id := range ids {
-		d, err := db.GetNotificationDestination(ctx, id)
-		if models.IsNotFound(err) {
-			// Fail closed if a referenced destination disappeared mid-flight.
-			return fmt.Errorf("%w: destination %d cannot be verified as internal", ErrOutboundApprovalRequired, id)
-		}
-		if err != nil {
-			return fmt.Errorf("checking outbound policy for destination %d: %w", id, err)
-		}
-		outside, err := IsOutsideDestination(ctx, db, d)
-		if err != nil {
-			return err
-		}
-		if outside {
-			return fmt.Errorf("%w: destination %q (%s) sends notifications outside Logchef; use the web UI or an API token", ErrOutboundApprovalRequired, d.Name, d.Type)
-		}
-	}
-	return nil
 }

@@ -260,10 +260,8 @@ func CreateAlertForPrincipal(ctx context.Context, db store.Store, ds *datasource
 		if err != nil {
 			return err
 		}
-		if p.Method == access.AuthOAuth {
-			if err := CheckAlertDestinationsOutbound(ctx, tx, ids); err != nil {
-				return err
-			}
+		if err := checkOutbound(ctx, tx, p, &models.Alert{DestinationIDs: ids}); err != nil {
+			return err
 		}
 		if err := tx.CreateAlert(ctx, alert); err != nil {
 			return err
@@ -312,12 +310,10 @@ func PreviewCreateAlertForPrincipal(ctx context.Context, db store.StoreOps, ds *
 		log.Error("failed to preview alert creation", "source_id", sourceID, "error", err)
 		return nil, fmt.Errorf("failed to create alert: %w", err)
 	}
-	if p.Method == access.AuthOAuth {
-		if err := CheckAlertDestinationsOutbound(ctx, db, ids); err != nil {
-			return nil, err
-		}
-	}
 	alert.DestinationIDs = ids
+	if err := checkOutbound(ctx, db, p, alert); err != nil {
+		return nil, err
+	}
 	return alert, nil
 }
 
@@ -441,10 +437,8 @@ func PreviewUpdateAlertForPrincipal(ctx context.Context, db store.StoreOps, ds *
 	if err != nil {
 		return nil, false, err
 	}
-	if p.Method == access.AuthOAuth {
-		if err := CheckAlertDestinationsOutbound(ctx, db, previous.DestinationIDs); err != nil {
-			return nil, false, err
-		}
+	if err := checkOutbound(ctx, db, p, &previous); err != nil {
+		return nil, false, err
 	}
 	if req.DestinationIDs != nil {
 		ids, err := resolveAlertDestinations(ctx, db, p.User, *req.DestinationIDs, previous.DestinationIDs)
@@ -455,12 +449,10 @@ func PreviewUpdateAlertForPrincipal(ctx context.Context, db store.StoreOps, ds *
 			log.Error("failed to preview alert update", "alert_id", alertID, "error", err)
 			return nil, false, fmt.Errorf("failed to update alert: %w", err)
 		}
-		if p.Method == access.AuthOAuth {
-			if err := CheckAlertDestinationsOutbound(ctx, db, ids); err != nil {
-				return nil, false, err
-			}
-		}
 		existing.DestinationIDs = ids
+		if err := checkOutbound(ctx, db, p, existing); err != nil {
+			return nil, false, err
+		}
 	}
 	// A real regroup closes open episodes via CloseForRuleChange ->
 	// ResolveAlertHistory -> MarkAlertResolved, storing last_state = resolved.
@@ -586,20 +578,16 @@ func writeAlertUpdate(ctx context.Context, tx store.StoreOps, log *slog.Logger, 
 	}
 	// Enforce OAuth outbound guard under the row lock before any mutation.
 	var resolvedIDs []models.DestinationID
-	if p.Method == access.AuthOAuth {
-		if err := CheckAlertDestinationsOutbound(ctx, tx, before.DestinationIDs); err != nil {
-			return nil, 0, err
-		}
+	if err := checkOutbound(ctx, tx, p, before); err != nil {
+		return nil, 0, err
 	}
 	if requested != nil {
 		resolvedIDs, err = resolveAlertDestinations(ctx, tx, p.User, *requested, before.DestinationIDs)
 		if err != nil {
 			return nil, 0, err
 		}
-		if p.Method == access.AuthOAuth {
-			if err := CheckAlertDestinationsOutbound(ctx, tx, resolvedIDs); err != nil {
-				return nil, 0, err
-			}
+		if err := checkOutbound(ctx, tx, p, &models.Alert{DestinationIDs: resolvedIDs}); err != nil {
+			return nil, 0, err
 		}
 	}
 	if err := tx.UpdateAlert(ctx, alert); err != nil {
@@ -652,7 +640,7 @@ func validateFrequency(seconds int) error {
 // DeleteAlert removes an alert rule and its job, and returns the rule it
 // deleted, read under the row lock of the delete.
 // record, when set, runs last in the transaction with the result.
-func DeleteAlert(ctx context.Context, db store.Store, log *slog.Logger, alertID models.AlertID,
+func DeleteAlert(ctx context.Context, db store.Store, log *slog.Logger, p access.Principal, alertID models.AlertID,
 	record func(tx store.StoreOps, deleted *models.Alert) error,
 ) (*models.Alert, error) {
 	var deleted *models.Alert
@@ -663,6 +651,9 @@ func DeleteAlert(ctx context.Context, db store.Store, log *slog.Logger, alertID 
 		}
 		var err error
 		if deleted, err = tx.GetAlertForUpdate(ctx, alertID); err != nil {
+			return err
+		}
+		if err := checkOutbound(ctx, tx, p, deleted); err != nil {
 			return err
 		}
 		return tx.DeleteAlert(ctx, alertID)
@@ -786,10 +777,37 @@ func ListAlertHistory(ctx context.Context, db store.StoreOps, alertID models.Ale
 	return history, nil
 }
 
-// ResolveAlert manually resolves the open episode of one group, or of every
-// group when groupKey is nil. It sends nothing; the alerts manager does that
-// when it runs.
-func ResolveAlert(ctx context.Context, db store.StoreOps, log *slog.Logger, alertID models.AlertID, groupKey *string, message string) error {
+// ResolveAlert checks the locked rule before the manager queues any resolved
+// notification. Without a manager, only the history changes.
+func ResolveAlert(ctx context.Context, db store.Store, manager *alerts.Manager, log *slog.Logger, p access.Principal, alertID models.AlertID, groupKey *string, message string, record func(store.StoreOps) error) error {
+	check := func(tx store.StoreOps) error {
+		if p.Method != access.AuthOAuth {
+			return nil
+		}
+		alert, err := tx.GetAlertForUpdate(ctx, alertID)
+		if err != nil {
+			return err
+		}
+		return checkOutbound(ctx, tx, p, alert)
+	}
+	if manager != nil {
+		return manager.ManualResolve(ctx, alertID, groupKey, message, check, record)
+	}
+	return db.WithTx(ctx, func(tx store.StoreOps) error {
+		if err := check(tx); err != nil {
+			return err
+		}
+		if err := resolveAlertHistory(ctx, tx, log, alertID, groupKey, message); err != nil {
+			return err
+		}
+		if record != nil {
+			return record(tx)
+		}
+		return nil
+	})
+}
+
+func resolveAlertHistory(ctx context.Context, db store.StoreOps, log *slog.Logger, alertID models.AlertID, groupKey *string, message string) error {
 	var err error
 	if groupKey != nil {
 		err = db.ResolveAlertGroup(ctx, alertID, *groupKey, message, time.Now().UTC())

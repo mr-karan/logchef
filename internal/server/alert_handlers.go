@@ -115,12 +115,16 @@ type alertDryRunResponse struct {
 	GroupByChanged bool          `json:"group_by_changed"`
 }
 
+func sendOutboundRefusal(c fiber.Ctx) error {
+	return SendErrorWithType(c, fiber.StatusForbidden, core.ErrOutboundApprovalRequired.Error(), models.OutboundApprovalRequiredErrorType)
+}
+
 func (s *Server) sendCreateAlertError(c fiber.Ctx, sourceID models.SourceID, err error) error {
 	if errors.Is(err, core.ErrInvalidAlertConfiguration) {
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	}
 	if errors.Is(err, core.ErrOutboundApprovalRequired) {
-		return SendErrorWithType(c, fiber.StatusForbidden, err.Error(), models.OutboundApprovalRequiredErrorType)
+		return sendOutboundRefusal(c)
 	}
 	if errors.Is(err, core.ErrDestinationForbidden) {
 		return SendErrorWithType(c, fiber.StatusForbidden, err.Error(), models.AuthorizationErrorType)
@@ -134,7 +138,7 @@ func (s *Server) sendUpdateAlertError(c fiber.Ctx, alertID models.AlertID, err e
 	case errors.Is(err, core.ErrInvalidAlertConfiguration):
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	case errors.Is(err, core.ErrOutboundApprovalRequired):
-		return SendErrorWithType(c, fiber.StatusForbidden, err.Error(), models.OutboundApprovalRequiredErrorType)
+		return sendOutboundRefusal(c)
 	case errors.Is(err, core.ErrDestinationForbidden):
 		return SendErrorWithType(c, fiber.StatusForbidden, err.Error(), models.AuthorizationErrorType)
 	case errors.Is(err, core.ErrAlertNotFound):
@@ -313,20 +317,24 @@ func (s *Server) handlePreviewUpdateAlert(c fiber.Ctx) error {
 
 // handleDeleteAlert removes an alert (creator + global admin only).
 func (s *Server) handleDeleteAlert(c fiber.Ctx) error {
+	p := principalFromLocals(c)
 	alert, ok := s.loadAlertWithVisibility(c)
 	if !ok {
 		return nil
 	}
-	if !core.UserCanEditAlert(alert, principalFromLocals(c)) {
+	if !core.UserCanEditAlert(alert, p) {
 		return SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can delete this alert", models.AuthorizationErrorType)
 	}
 
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
-	_, delErr := core.DeleteAlert(c.Context(), s.store, s.log, alert.ID, func(tx store.StoreOps, deleted *models.Alert) error {
+	_, delErr := core.DeleteAlert(c.Context(), s.store, s.log, p, alert.ID, func(tx store.StoreOps, deleted *models.Alert) error {
 		auditSet(c, audit.AlertTarget(deleted), audit.AlertFields(deleted), nil)
 		return w.record(tx)
 	})
 	if delErr := w.done(delErr); delErr != nil {
+		if errors.Is(delErr, core.ErrOutboundApprovalRequired) {
+			return sendOutboundRefusal(c)
+		}
 		if errors.Is(delErr, core.ErrAlertNotFound) {
 			return SendErrorWithType(c, fiber.StatusNotFound, "Alert not found", models.NotFoundErrorType)
 		}
@@ -338,11 +346,12 @@ func (s *Server) handleDeleteAlert(c fiber.Ctx) error {
 // handleResolveAlert manually resolves one group, named by group_key, or every
 // group of the alert.
 func (s *Server) handleResolveAlert(c fiber.Ctx) error {
+	p := principalFromLocals(c)
 	alert, ok := s.loadAlertWithVisibility(c)
 	if !ok {
 		return nil
 	}
-	if !core.UserCanEditAlert(alert, principalFromLocals(c)) {
+	if !core.UserCanEditAlert(alert, p) {
 		return SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can resolve this alert", models.AuthorizationErrorType)
 	}
 
@@ -359,27 +368,16 @@ func (s *Server) handleResolveAlert(c fiber.Ctx) error {
 		}
 		return w.record(tx)
 	}
-	if s.alertsManager != nil {
-		if err := w.done(s.alertsManager.ManualResolve(c.Context(), alert.ID, req.GroupKey, strings.TrimSpace(req.Message), record)); err != nil {
-			if models.IsNotFound(err) {
-				return SendErrorWithType(c, fiber.StatusNotFound, "Alert is not active", models.NotFoundErrorType)
-			}
-			s.log.Error("failed to manually resolve alert", "alert_id", alert.ID, "error", err)
-			return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to resolve alert", models.GeneralErrorType)
+	err := core.ResolveAlert(c.Context(), s.store, s.alertsManager, s.log, p, alert.ID, req.GroupKey, strings.TrimSpace(req.Message), record)
+	if err := w.done(err); err != nil {
+		if errors.Is(err, core.ErrOutboundApprovalRequired) {
+			return sendOutboundRefusal(c)
 		}
-	} else {
-		err := w.done(s.store.WithTx(c.Context(), func(tx store.StoreOps) error {
-			if err := core.ResolveAlert(c.Context(), tx, s.log, alert.ID, req.GroupKey, strings.TrimSpace(req.Message)); err != nil {
-				return err
-			}
-			return record(tx)
-		}))
-		if err != nil {
-			if errors.Is(err, core.ErrAlertNotFound) {
-				return SendErrorWithType(c, fiber.StatusNotFound, "Alert is not active", models.NotFoundErrorType)
-			}
-			return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to resolve alert", models.GeneralErrorType)
+		if models.IsNotFound(err) || errors.Is(err, core.ErrAlertNotFound) {
+			return SendErrorWithType(c, fiber.StatusNotFound, "Alert is not active", models.NotFoundErrorType)
 		}
+		s.log.Error("failed to manually resolve alert", "alert_id", alert.ID, "error", err)
+		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to resolve alert", models.GeneralErrorType)
 	}
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"message": "Alert resolved"})
 }

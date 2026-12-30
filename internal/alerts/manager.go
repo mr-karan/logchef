@@ -94,8 +94,8 @@ func (m *Manager) kickDrain(ctx context.Context) {
 // to the destinations that episodeCloser names. It returns
 // models.ErrNotFound when nothing is open.
 //
-// record, when set, runs last in the transaction that closes the groups.
-func (m *Manager) ManualResolve(ctx context.Context, alertID models.AlertID, groupKey *string, message string, record func(tx store.StoreOps) error) error {
+// check runs before closing any group. record runs last in the same transaction.
+func (m *Manager) ManualResolve(ctx context.Context, alertID models.AlertID, groupKey *string, message string, check, record func(tx store.StoreOps) error) error {
 	alert, err := m.db.GetAlert(ctx, alertID)
 	if err != nil {
 		return fmt.Errorf("failed to get alert: %w", err)
@@ -111,6 +111,11 @@ func (m *Manager) ManualResolve(ctx context.Context, alertID models.AlertID, gro
 	// closed group gets its resolved notification. A group that opens after
 	// the read stays open.
 	err = m.db.WithTx(ctx, func(tx store.StoreOps) error {
+		if check != nil {
+			if err := check(tx); err != nil {
+				return err
+			}
+		}
 		open, err := tx.ListOpenAlertHistory(ctx, alertID)
 		if err != nil {
 			return err
