@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -179,5 +180,43 @@ func TestIdempotencySealedSend(t *testing.T) {
 	t.Run("missing SMTP reply", func(t *testing.T) {
 		got := keyedDisconnectPost(t, e, e.admin, "/api/v1/admin/settings/test-email", "{}", s.handleTestEmail)
 		wantIdempotencyConflict(t, got, "idempotency_outcome_unknown")
+	})
+}
+
+// unrecordedStore loses the final write that stores a request's outcome.
+type unrecordedStore struct{ store.Store }
+
+func (unrecordedStore) CompleteIdempotencyKey(context.Context, string, int, string, time.Time) (bool, error) {
+	return false, models.ErrDatabaseBusy
+}
+
+func (unrecordedStore) ReleaseIdempotencyKey(context.Context, string) (bool, error) {
+	return false, models.ErrDatabaseBusy
+}
+
+// A committed write must reach the caller even when its outcome cannot be
+// stored: the response can hold a token that is shown only once.
+func TestIdempotencyOutcomeNotRecorded(t *testing.T) {
+	forEachBackend(t, func(t *testing.T, _ string, db store.Store, raw *sql.DB) {
+		e := newAuditRouteEnvOn(t, db, withAuditStore(func(s store.Store) store.Store { return unrecordedStore{s} }))
+		create := func(key, body string) auditResp {
+			return keyedPost(t, e.s, e.cookie, "/api/v1/me/tokens", key, body)
+		}
+		const body = `{"name":"ci","scopes":["profile:read"]}`
+		first := create("once", body)
+		wantStatus(t, first, http.StatusCreated)
+		if !bytes.Contains(first.body, []byte(`"token"`)) {
+			t.Error("the response lost the new token")
+		}
+		wantIdempotencyConflict(t, create("once", body), "idempotency_in_progress")
+		if _, err := raw.ExecContext(t.Context(), "UPDATE idempotency_keys SET reserved_at = 0"); err != nil {
+			t.Fatal(err)
+		}
+		wantIdempotencyConflict(t, create("once", body), "idempotency_outcome_unknown")
+		if tokens, err := db.ListAPITokensForUser(t.Context(), e.admin.ID); err != nil || len(tokens) != 1 {
+			t.Fatalf("tokens = %d, err = %v", len(tokens), err)
+		}
+		// Nothing was sealed, so the caller sees why the request was refused.
+		wantStatus(t, create("invalid", `{`), http.StatusBadRequest)
 	})
 }

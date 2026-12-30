@@ -45,9 +45,15 @@ type IdempotencyResult struct {
 	// ConfirmedFailure permits replay of a known send failure after sealing.
 	// An error building a response says nothing about the committed effect.
 	ConfirmedFailure bool
+	// RecordErr says that the outcome could not be stored. The result itself
+	// is good. A retry gets ErrIdempotencyUnknown and never runs again.
+	RecordErr error
 }
 
-type Reservation struct{ id string }
+type Reservation struct {
+	id     string
+	sealed bool
+}
 
 // Seal must succeed in the transaction that creates the object, or immediately
 // before a non-transactional send. A stale owner cannot commit after takeover.
@@ -60,6 +66,7 @@ func (r *Reservation) Seal(ctx context.Context, db store.IdempotencyStore) error
 	if !ok {
 		return ErrIdempotencyUnknown
 	}
+	r.sealed = true
 	return nil
 }
 
@@ -87,10 +94,12 @@ func DoIdempotent(ctx context.Context, db store.IdempotencyStore, req Idempotenc
 	defer cancel()
 	if runErr != nil || result.StatusCode >= 400 {
 		released, err := db.ReleaseIdempotencyKey(finish, r.id)
-		if err != nil {
-			return result, false, errors.Join(runErr, err)
+		if err != nil && r.sealed {
+			return IdempotencyResult{}, false, ErrIdempotencyUnknown
 		}
-		if released {
+		// An unsealed key that was not released expires with its lease.
+		if released || err != nil {
+			result.RecordErr = err
 			return result, false, runErr
 		}
 		if runErr != nil || !result.ConfirmedFailure {
@@ -102,7 +111,10 @@ func DoIdempotent(ctx context.Context, db store.IdempotencyStore, req Idempotenc
 	if err == nil && !ok {
 		err = ErrIdempotencyUnknown
 	}
-	return result, false, err
+	// The write is committed or sent. Failing here would hide it from the
+	// caller, along with a secret that is shown only once.
+	result.RecordErr = err
+	return result, false, nil
 }
 
 func reserveIdempotency(ctx context.Context, db store.IdempotencyStore, req IdempotencyRequest, now time.Time) (*Reservation, IdempotencyResult, error) {
