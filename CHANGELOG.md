@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - The CLI can inspect, create, edit and delete saved queries.
+- Manage saved Explorer views and their defaults from the CLI.
 
 ### Fixed
 - On ClickHouse, `~` and `!~` now ignore case for non-ASCII letters too, so

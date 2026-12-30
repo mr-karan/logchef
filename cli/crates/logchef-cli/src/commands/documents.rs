@@ -159,3 +159,51 @@ impl Output {
         print_write(version, data.raw, envelope)
     }
 }
+
+#[derive(Args)]
+pub(super) struct SourceArgs {
+    /// Team ID or name
+    #[arg(long, short = 't', global = true)]
+    team: Option<String>,
+    /// Source ID or name
+    #[arg(long, short = 'S', global = true)]
+    source: Option<String>,
+}
+
+impl SourceArgs {
+    pub async fn resolve(self, s: &AuthedSession, version: OutputVersion) -> Result<(i64, i64)> {
+        let mut cache = logchef_core::Cache::new(&s.ctx.server_url);
+        let team = self.team.or_else(|| s.ctx.defaults.team_with_env());
+        let source = self.source.or_else(|| s.ctx.defaults.source_with_env());
+        let team_id = super::resolve_team(&s.client, &mut cache, team, version).await?;
+        let source_id =
+            super::resolve_source(&s.client, &mut cache, team_id, source, version).await?;
+        Ok((team_id, source_id))
+    }
+}
+
+#[derive(Args)]
+pub(super) struct RevisionInput {
+    #[command(flatten)]
+    input: Input,
+    /// Require this revision when saving. Overrides the document's revision.
+    #[arg(long)]
+    if_revision: Option<i64>,
+}
+
+impl RevisionInput {
+    pub fn read(&self, kind: &str, keys: &[&str]) -> Result<Value> {
+        let mut body = self.input.read(kind, &[keys, &["revision"]].concat())?;
+        let revision = self
+            .if_revision
+            .or_else(|| body["revision"].as_i64())
+            .filter(|r| *r > 0)
+            .ok_or_else(|| {
+                Error::invalid_input(
+                    "Supply a positive revision in the document or with --if-revision",
+                )
+            })?;
+        body["revision"] = revision.into();
+        Ok(body)
+    }
+}

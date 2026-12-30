@@ -2,53 +2,154 @@ use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use logchef_core::Config;
 use logchef_core::api::{Client, SavedView, SavedViewList};
-use logchef_core::cache::{Cache, resolve_unique_name};
+use logchef_core::cache::resolve_unique_name;
 
+use super::documents::{
+    DeleteArgs, Input, Output, RevisionInput, SourceArgs, Target, require_token,
+};
 use crate::cli::GlobalArgs;
-use crate::commands::{resolve_source, resolve_team};
 use crate::session;
+use crate::ui::WriteAction;
 
 #[derive(Args)]
-#[command(after_help = "EXAMPLES:
-  # List the saved Explorer views of a source
+#[command(
+    after_help = "Writes require an API token with saved_views:write. OAuth sign-in can only write alerts.
+
   logchef views list -t platform -S app-logs
-
-  # Print the list response as JSON
-  logchef views list -t 2 -S 2 --output json
-
-  # Open the Explorer with a view
-  logchef open -t 2 -S 2 --view 'Checkout errors'")]
+  logchef views get 7 -t 2 -S 2 --output json
+  logchef views update 7 -t 2 -S 2 --if-revision 1 -f view.json"
+)]
 pub struct ViewsArgs {
     #[command(subcommand)]
     command: ViewsCommand,
+    #[command(flatten)]
+    source: SourceArgs,
+    #[arg(long, global = true, default_value = "text")]
+    output: Output,
 }
 
 #[derive(Subcommand)]
 enum ViewsCommand {
-    /// List the views you can see for a source: your personal views, the
-    /// team's views and the source's views.
-    List(ListArgs),
+    /// List personal, team and source views
+    List,
+    /// Read one Explorer view
+    Get(Target),
+    /// Create from name, description, scope, definition and optional is_default (API token with saved_views:write)
+    Create(Input),
+    /// Replace name, description and definition (API token with saved_views:write)
+    Update {
+        #[command(flatten)]
+        view: Target,
+        #[command(flatten)]
+        input: RevisionInput,
+    },
+    /// Delete a view (API token with saved_views:write)
+    Delete {
+        #[command(flatten)]
+        view: Target,
+        #[command(flatten)]
+        delete: DeleteArgs,
+    },
+    /// Use this view by default in its scope (API token with saved_views:write)
+    SetDefault(Target),
+    /// Stop using this view by default (API token with saved_views:write)
+    ClearDefault(Target),
 }
 
-#[derive(Args)]
-struct ListArgs {
-    /// Team ID or name
-    #[arg(long, short = 't')]
-    team: Option<String>,
-
-    /// Source ID or name
-    #[arg(long, short = 'S')]
-    source: Option<String>,
-
-    /// Output format
-    #[arg(long, default_value = "text")]
-    output: OutputFormat,
+fn summary(view: SavedView) {
+    println!(
+        "View {}: {} ({}, revision {}, default {})",
+        view.id, view.name, view.scope, view.rest["revision"], view.is_default
+    );
 }
 
-#[derive(Clone, Debug, clap::ValueEnum)]
-enum OutputFormat {
-    Text,
-    Json,
+pub async fn run(args: ViewsArgs, global: GlobalArgs) -> Result<()> {
+    let config = Config::load().context("Failed to load config")?;
+    let s = session::authed(&config, &global)?;
+    let client = &s.client;
+    let version = global.output_version;
+    if !matches!(args.command, ViewsCommand::List | ViewsCommand::Get(_)) {
+        require_token(&s, &global, "saved_views:write")?;
+    }
+    let (team, source) = args.source.resolve(&s, version).await?;
+    let output = args.output;
+    let resolve = async |view: Target| {
+        view.resolve(
+            "View",
+            async { Ok(client.list_saved_views(team, source).await?.parse()?.views) },
+            |v| (v.id, &v.name),
+        )
+        .await
+    };
+    let set_default = matches!(args.command, ViewsCommand::SetDefault(_));
+    match args.command {
+        ViewsCommand::List => output.show(client.list_saved_views(team, source).await?, |list| {
+            print!("{}", render_text(&list))
+        }),
+        ViewsCommand::Get(view) => output.show(
+            client
+                .get_saved_view(team, source, resolve(view).await?)
+                .await?,
+            summary,
+        ),
+        ViewsCommand::Create(input) => {
+            let body = input.read(
+                "view",
+                &["name", "description", "definition", "scope", "is_default"],
+            )?;
+            output.write(
+                version,
+                WriteAction::Created,
+                client.create_saved_view(team, source, &body).await?,
+                None,
+                &[],
+                summary,
+            )
+        }
+        ViewsCommand::Update { view, input } => {
+            let fields = &["name", "description", "definition"];
+            let body = input.read("view update", fields)?;
+            let id = resolve(view).await?;
+            let before = output
+                .before(version, client.get_saved_view(team, source, id))
+                .await?;
+            output.write(
+                version,
+                WriteAction::Updated,
+                client.update_saved_view(team, source, id, &body).await?,
+                before,
+                fields,
+                summary,
+            )
+        }
+        ViewsCommand::Delete { view, delete } => {
+            let id = resolve(view).await?;
+            delete
+                .run(
+                    &format!("view {id}"),
+                    client.delete_saved_view(team, source, id),
+                    output,
+                    version,
+                )
+                .await
+        }
+        ViewsCommand::SetDefault(view) | ViewsCommand::ClearDefault(view) => {
+            let id = resolve(view).await?;
+            let before = output
+                .before(version, client.get_saved_view(team, source, id))
+                .await?;
+            output.write(
+                version,
+                WriteAction::Updated,
+                client
+                    .set_saved_view_default(team, source, id, set_default)
+                    .await?,
+                before,
+                &["is_default"],
+                summary,
+            )
+        }
+    }
 }
 
 /// Definition keys in the order the list shows them.
@@ -60,36 +161,6 @@ const PARTS: [&str; 6] = [
     "filter",
     "time_range",
 ];
-
-pub async fn run(args: ViewsArgs, global: GlobalArgs) -> Result<()> {
-    match args.command {
-        ViewsCommand::List(args) => list(args, global).await,
-    }
-}
-
-async fn list(args: ListArgs, global: GlobalArgs) -> Result<()> {
-    let config = Config::load().context("Failed to load config")?;
-    let s = session::authed(&config, &global)?;
-    let (client, ctx) = (&s.client, &s.ctx);
-
-    let mut cache = Cache::new(&ctx.server_url);
-    let team = args.team.or_else(|| ctx.defaults.team_with_env());
-    let source = args.source.or_else(|| ctx.defaults.source_with_env());
-    let team_id = resolve_team(client, &mut cache, team, global.output_version).await?;
-    let source_id =
-        resolve_source(client, &mut cache, team_id, source, global.output_version).await?;
-
-    let list = client
-        .list_saved_views(team_id, source_id)
-        .await
-        .context("Failed to list saved views")?;
-
-    match args.output {
-        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&list)?),
-        OutputFormat::Text => print!("{}", render_text(&list)),
-    }
-    Ok(())
-}
 
 fn render_text(list: &SavedViewList) -> String {
     if list.views.is_empty() {
@@ -147,7 +218,7 @@ pub(crate) async fn resolve_view(
         .list_saved_views(team_id, source_id)
         .await
         .context("Failed to list saved views")?;
-    find_by_name(&list, view)
+    find_by_name(&list.parse()?, view)
 }
 
 /// Names are unique within a scope, so a name can match one view in each of

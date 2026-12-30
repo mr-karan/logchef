@@ -3,6 +3,7 @@ mod dashboards;
 mod models;
 mod reports;
 mod saved_queries;
+mod views;
 
 pub use alerts::*;
 pub use dashboards::*;
@@ -592,15 +593,6 @@ impl Client {
         // membership.
         let response: ApiResponse<Vec<Collection>> = self
             .get(&format!("/api/v1/saved-queries?source_id={}", source_id))
-            .await?;
-        Ok(response.data)
-    }
-
-    pub async fn list_saved_views(&self, team_id: i64, source_id: i64) -> Result<SavedViewList> {
-        let response: ApiResponse<SavedViewList> = self
-            .get(&format!(
-                "/api/v1/teams/{team_id}/sources/{source_id}/views"
-            ))
             .await?;
         Ok(response.data)
     }
