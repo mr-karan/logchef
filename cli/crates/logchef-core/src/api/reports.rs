@@ -1,13 +1,9 @@
-//! Scheduled reports (`/api/v1/reports`): the list, the run history and a
-//! manual run. The CLI does not create or edit a report; the web editor
-//! does. Enumerated values stay strings: the server adds kinds without a CLI
-//! release.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{ApiResponse, Client};
+use super::{ApiResponse, Client, Data};
 use crate::error::Result;
+use serde_json::{Value, json};
 
 /// One report from `GET /api/v1/reports`. A recipient who may not edit the
 /// report gets a reduced view: the options, the state, the next run and the
@@ -128,12 +124,43 @@ pub struct ReportDelivery {
     pub reason: String,
 }
 
-#[derive(Serialize)]
-struct RunRequest<'a> {
-    recipients: &'a str,
+pub enum ReportAction {
+    Pause,
+    Resume,
+    Claim,
+    PreviewEmail,
 }
 
 impl Client {
+    pub async fn get_report(&self, id: i64) -> Result<Data<Value>> {
+        self.get_data(&format!("/api/v1/reports/{id}")).await
+    }
+    pub async fn report_recipient_options(&self) -> Result<Data<Value>> {
+        self.get_data("/api/v1/reports/recipient-options").await
+    }
+    pub async fn create_report(&self, body: &Value) -> Result<Data<Value>> {
+        self.post_data("/api/v1/reports", body).await
+    }
+    pub async fn update_report(&self, id: i64, body: &Value) -> Result<Data<Value>> {
+        self.put_data(&format!("/api/v1/reports/{id}"), body).await
+    }
+    pub async fn report_action(&self, id: i64, action: ReportAction) -> Result<Data<Value>> {
+        let path = match action {
+            ReportAction::Pause => "pause",
+            ReportAction::Resume => "resume",
+            ReportAction::Claim => "claim",
+            ReportAction::PreviewEmail => "preview",
+        };
+        self.post_data(&format!("/api/v1/reports/{id}/{path}"), &json!({}))
+            .await
+    }
+    pub async fn delete_report(&self, id: i64) -> Result<Value> {
+        self.delete_document(&format!("/api/v1/reports/{id}")).await
+    }
+    pub async fn leave_report(&self, id: i64) -> Result<Value> {
+        self.delete_document(&format!("/api/v1/reports/{id}/recipients/me"))
+            .await
+    }
     /// Lists reports. `scope` is `mine`, `received` or `all` (global admins).
     /// Needs `reports:read` on an API token.
     pub async fn list_reports(&self, scope: &str) -> Result<Vec<Report>> {
@@ -158,14 +185,12 @@ impl Client {
     /// Starts a manual run that sends to the caller (`all == false`) or to
     /// every recipient, and returns the claimed run. The run finishes in the
     /// background. Needs `reports:write` on an API token.
-    pub async fn run_report(&self, report_id: i64, all: bool) -> Result<ReportRun> {
-        let body = RunRequest {
-            recipients: if all { "all" } else { "me" },
-        };
-        let response: ApiResponse<ReportRun> = self
-            .post(&format!("/api/v1/reports/{report_id}/run"), &body)
-            .await?;
-        Ok(response.data)
+    pub async fn run_report(&self, report_id: i64, all: bool) -> Result<Data<ReportRun>> {
+        self.post_data(
+            &format!("/api/v1/reports/{report_id}/run"),
+            &json!({"recipients":if all {"all"}else{"me"}}),
+        )
+        .await
     }
 }
 

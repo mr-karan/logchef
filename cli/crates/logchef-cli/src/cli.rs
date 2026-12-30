@@ -193,7 +193,7 @@ enum Commands {
     #[command(about = "List audit events (global admins, API token with audit:read)")]
     Audit(audit::AuditArgs),
 
-    #[command(about = "List scheduled reports and their runs, and send one now")]
+    #[command(about = "Manage scheduled reports, inspect runs and send email")]
     Reports(reports::ReportsArgs),
 
     #[command(about = "List, inspect, test, backtest, and manage alert rules")]

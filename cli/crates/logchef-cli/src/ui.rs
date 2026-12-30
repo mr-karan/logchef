@@ -59,6 +59,7 @@ pub enum WriteAction {
     Updated,
     Unchanged,
     Deleted,
+    Sent,
 }
 
 /// Uniform write envelope for `--output-version 2 --output json`.
