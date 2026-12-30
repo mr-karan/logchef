@@ -260,10 +260,13 @@ func CreateAlertForPrincipal(ctx context.Context, db store.Store, ds *datasource
 		if err != nil {
 			return err
 		}
-		if err := checkAlertWrite(ctx, tx, p, ids); err != nil {
+		// The insert locks the owner through its foreign key. Take that lock
+		// before the destinations, as a user delete does. A refusal rolls
+		// the insert back.
+		if err := tx.CreateAlert(ctx, alert); err != nil {
 			return err
 		}
-		if err := tx.CreateAlert(ctx, alert); err != nil {
+		if err := checkAlertWrite(ctx, tx, p, ids); err != nil {
 			return err
 		}
 		if err := tx.SetAlertDestinations(ctx, alert.ID, ids); err != nil {

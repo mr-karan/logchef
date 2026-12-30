@@ -204,3 +204,59 @@ func TestOutboundAlertRace(t *testing.T) {
 		})
 	}
 }
+
+// destinationLockHook runs hook once the create holds its destination locks.
+type destinationLockHook struct {
+	store.Store
+	hook func() error
+}
+
+type destinationLockTx struct {
+	store.StoreOps
+	hook func() error
+}
+
+func (s destinationLockHook) WithTx(ctx context.Context, fn func(store.StoreOps) error) error {
+	return s.Store.WithTx(ctx, func(tx store.StoreOps) error { return fn(destinationLockTx{tx, s.hook}) })
+}
+
+func (tx destinationLockTx) LockNotificationDestinations(ctx context.Context, ids []models.DestinationID) error {
+	if err := tx.StoreOps.LockNotificationDestinations(ctx, ids); err != nil {
+		return err
+	}
+	return tx.hook()
+}
+
+// Deleting a user locks the user, then clears created_by on the user's
+// destinations. A create must hold the user before those destinations.
+func TestOutboundAlertCreateUserDelete(t *testing.T) {
+	e := newPGReportEnv(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	log := discardLogger()
+	ds := datasource.NewService(e.db, log)
+	ds.Register(datasource.NewClickHouseProvider(nil, log))
+	d := &models.NotificationDestination{Name: "inside", Type: models.DestinationTypeEmail, Scope: models.DestinationScopeGlobal, IsActive: true, CreatedBy: &e.owner.ID}
+	d.Config.Addresses = []string{e.owner.Email}
+	if err := e.db.CreateNotificationDestination(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	req := newTestCreateAlertRequest()
+	req.DestinationIDs = []models.DestinationID{d.ID}
+	var deleted <-chan error
+	db := destinationLockHook{e.db, func() error {
+		var err error
+		deleted, err = compete(ctx, e.dsn, func() error { return e.db.DeleteUser(ctx, e.owner.ID) })
+		return err
+	}}
+	grant := access.OAuthPrincipal(e.owner, 1, "client", nil)
+	if _, err := CreateAlertForPrincipal(ctx, db, ds, log, e.sq.SourceID, grant, req, nil); err != nil {
+		t.Errorf("create: %v", err)
+	}
+	if deleted == nil {
+		t.Fatal("the create took no destination lock")
+	}
+	if err := <-deleted; err != nil {
+		t.Errorf("delete user: %v", err)
+	}
+}
