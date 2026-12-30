@@ -18,6 +18,8 @@ import (
 //	jobs, dashboards, saved queries, reports, alerts, notification destinations
 //	(ascending ID), alert history.
 //
+// Lock a user before any of these: a user delete cascades from the user.
+//
 // New rows and their new jobs are private until commit. A report insert takes
 // a key share lock on its source through the foreign key. An edit takes the
 // same lock explicitly before updating the report. Source writers take FOR
