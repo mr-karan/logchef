@@ -168,7 +168,7 @@ enum Commands {
     #[command(about = "Open the current team/source (and optional query) in the web explorer")]
     Open(open::OpenArgs),
 
-    #[command(about = "List and run saved collections")]
+    #[command(about = "Manage collections, saved query links, members and team access")]
     Collections(collections::CollectionsArgs),
 
     #[command(name = "saved-queries", about = "List, run and manage saved queries")]

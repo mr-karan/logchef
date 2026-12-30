@@ -1,4 +1,5 @@
 mod alerts;
+mod collections;
 mod dashboards;
 mod models;
 mod reports;
@@ -6,6 +7,7 @@ mod saved_queries;
 mod views;
 
 pub use alerts::*;
+pub use collections::*;
 pub use dashboards::*;
 pub use models::*;
 pub use reports::*;
@@ -584,17 +586,6 @@ impl Client {
         }
 
         Ok(response)
-    }
-
-    pub async fn list_collections(&self, _team_id: i64, source_id: i64) -> Result<Vec<Collection>> {
-        // v2.0: saved queries are no longer team-scoped. The team_id arg is
-        // accepted for API compatibility with older callers but ignored —
-        // visibility is computed server-side from the caller's team
-        // membership.
-        let response: ApiResponse<Vec<Collection>> = self
-            .get(&format!("/api/v1/saved-queries?source_id={}", source_id))
-            .await?;
-        Ok(response.data)
     }
 
     /// Lists up to `limit` audit events, newest first, following the cursor

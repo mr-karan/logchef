@@ -16,9 +16,9 @@ use crate::ui::{WriteAction, WriteEnvelope, print_write};
 pub(super) struct Target {
     /// ID or exact name
     #[arg(value_name = "ID_OR_NAME")]
-    value: String,
+    pub value: String,
     #[command(flatten)]
-    flags: IdentifierFlags,
+    pub flags: IdentifierFlags,
 }
 
 impl Target {

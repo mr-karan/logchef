@@ -1058,6 +1058,7 @@ Empty strings, null, and empty arrays count as empty saved values.
 An explicit `--var env=` clears the variable and bypasses its default.
 Repeated overrides such as `--var env=prod --var env=stage` produce an array only when the saved variable has `inputType: "multiselect"`. Repeated overrides for single-select and plain inputs fail.
 A single override stays a scalar. Malformed overrides and unknown names fail and list the saved variable names. A query without variables reports that it has no variables.
+
 Writes require an API token with `saved_queries:write`. OAuth sign-in can only write alerts.
 Pass the JSON object with `--file` (`-f`) or stdin. Encode `query_content` as a JSON string.
 Updates change only the supplied fields. You cannot change the source.
@@ -1076,74 +1077,39 @@ For LogchefQL it also prints the translated query (SQL for ClickHouse, LogsQL fo
 
 ### Collections
 
-> **Deprecated:** `logchef collections` is a legacy alias for `logchef saved-queries` and prints a deprecation notice on stderr (silenced by `--quiet`). Prefer `logchef saved-queries` in scripts and new workflows.
-
-The `collections` command lets you list and run saved collections (saved queries) from the Logchef web UI.
-
-```bash
-# List all collections for a source
-logchef collections --team "production" --source "nginx-logs"
-
-# Run a collection by name
-logchef collections "Error Dashboard" --team "production" --source "nginx-logs"
-```
-
-#### Options
-
-| Option | Shorthand | Description | Default |
-| :--- | :--- | :--- | :--- |
-| `--team` | `-t` | Team name (or ID) | (from config) |
-| `--source` | `-S` | Source name, `database.table_name`, or ID | (from config) |
-| `--since` | `-s` | Override time range (e.g., "15m", "1h", "24h") | (from collection) |
-| `--from` | | Override absolute start time (ISO 8601) | |
-| `--to` | | Override absolute end time (ISO 8601) | |
-| `--limit` | `-l` | Override maximum number of results | (from collection) |
-| `--var` | | Set variable value (`name=value`); repeat for multiselect variables to select multiple values | |
-| `--output` | | Output format (`text`, `json`, `jsonl`, `json-flat`, `table`, `msg`) | `text` |
-| `--id` | | Force numeric ID parsing for the positional saved query identifier | `false` |
-| `--name` | | Force name lookup for the positional saved query identifier (useful for numeric names such as `"404"`) | `false` |
-| `--no-highlight` | | Disable syntax highlighting | `false` |
-| `--no-timestamp` | | Hide timestamp from text output | `false` |
-
-#### Interactive Mode
-
-When run without arguments, enters interactive mode to select team, source, and collection:
+Use `collections list` to see your personal and shared collections.
+Select a collection by ID or exact name. Writes require an API token with
+`collections:write`. OAuth sign-in can only write alerts. Supply JSON on stdin
+or with `--file`. Update replaces both name and description.
 
 ```bash
-# Launch interactive mode
-logchef collections
+logchef collections list
+echo '{"name":"Checkout"}' | logchef collections create
+logchef collections get 7
+echo '{"name":"Checkout","description":"On call"}' | logchef collections update 7
+logchef collections items 7
+echo '{"saved_query_id":14,"kind":"pin"}' | logchef collections items add 7
+# Grant collection owners and editors permission to edit this query
+echo '{"kind":"managed"}' | logchef collections items update 7 14
+logchef collections items remove 7 14 --yes
 
-# Prompts:
-# ? Select team: [production, staging, dev]
-# ? Select source: [nginx-logs, app-logs, api-logs]
-# ? Select collection: [Error Dashboard, Slow Requests, Daily Summary]
+logchef collections members 7
+echo '{"user_id":5,"role":"member"}' | logchef collections members add 7
+echo '{"role":"editor"}' | logchef collections members update 7 5
+logchef collections members remove 7 5 --yes
+logchef collections teams 7
+echo '{"team_id":2}' | logchef collections teams add 7
+logchef collections teams remove 7 2 --yes
+logchef collections delete 7 --yes
 ```
 
-#### Collection Examples
+A pin grants no extra access. A personal collection accepts only pins.
+Removing a link leaves the saved query intact.
 
-```bash
-# List all collections
-logchef collections -t "production" -S "nginx-logs"
-#   ID   NAME                           TYPE         DESCRIPTION
-#   1    Error Dashboard                logchefql    Track 5xx errors
-#   2    Slow Requests                  logchefql    Requests > 1s
-
-# Run a collection with default settings
-logchef collections "Error Dashboard" -t "production" -S "nginx-logs"
-
-# Override time range
-logchef collections "Error Dashboard" -t 1 -S 1 --since 1h
-
-# Set variables defined in the collection
-logchef collections "Service Logs" --var service=api --var level=error
-
-# Output as JSON
-logchef collections "Error Dashboard" --output json | jq '.count'
-```
-
-:::tip[Collections vs Query]
-Collections are saved queries with predefined settings (time ranges, limits, variables). Use them for repeatable queries you've set up in the web UI. Use `query` for ad-hoc exploration.
-:::
+Without a subcommand, `logchef collections` still lists or runs saved queries.
+It prints a deprecation notice to stderr unless you pass `--quiet`.
+Use `logchef collections -- list` for a saved query named `list`.
+Prefer `logchef saved-queries` for new scripts.
 
 ### Teams
 

@@ -4,8 +4,6 @@ DELETE /api/v1/admin/teams/:teamID
 DELETE /api/v1/alerts/:alertID
 DELETE /api/v1/collections/:collectionID
 DELETE /api/v1/collections/:collectionID/items/:queryID
-DELETE /api/v1/collections/:collectionID/members/:userID
-DELETE /api/v1/collections/:collectionID/teams/:teamID
 DELETE /api/v1/dashboards/:dashboardID
 DELETE /api/v1/notification-destinations/:destinationID
 DELETE /api/v1/query-shares/:token
@@ -36,11 +34,8 @@ GET /api/v1/admin/users
 GET /api/v1/admin/users/:userID
 GET /api/v1/alerts/:alertID
 GET /api/v1/alerts/:alertID/instances
-GET /api/v1/collections
 GET /api/v1/collections/:collectionID
 GET /api/v1/collections/:collectionID/items
-GET /api/v1/collections/:collectionID/members
-GET /api/v1/collections/:collectionID/teams
 GET /api/v1/me/query-history
 GET /api/v1/me/tokens
 GET /api/v1/meta
@@ -65,8 +60,6 @@ POST /api/v1/alerts
 POST /api/v1/alerts/:alertID/resolve
 POST /api/v1/collections
 POST /api/v1/collections/:collectionID/items
-POST /api/v1/collections/:collectionID/members
-POST /api/v1/collections/:collectionID/teams
 POST /api/v1/dashboards
 POST /api/v1/notification-destinations
 POST /api/v1/notification-destinations/test
@@ -89,7 +82,6 @@ PUT /api/v1/admin/sources/:sourceID/advisor/schedule
 PUT /api/v1/alerts/:alertID
 PUT /api/v1/collections/:collectionID
 PUT /api/v1/collections/:collectionID/items/:queryID
-PUT /api/v1/collections/:collectionID/members/:userID
 PUT /api/v1/dashboards/:dashboardID
 PUT /api/v1/notification-destinations/:destinationID
 PUT /api/v1/reports/:reportID
