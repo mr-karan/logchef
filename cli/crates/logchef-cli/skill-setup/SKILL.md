@@ -513,7 +513,7 @@ chat or the shell history.
    scope: "team", team_id: <team>, config: {payload_version: 2}, secret: $s}'`.
    `POST /notification-destinations/test` with `{"id": <id>}` sends a real
    message: ask first.
-2. **Saved queries**: `POST /saved-queries` with `name`, `description`,
+2. **Saved queries**: `logchef saved-queries create -f "$TMP/query.json" --output json` with `name`, `description`,
    `source_id`, `created_from_team_id`, `query_language` and `editor_mode`
    (`logchefql` with `builder`, or a native language with `native`), and
    `query_content`, a JSON string, not an object:

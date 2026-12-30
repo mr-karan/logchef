@@ -971,9 +971,12 @@ logchef advisor 7 --ddl
 
 ### Saved Queries
 
-The `saved-queries` command lists and runs saved queries from the Logchef web UI. You can pass a saved-query ID, exact name, or an explorer URL copied from the browser.
+The `saved-queries` command lists, runs and manages saved queries. You can pass a saved-query ID, exact name, or an explorer URL copied from the browser.
 
 ```bash
+# Inspect a query without running it
+logchef saved-queries get 14 --output json
+
 # List all saved queries visible to your account
 logchef saved-queries
 
@@ -1028,6 +1031,19 @@ Empty strings, null, and empty arrays count as empty saved values.
 An explicit `--var env=` clears the variable and bypasses its default.
 Repeated overrides such as `--var env=prod --var env=stage` produce an array only when the saved variable has `inputType: "multiselect"`. Repeated overrides for single-select and plain inputs fail.
 A single override stays a scalar. Malformed overrides and unknown names fail and list the saved variable names. A query without variables reports that it has no variables.
+Writes require an API token with `saved_queries:write`. OAuth sign-in can only write alerts.
+Pass the JSON object with `--file` (`-f`) or stdin. Encode `query_content` as a JSON string.
+Updates change only the supplied fields. You cannot change the source.
+Deleting a saved query also deletes its scheduled reports.
+
+```bash
+jq -n '{name:"Errors", source_id:2, query_language:"logchefql", editor_mode:"builder",
+  query_content:({version:2, sourceId:2, content:"level=\"error\"", limit:100} | tojson)}' |
+  logchef saved-queries create --output json
+echo '{"name":"API errors"}' | logchef saved-queries update 14
+logchef saved-queries delete 14 --yes
+```
+
 For saved queries, `--show-sql` prints the template plus each variable's name, type, value, and origin (`--var`, saved value, default, or unset). Unset variables print without a null value.
 For LogchefQL it also prints the translated query (SQL for ClickHouse, LogsQL for VictoriaLogs, LogQL for Loki) returned by the server.
 

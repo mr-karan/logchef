@@ -1,0 +1,161 @@
+use anyhow::Result;
+use clap::Args;
+use logchef_core::Error;
+use logchef_core::api::Data;
+use logchef_core::cache::{Identifier, parse_identifier_with_mode, resolve_unique_name};
+use logchef_core::config::ContextAuth;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use super::{IdentifierFlags, changes_to_json, confirm_delete, diff_json_fields, read_json_object};
+use crate::cli::{GlobalArgs, OutputVersion};
+use crate::session::AuthedSession;
+use crate::ui::{WriteAction, WriteEnvelope, print_write};
+
+#[derive(Args)]
+pub(super) struct Target {
+    /// ID or exact name
+    #[arg(value_name = "ID_OR_NAME")]
+    value: String,
+    #[command(flatten)]
+    flags: IdentifierFlags,
+}
+
+impl Target {
+    pub async fn resolve<T>(
+        &self,
+        kind: &str,
+        list: impl Future<Output = logchef_core::error::Result<Vec<T>>>,
+        fields: impl Fn(&T) -> (i64, &str),
+    ) -> Result<i64> {
+        match parse_identifier_with_mode(&self.value, self.flags.mode())? {
+            Identifier::Id(id) => Ok(id),
+            Identifier::Name(name) => {
+                let items = list.await?;
+                let matches: Vec<_> = items.iter().filter(|v| fields(v).1 == name).collect();
+                Ok(resolve_unique_name(
+                    kind,
+                    &name,
+                    &matches,
+                    |v| fields(v).0,
+                    |v| fields(v).1.to_owned(),
+                )?)
+            }
+        }
+    }
+}
+
+#[derive(Args)]
+pub(super) struct Input {
+    /// Request JSON file. Read stdin by default or with -f -
+    #[arg(long, short = 'f', default_value = "-")]
+    file: String,
+}
+
+impl Input {
+    pub fn read(&self, kind: &str, keys: &[&str]) -> Result<Value> {
+        let body = read_json_object(&self.file, kind)?;
+        for key in body.as_object().unwrap().keys() {
+            if !keys.contains(&key.as_str()) {
+                return Err(Error::invalid_input(format!(
+                    "Unknown {kind} field '{key}'. Expected {}",
+                    keys.join(", ")
+                ))
+                .into());
+            }
+        }
+        Ok(body)
+    }
+}
+
+pub(super) fn require_token(s: &AuthedSession, global: &GlobalArgs, scope: &str) -> Result<()> {
+    if global.token.is_none() && matches!(s.ctx.auth, Some(ContextAuth::OAuth(_))) {
+        return Err(Error::api_with_type(None, format!(
+            "This write requires an API token with {scope}. OAuth sign-in can only write alerts. Pass --token or set LOGCHEF_AUTH_TOKEN."
+        ), Some(logchef_core::error::INSUFFICIENT_SCOPE.into())).into());
+    }
+    Ok(())
+}
+
+#[derive(Args)]
+pub(super) struct DeleteArgs {
+    /// Confirm deletion without prompting (required in scripts)
+    #[arg(long, short = 'y')]
+    yes: bool,
+    /// Succeed if the object is already absent
+    #[arg(long)]
+    if_exists: bool,
+}
+
+impl DeleteArgs {
+    pub async fn run(
+        &self,
+        subject: &str,
+        request: impl Future<Output = logchef_core::error::Result<Value>>,
+        output: Output,
+        version: OutputVersion,
+    ) -> Result<()> {
+        confirm_delete(self.yes, subject, &format!("Delete {subject}? [y/N] "))?;
+        let (action, data) = match request.await {
+            Ok(data) => (WriteAction::Deleted, data),
+            Err(Error::Api {
+                status: Some(404), ..
+            }) if self.if_exists => (WriteAction::Unchanged, Value::Null),
+            Err(e) => return Err(e.into()),
+        };
+        match output {
+            Output::Text => println!("{action:?} {subject}."),
+            Output::Json => print_write(
+                version,
+                data.clone(),
+                WriteEnvelope::new(action, false, data),
+            )?,
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, clap::ValueEnum, PartialEq)]
+pub(super) enum Output {
+    Text,
+    Json,
+}
+
+impl Output {
+    pub fn show<T: DeserializeOwned>(self, data: Data<T>, text: impl FnOnce(T)) -> Result<()> {
+        match self {
+            Self::Text => text(data.parse()?),
+            Self::Json => println!("{}", serde_json::to_string_pretty(&data.raw)?),
+        }
+        Ok(())
+    }
+
+    pub async fn before<T>(
+        self,
+        version: OutputVersion,
+        get: impl Future<Output = logchef_core::error::Result<Data<T>>>,
+    ) -> Result<Option<Value>> {
+        if self == Self::Json && version.is_v2() {
+            return Ok(Some(get.await?.raw));
+        }
+        Ok(None)
+    }
+
+    pub fn write<T: DeserializeOwned>(
+        self,
+        version: OutputVersion,
+        action: WriteAction,
+        data: Data<T>,
+        before: Option<Value>,
+        keys: &[&str],
+        text: impl FnOnce(T),
+    ) -> Result<()> {
+        if self == Self::Text {
+            print!("{action:?} ");
+            return self.show(data, text);
+        }
+        let changes = before.map(|old| changes_to_json(&diff_json_fields(&old, &data.raw, keys)));
+        let envelope = WriteEnvelope::new(action, false, data.raw.clone()).with_changes(changes);
+        print_write(version, data.raw, envelope)
+    }
+}

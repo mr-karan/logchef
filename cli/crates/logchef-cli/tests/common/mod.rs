@@ -783,3 +783,45 @@ fn query_stats_or_default(stats: &serde_json::Value) -> serde_json::Value {
         stats.clone()
     }
 }
+
+/// Exercise the CLI's JSON interface in an isolated API-token context.
+pub struct ApiTest {
+    pub server: FakeServer,
+    pub home: TestHome,
+}
+
+impl ApiTest {
+    pub fn new(name: &str) -> Self {
+        let server = FakeServer::start(false);
+        let home = TestHome::new(name);
+        home.write_config(&config_with(&server.url, serde_json::json!({"token": PAT})));
+        Self { server, home }
+    }
+
+    pub fn invoke(&self, args: &[&str], body: &str) -> Output {
+        let mut cmd = self.home.logchef();
+        cmd.args(args).args(["--output", "json"]);
+        run_with_stdin(cmd, body)
+    }
+
+    pub fn request(
+        &self,
+        method: &str,
+        path: &str,
+        args: &[&str],
+        body: serde_json::Value,
+        data: serde_json::Value,
+    ) -> serde_json::Value {
+        self.server.stub(method, path, Stub::data(data));
+        let count = self.server.requests_to(method, path).len();
+        let out = self.invoke(args, &body.to_string());
+        assert_success(&out);
+        let requests = self.server.requests_to(method, path);
+        assert_eq!(requests.len(), count + 1);
+        assert_eq!(requests[count].path, path);
+        if !body.is_null() {
+            assert_eq!(requests[count].json(), body);
+        }
+        serde_json::from_str(&stdout(&out)).unwrap()
+    }
+}

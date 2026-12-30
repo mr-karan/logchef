@@ -50,7 +50,6 @@ GET /api/v1/reports
 GET /api/v1/reports/:reportID
 GET /api/v1/reports/:reportID/runs
 GET /api/v1/reports/recipient-options
-GET /api/v1/saved-queries/:queryID
 GET /api/v1/teams/:teamID
 GET /api/v1/teams/:teamID/members
 GET /api/v1/teams/:teamID/sources/:sourceID
