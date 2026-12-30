@@ -77,8 +77,9 @@ func (e *InsufficientScopeError) Is(target error) bool {
 
 // Principal identifies a request caller or trusted system work.
 type Principal struct {
-	User   *models.User
-	Method AuthMethod
+	User    *models.User
+	Method  AuthMethod
+	TokenID int // API token row ID, never the token itself.
 	// scopes is nil for sessions, which carry the user's full rights.
 	scopes []models.TokenScope
 	// GrantID and ClientID are set only for AuthOAuth.
@@ -100,6 +101,7 @@ func SessionPrincipal(user *models.User) Principal {
 func APITokenPrincipal(user *models.User, token *models.APIToken) Principal {
 	p := Principal{User: user, Method: AuthAPIToken}
 	if token != nil {
+		p.TokenID = token.ID
 		p.scopes = append([]models.TokenScope(nil), token.Scopes...)
 	}
 	return p
