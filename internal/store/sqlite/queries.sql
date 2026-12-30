@@ -2598,3 +2598,35 @@ FROM notification_deliveries n
 JOIN notification_destinations d ON d.id = n.destination_id
 WHERE n.producer = sqlc.arg(producer) AND n.producer_ref IN (sqlc.slice(refs))
 ORDER BY n.id;
+
+-- name: ReserveIdempotencyKey :execrows
+INSERT INTO idempotency_keys
+    (principal_key, action_id, idempotency_key, request_hash, reservation_id, state, reserved_at, expires_at)
+VALUES (sqlc.arg(principal_key), sqlc.arg(action_id), sqlc.arg(idempotency_key),
+        sqlc.arg(request_hash), sqlc.arg(reservation_id), 'in_progress', sqlc.arg(reserved_at), sqlc.arg(expires_at))
+ON CONFLICT (principal_key, action_id, idempotency_key) DO UPDATE SET
+    request_hash = excluded.request_hash, reservation_id = excluded.reservation_id,
+    state = 'in_progress', sealed = FALSE, status_code = 0, response_body = '',
+    reserved_at = excluded.reserved_at, expires_at = excluded.expires_at
+WHERE idempotency_keys.expires_at <= excluded.reserved_at;
+
+-- name: GetIdempotencyKey :one
+SELECT * FROM idempotency_keys
+WHERE principal_key = sqlc.arg(principal_key) AND action_id = sqlc.arg(action_id)
+  AND idempotency_key = sqlc.arg(idempotency_key);
+
+-- name: SealIdempotencyKey :execrows
+UPDATE idempotency_keys SET sealed = TRUE, expires_at = sqlc.arg(expires_at)
+WHERE reservation_id = sqlc.arg(reservation_id) AND state = 'in_progress' AND NOT sealed;
+
+-- name: CompleteIdempotencyKey :execrows
+UPDATE idempotency_keys SET state = 'completed', status_code = sqlc.arg(status_code),
+    response_body = sqlc.arg(response_body), expires_at = sqlc.arg(expires_at)
+WHERE reservation_id = sqlc.arg(reservation_id) AND state = 'in_progress';
+
+-- name: ReleaseIdempotencyKey :execrows
+DELETE FROM idempotency_keys WHERE reservation_id = sqlc.arg(reservation_id)
+  AND state = 'in_progress' AND NOT sealed;
+
+-- name: PruneIdempotencyKeys :exec
+DELETE FROM idempotency_keys WHERE expires_at <= sqlc.arg(expires_at);

@@ -803,6 +803,7 @@ type AuditStore interface {
 // domain. Every method speaks pkg/models types — no sqlc or driver types leak
 // through.
 type StoreOps interface {
+	IdempotencyStore
 	SessionStore
 	UserPreferenceStore
 	UserStore
