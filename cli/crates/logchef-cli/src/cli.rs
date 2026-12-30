@@ -140,33 +140,6 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Show query activity by account, source or user
-    Activity(admin::ActivityArgs),
-
-    /// Read instance settings
-    Settings(admin::SettingsArgs),
-
-    /// Inspect service accounts, tokens and teams
-    ServiceAccounts(admin::ServiceAccountsArgs),
-
-    /// List your API tokens
-    Tokens(admin::TokensArgs),
-
-    /// List users and inspect human accounts
-    Users(admin::UsersArgs),
-
-    /// Export provisioning configuration
-    Provisioning(provisioning::ProvisioningArgs),
-
-    /// Cancel one of your running queries
-    Cancel(investigate::CancelArgs),
-
-    /// Get log entries around a timestamp
-    Context(investigate::ContextArgs),
-
-    /// Show server version and capabilities
-    Meta(investigate::MetaArgs),
-
     #[command(about = "Authenticate with Logchef server")]
     Auth(auth::AuthArgs),
 
@@ -183,6 +156,15 @@ enum Commands {
         about = "Translate and validate a LogchefQL query without executing it (shows the generated ClickHouse SQL, LogsQL or LogQL)"
     )]
     Explain(explain::ExplainArgs),
+
+    /// Cancel one of your running queries
+    Cancel(investigate::CancelArgs),
+
+    /// Get log entries around a timestamp
+    Context(investigate::ContextArgs),
+
+    /// Show server version and capabilities
+    Meta(investigate::MetaArgs),
 
     #[command(about = "Discover fields for a source, or observed values for a field")]
     Fields(fields::FieldsArgs),
@@ -207,6 +189,24 @@ enum Commands {
 
     #[command(about = "Create, inspect and revoke query share links")]
     Shares(shares::SharesArgs),
+
+    /// Show query activity by account, source or user
+    Activity(admin::ActivityArgs),
+
+    /// Read instance settings
+    Settings(admin::SettingsArgs),
+
+    /// Inspect service accounts, tokens and teams
+    ServiceAccounts(admin::ServiceAccountsArgs),
+
+    /// List your API tokens
+    Tokens(admin::TokensArgs),
+
+    /// List users and inspect human accounts
+    Users(admin::UsersArgs),
+
+    /// Export provisioning configuration
+    Provisioning(provisioning::ProvisioningArgs),
 
     #[command(about = "List and export audit events (global admins, API token with audit:read)")]
     Audit(audit::AuditArgs),

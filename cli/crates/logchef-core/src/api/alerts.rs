@@ -6,38 +6,10 @@
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
-use std::marker::PhantomData;
 
-use super::{ApiResponse, Client, null_as_default};
-use crate::error::{Error, Result};
-
-/// A response's `data` as the server sent it. Only `parse` reads it into the
-/// model, so `--output json` prints a field the model misreads unchanged.
-#[derive(Debug)]
-pub struct Data<T> {
-    pub raw: serde_json::Value,
-    model: PhantomData<fn() -> T>,
-}
-
-impl<T: DeserializeOwned> Data<T> {
-    pub(super) fn new(raw: serde_json::Value) -> Self {
-        Self {
-            raw,
-            model: PhantomData,
-        }
-    }
-
-    pub fn parse(&self) -> Result<T> {
-        serde_json::from_value(self.raw.clone()).map_err(|e| {
-            Error::other(format!(
-                "Failed to parse response: {e} (data: {})",
-                self.raw
-            ))
-        })
-    }
-}
+use super::{ApiResponse, Client, Data, null_as_default};
+use crate::Result;
 
 /// One rule from `GET /api/v1/alerts` or `GET /api/v1/alerts/:id`.
 #[derive(Debug, Deserialize)]
@@ -292,34 +264,6 @@ pub struct Destination {
 }
 
 impl Client {
-    pub(super) async fn get_data<T: DeserializeOwned>(&self, path: &str) -> Result<Data<T>> {
-        let response: ApiResponse<serde_json::Value> = self.get(path).await?;
-        Ok(Data::new(response.data))
-    }
-
-    pub(super) async fn post_data<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        body: &serde_json::Value,
-    ) -> Result<Data<T>> {
-        let response: ApiResponse<serde_json::Value> = self.post(path, body).await?;
-        Ok(Data::new(response.data))
-    }
-
-    pub(super) async fn put_data<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        body: &serde_json::Value,
-    ) -> Result<Data<T>> {
-        let response: ApiResponse<serde_json::Value> = self.put(path, body).await?;
-        Ok(Data::new(response.data))
-    }
-
-    pub(super) async fn delete_data<T: DeserializeOwned>(&self, path: &str) -> Result<Data<T>> {
-        let response: ApiResponse<serde_json::Value> = self.delete(path).await?;
-        Ok(Data::new(response.data))
-    }
-
     /// Lists the rules the caller can see, of one source or of all.
     pub async fn list_alerts(&self, source_id: Option<i64>) -> Result<Data<Vec<Alert>>> {
         let path = match source_id {
