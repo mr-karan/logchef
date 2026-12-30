@@ -175,6 +175,8 @@ func (s *Server) handleUpdateDashboard(c fiber.Ctx) error {
 	if updateErr := w.done(updateErr); updateErr != nil {
 		var stale *core.DashboardClientStaleError
 		switch {
+		case errors.Is(updateErr, core.ErrOutboundApprovalRequired):
+			return sendOutboundRefusal(c)
 		case errors.Is(updateErr, core.ErrInvalidDashboard):
 			return SendErrorWithType(c, fiber.StatusBadRequest, updateErr.Error(), models.ValidationErrorType)
 		case errors.Is(updateErr, core.ErrDashboardForbidden):
@@ -219,12 +221,15 @@ func (s *Server) handleDeleteDashboard(c fiber.Ctx) error {
 	}
 
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
-	_, _, delErr := core.DeleteDashboard(c.Context(), s.store, s.log, id, func(tx store.StoreOps, deleted *models.Dashboard, reports int) error {
+	_, _, delErr := core.DeleteDashboard(c.Context(), s.store, s.log, p, id, func(tx store.StoreOps, deleted *models.Dashboard, reports int) error {
 		auditSet(c, audit.DashboardTarget(deleted.ID, deleted.Name), audit.DashboardFields(deleted), nil)
 		auditDetail(c, "reports_removed", reports)
 		return w.record(tx)
 	})
 	if delErr := w.done(delErr); delErr != nil {
+		if errors.Is(delErr, core.ErrOutboundApprovalRequired) {
+			return sendOutboundRefusal(c)
+		}
 		if errors.Is(delErr, core.ErrDashboardNotFound) {
 			return SendErrorWithType(c, fiber.StatusNotFound, "Dashboard not found", models.NotFoundErrorType)
 		}

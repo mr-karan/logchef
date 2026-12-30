@@ -324,6 +324,9 @@ func RemoveMyReportRecipient(ctx context.Context, db store.StoreOps, p access.Pr
 	if err != nil {
 		return nil, err
 	}
+	if err := checkOutbound(ctx, db, p, id); err != nil {
+		return nil, err
+	}
 	err = db.RemoveReportUserRecipient(ctx, id, p.User.ID)
 	if err == nil {
 		return r, nil

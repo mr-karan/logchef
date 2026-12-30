@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mr-karan/logchef/internal/core"
+	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/internal/store/postgres/postgrestest"
 	"github.com/mr-karan/logchef/pkg/models"
@@ -39,7 +40,7 @@ func TestDashboardDeleteCountsAReportInsertedConcurrently(t *testing.T) {
 			return err
 		}
 		go func() {
-			_, n, err := core.DeleteDashboard(ctx, s, discardLogger(), dash.ID, nil)
+			_, n, err := core.DeleteDashboard(ctx, s, discardLogger(), access.SessionPrincipal(owner), dash.ID, nil)
 			result <- deleted{n, err}
 			close(done)
 		}()

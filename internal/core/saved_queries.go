@@ -262,7 +262,7 @@ func GetSavedQuery(ctx context.Context, db savedQueryGetter, log *slog.Logger, q
 // returns the query before and after the write, both read under the row lock
 // of the write.
 // record, when set, runs last in the transaction with the result.
-func UpdateSavedQuery(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, queryID int, name, description, queryContentJSON string, queryLanguage models.QueryLanguage, editorMode models.SavedQueryEditorMode,
+func UpdateSavedQuery(ctx context.Context, db store.Store, ds *datasource.Service, log *slog.Logger, p access.Principal, queryID int, name, description, queryContentJSON string, queryLanguage models.QueryLanguage, editorMode models.SavedQueryEditorMode,
 	record func(tx store.StoreOps, before, after *models.SavedQuery) error,
 ) (before, after *models.SavedQuery, err error) {
 	existing, err := db.GetSavedQuery(ctx, queryID)
@@ -292,6 +292,9 @@ func UpdateSavedQuery(ctx context.Context, db store.Store, ds *datasource.Servic
 		if before, err = tx.GetSavedQueryForUpdate(ctx, queryID); err != nil {
 			return err
 		}
+		if err := checkOutbound(ctx, tx, p, before); err != nil {
+			return err
+		}
 		if err := tx.UpdateSavedQuery(ctx, queryID, name, description, queryLanguage, editorMode, queryContentJSON); err != nil {
 			return err
 		}
@@ -317,7 +320,7 @@ func UpdateSavedQuery(ctx context.Context, db store.Store, ds *datasource.Servic
 // under the row lock of the delete, and the number of reports the delete
 // removed with it.
 // record, when set, runs last in the transaction with the result.
-func DeleteSavedQuery(ctx context.Context, db store.Store, log *slog.Logger, queryID int,
+func DeleteSavedQuery(ctx context.Context, db store.Store, log *slog.Logger, p access.Principal, queryID int,
 	record func(tx store.StoreOps, deleted *models.SavedQuery, reports int) error,
 ) (*models.SavedQuery, int, error) {
 	var deleted *models.SavedQuery
@@ -325,6 +328,9 @@ func DeleteSavedQuery(ctx context.Context, db store.Store, log *slog.Logger, que
 	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		var err error
 		if deleted, err = tx.GetSavedQueryForUpdate(ctx, queryID); err != nil {
+			return err
+		}
+		if err := checkOutbound(ctx, tx, p, deleted); err != nil {
 			return err
 		}
 		if reports, err = tx.DeleteSavedQueryReports(ctx, queryID); err != nil {
