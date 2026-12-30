@@ -94,28 +94,28 @@ func (m *Manager) kickDrain(ctx context.Context) {
 // to the destinations that episodeCloser names. It returns
 // models.ErrNotFound when nothing is open.
 //
-// check runs before closing any group. record runs last in the same transaction.
-func (m *Manager) ManualResolve(ctx context.Context, alertID models.AlertID, groupKey *string, message string, check, record func(tx store.StoreOps) error) error {
-	alert, err := m.db.GetAlert(ctx, alertID)
-	if err != nil {
-		return fmt.Errorf("failed to get alert: %w", err)
-	}
-	silences, err := m.db.ListAlertSilences(ctx, alert.SourceID)
-	if err != nil {
-		return fmt.Errorf("failed to list alert silences: %w", err)
-	}
-	now := time.Now().UTC()
-	c := &episodeCloser{alert: alert, silences: silences, out: &outbox{alert: alert, at: now}, log: m.log, now: now,
-		message: message, extra: map[string]string{"resolved_by": "manual"}, tag: "manual", mc: m.newMessageContext(ctx, alert)}
-	// Close exactly the groups that were read, in one transaction, so every
-	// closed group gets its resolved notification. A group that opens after
-	// the read stays open.
-	err = m.db.WithTx(ctx, func(tx store.StoreOps) error {
+// check receives the locked rule before any history row is locked. record
+// runs last in the same transaction.
+func (m *Manager) ManualResolve(ctx context.Context, alertID models.AlertID, groupKey *string, message string, check func(store.StoreOps, *models.Alert) error, record func(store.StoreOps) error) error {
+	var out outbox
+	err := m.db.WithTx(ctx, func(tx store.StoreOps) error {
+		alert, err := tx.GetAlertForUpdate(ctx, alertID)
+		if err != nil {
+			return fmt.Errorf("failed to get alert: %w", err)
+		}
 		if check != nil {
-			if err := check(tx); err != nil {
+			if err := check(tx, alert); err != nil {
 				return err
 			}
 		}
+		silences, err := tx.ListAlertSilences(ctx, alert.SourceID)
+		if err != nil {
+			return fmt.Errorf("failed to list alert silences: %w", err)
+		}
+		now := time.Now().UTC()
+		out = outbox{alert: alert, at: now}
+		c := &episodeCloser{alert: alert, silences: silences, out: &out, log: m.log, now: now,
+			message: message, extra: map[string]string{"resolved_by": "manual"}, tag: "manual", mc: newMessageContext(ctx, tx, m.log, alert)}
 		open, err := tx.ListOpenAlertHistory(ctx, alertID)
 		if err != nil {
 			return err
@@ -145,7 +145,7 @@ func (m *Manager) ManualResolve(ctx context.Context, alertID models.AlertID, gro
 	if err != nil {
 		return fmt.Errorf("failed to resolve alert history: %w", err)
 	}
-	if c.out.enqueued > 0 {
+	if out.enqueued > 0 {
 		m.kickDrain(ctx)
 	}
 	return nil

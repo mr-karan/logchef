@@ -260,7 +260,7 @@ func CreateAlertForPrincipal(ctx context.Context, db store.Store, ds *datasource
 		if err != nil {
 			return err
 		}
-		if err := checkOutbound(ctx, tx, p, &models.Alert{DestinationIDs: ids}); err != nil {
+		if err := checkAlertWrite(ctx, tx, p, ids); err != nil {
 			return err
 		}
 		if err := tx.CreateAlert(ctx, alert); err != nil {
@@ -576,19 +576,15 @@ func writeAlertUpdate(ctx context.Context, tx store.StoreOps, log *slog.Logger, 
 	if err != nil {
 		return nil, 0, err
 	}
-	// Enforce OAuth outbound guard under the row lock before any mutation.
 	var resolvedIDs []models.DestinationID
-	if err := checkOutbound(ctx, tx, p, before); err != nil {
-		return nil, 0, err
-	}
 	if requested != nil {
 		resolvedIDs, err = resolveAlertDestinations(ctx, tx, p.User, *requested, before.DestinationIDs)
 		if err != nil {
 			return nil, 0, err
 		}
-		if err := checkOutbound(ctx, tx, p, &models.Alert{DestinationIDs: resolvedIDs}); err != nil {
-			return nil, 0, err
-		}
+	}
+	if err := checkAlertWrite(ctx, tx, p, slices.Concat(before.DestinationIDs, resolvedIDs)); err != nil {
+		return nil, 0, err
 	}
 	if err := tx.UpdateAlert(ctx, alert); err != nil {
 		return nil, 0, err
@@ -653,7 +649,7 @@ func DeleteAlert(ctx context.Context, db store.Store, log *slog.Logger, p access
 		if deleted, err = tx.GetAlertForUpdate(ctx, alertID); err != nil {
 			return err
 		}
-		if err := checkOutbound(ctx, tx, p, deleted); err != nil {
+		if err := checkAlertWrite(ctx, tx, p, deleted.DestinationIDs); err != nil {
 			return err
 		}
 		return tx.DeleteAlert(ctx, alertID)
@@ -780,21 +776,18 @@ func ListAlertHistory(ctx context.Context, db store.StoreOps, alertID models.Ale
 // ResolveAlert checks the locked rule before the manager queues any resolved
 // notification. Without a manager, only the history changes.
 func ResolveAlert(ctx context.Context, db store.Store, manager *alerts.Manager, log *slog.Logger, p access.Principal, alertID models.AlertID, groupKey *string, message string, record func(store.StoreOps) error) error {
-	check := func(tx store.StoreOps) error {
-		if p.Method != access.AuthOAuth {
-			return nil
-		}
-		alert, err := tx.GetAlertForUpdate(ctx, alertID)
-		if err != nil {
-			return err
-		}
-		return checkOutbound(ctx, tx, p, alert)
+	check := func(tx store.StoreOps, alert *models.Alert) error {
+		return checkAlertWrite(ctx, tx, p, alert.DestinationIDs)
 	}
 	if manager != nil {
 		return manager.ManualResolve(ctx, alertID, groupKey, message, check, record)
 	}
 	return db.WithTx(ctx, func(tx store.StoreOps) error {
-		if err := check(tx); err != nil {
+		alert, err := tx.GetAlertForUpdate(ctx, alertID)
+		if err != nil {
+			return err
+		}
+		if err := check(tx, alert); err != nil {
 			return err
 		}
 		if err := resolveAlertHistory(ctx, tx, log, alertID, groupKey, message); err != nil {

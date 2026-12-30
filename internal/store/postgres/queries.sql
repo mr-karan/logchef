@@ -286,7 +286,7 @@ SELECT * FROM saved_queries WHERE id = $1;
 
 -- name: LockSavedQuery :one
 -- Lock a saved query row until the transaction ends
-SELECT id FROM saved_queries WHERE id = $1 FOR NO KEY UPDATE;
+SELECT id FROM saved_queries WHERE id = $1 FOR UPDATE;
 
 -- name: UpdateSavedQuery :exec
 -- Update a saved query's mutable fields
@@ -1129,7 +1129,7 @@ RETURNING id;
 
 -- name: LockDashboard :one
 -- Lock a dashboard row until the transaction ends
-SELECT id FROM dashboards WHERE id = $1 FOR NO KEY UPDATE;
+SELECT id FROM dashboards WHERE id = $1 FOR UPDATE;
 
 -- name: GetDashboard :one
 -- Look up one dashboard by id, with creator identity like ListDashboardSummaries.
@@ -2182,14 +2182,13 @@ SELECT * FROM reports WHERE id = sqlc.arg(id);
 -- name: ListReports :many
 SELECT * FROM reports ORDER BY name, id;
 
--- name: LockDashboardKey :one
--- FOR UPDATE, unlike LockDashboard, conflicts with the key share lock of a
--- foreign key check, so no report can be added to the dashboard until the
--- transaction ends.
-SELECT id FROM dashboards WHERE id = sqlc.arg(id) FOR UPDATE;
+-- name: ShareDashboardKey :one
+-- An unchanged foreign key skips the key share lock taken by an insert.
+-- Take it explicitly before replacing a report and its recipients.
+SELECT id FROM dashboards WHERE id = $1 FOR KEY SHARE;
 
--- name: LockSavedQueryKey :one
-SELECT id FROM saved_queries WHERE id = sqlc.arg(id) FOR UPDATE;
+-- name: ShareSavedQueryKey :one
+SELECT id FROM saved_queries WHERE id = $1 FOR KEY SHARE;
 
 -- name: DeleteDashboardReports :execrows
 DELETE FROM reports WHERE dashboard_id = sqlc.arg(dashboard_id);
@@ -2424,6 +2423,11 @@ RETURNING *;
 
 -- name: DeleteNotificationDestination :execrows
 DELETE FROM notification_destinations WHERE id = $1;
+
+-- name: LockNotificationDestinations :exec
+SELECT id FROM notification_destinations
+WHERE id = ANY(sqlc.arg(ids)::bigint[])
+ORDER BY id FOR SHARE;
 
 -- name: GetNotificationDestination :one
 SELECT * FROM notification_destinations WHERE id = $1;

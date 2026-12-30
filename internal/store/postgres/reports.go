@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/mr-karan/logchef/internal/store"
 	"github.com/mr-karan/logchef/internal/store/postgres/sqlc"
 	"github.com/mr-karan/logchef/pkg/models"
 )
@@ -63,7 +64,7 @@ func (s *Store) ListReports(ctx context.Context) ([]*models.Report, error) {
 // insert held the key share lock, and no later insert gets one. A missing
 // dashboard has no reports.
 func (s *Store) DeleteDashboardReports(ctx context.Context, dashboardID int) (int, error) {
-	if _, err := s.q.LockDashboardKey(ctx, int64(dashboardID)); err != nil {
+	if _, err := s.q.LockDashboard(ctx, int64(dashboardID)); err != nil {
 		if notFound(err) {
 			return 0, nil
 		}
@@ -77,7 +78,7 @@ func (s *Store) DeleteDashboardReports(ctx context.Context, dashboardID int) (in
 }
 
 func (s *Store) DeleteSavedQueryReports(ctx context.Context, queryID int) (int, error) {
-	if _, err := s.q.LockSavedQueryKey(ctx, int64(queryID)); err != nil {
+	if _, err := s.q.LockSavedQuery(ctx, int64(queryID)); err != nil {
 		if notFound(err) {
 			return 0, nil
 		}
@@ -107,9 +108,23 @@ func (s *Store) ListReportsForRecipient(ctx context.Context, userID models.UserI
 }
 
 func (s *Store) UpdateReport(ctx context.Context, r *models.Report) error {
+	if s.pool != nil {
+		return s.WithTx(ctx, func(tx store.StoreOps) error { return tx.UpdateReport(ctx, r) })
+	}
 	p, err := reportColumns(r)
 	if err != nil {
 		return err
+	}
+	// Lock the proposed source before the report, even when only the
+	// recipients change. Source deletes take these locks in the same order.
+	switch {
+	case r.DashboardID != nil:
+		_, err = s.q.ShareDashboardKey(ctx, int64(*r.DashboardID))
+	case r.SavedQueryID != nil:
+		_, err = s.q.ShareSavedQueryKey(ctx, int64(*r.SavedQueryID))
+	}
+	if err != nil {
+		return fmt.Errorf("locking source of report %d: %w", r.ID, translateNotFoundErr(err))
 	}
 	n, err := s.q.UpdateReport(ctx, sqlc.UpdateReportParams{
 		Name:          p.Name,

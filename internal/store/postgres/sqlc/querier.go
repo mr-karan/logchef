@@ -435,18 +435,14 @@ type Querier interface {
 	LockCollection(ctx context.Context, id int64) (int64, error)
 	// Lock a dashboard row until the transaction ends
 	LockDashboard(ctx context.Context, id int64) (int64, error)
-	// FOR UPDATE, unlike LockDashboard, conflicts with the key share lock of a
-	// foreign key check, so no report can be added to the dashboard until the
-	// transaction ends.
-	LockDashboardKey(ctx context.Context, id int64) (int64, error)
 	// Hold a transaction-scoped advisory lock
 	LockMembershipWrites(ctx context.Context, pgAdvisoryXactLock int64) error
+	LockNotificationDestinations(ctx context.Context, ids []int64) error
 	// Holds the report row until the transaction ends, so two replacements of
 	// its recipients run one after the other instead of merging.
 	LockReport(ctx context.Context, id int64) (int64, error)
 	// Lock a saved query row until the transaction ends
 	LockSavedQuery(ctx context.Context, id int64) (int64, error)
-	LockSavedQueryKey(ctx context.Context, id int64) (int64, error)
 	// Hold a transaction-scoped advisory lock, which also covers a key with no row
 	LockSettingWrites(ctx context.Context, pgAdvisoryXactLock int64) error
 	// Records an evaluation and the rule's summary state. last_triggered_at moves
@@ -573,6 +569,10 @@ type Querier interface {
 	SetUserManaged(ctx context.Context, arg SetUserManagedParams) error
 	// Set (or clear) a user's local-auth bcrypt hash
 	SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) error
+	// An unchanged foreign key skips the key share lock taken by an insert.
+	// Take it explicitly before replacing a report and its recipients.
+	ShareDashboardKey(ctx context.Context, id int64) (int64, error)
+	ShareSavedQueryKey(ctx context.Context, id int64) (int64, error)
 	// Ends the pending rows of one producer ref that no drain holds, as a newer
 	// row replaces them. A row a drain holds keeps its send and its outcome.
 	SupersedeDeliveries(ctx context.Context, arg SupersedeDeliveriesParams) (int64, error)
