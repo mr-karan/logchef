@@ -23,6 +23,12 @@ use crate::ui;
 pub struct FieldsArgs {
     /// Field to enumerate values for. Omit to list the source's fields.
     field: Option<String>,
+    /// Get values for all filterable fields in one request
+    #[arg(long, conflicts_with = "field")]
+    all: bool,
+    /// Narrow --all with a LogchefQL filter
+    #[arg(long, requires = "all")]
+    query: Option<String>,
 
     /// Team ID or name
     #[arg(long, short = 't')]
@@ -69,6 +75,28 @@ pub async fn run(args: FieldsArgs, global: GlobalArgs) -> Result<()> {
     let source_id =
         resolve_source(client, &mut cache, team_id, source, global.output_version).await?;
 
+    if args.all {
+        let end = Utc::now();
+        let start = end
+            - parse_lookback(args.since.as_deref().unwrap_or(&ctx.defaults.since))
+                .map_err(|_| logchef_core::Error::invalid_input("Invalid --since duration"))?;
+        let data = client
+            .all_field_values(
+                team_id,
+                source_id,
+                start,
+                end,
+                args.limit,
+                args.query.as_deref(),
+            )
+            .await?;
+        if matches!(args.output, OutputFormat::Jsonl) {
+            println!("{}", data.raw);
+        } else {
+            println!("{:#}", data.raw);
+        }
+        return Ok(());
+    }
     let columns = client
         .get_schema(team_id, source_id)
         .await

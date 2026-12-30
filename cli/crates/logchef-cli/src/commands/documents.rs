@@ -153,6 +153,20 @@ pub(super) enum Output {
 }
 
 impl Output {
+    pub fn value(self, data: Data<Value>) -> Result<()> {
+        self.show(data, |v| println!("{v:#}"))
+    }
+    pub fn mutation(
+        self,
+        version: OutputVersion,
+        action: WriteAction,
+        data: Data<Value>,
+        before: Option<Value>,
+        keys: &[&str],
+    ) -> Result<()> {
+        self.write(version, action, data, before, keys, |v| println!("{v:#}"))
+    }
+
     pub fn show<T: DeserializeOwned>(self, data: Data<T>, text: impl FnOnce(T)) -> Result<()> {
         match self {
             Self::Text => text(data.parse()?),

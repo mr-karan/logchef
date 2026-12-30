@@ -4,8 +4,9 @@ use tracing_subscriber::EnvFilter;
 
 use crate::commands::{
     advisor, agent, alerts, audit, auth, collections, completions, config, dashboards,
-    destinations, doctor, explain, fields, find, histogram, history, open, query, reports,
-    saved_queries, schema, shares, silences, skills, sources, sql, tail, teams, views, whoami,
+    destinations, doctor, explain, fields, find, histogram, history, investigate, open, query,
+    reports, saved_queries, schema, shares, silences, skills, sources, sql, tail, teams, views,
+    whoami,
 };
 
 const LONG_ABOUT: &str = "\
@@ -139,6 +140,15 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Cancel one of your running queries
+    Cancel(investigate::CancelArgs),
+
+    /// Get log entries around a timestamp
+    Context(investigate::ContextArgs),
+
+    /// Show server version and capabilities
+    Meta(investigate::MetaArgs),
+
     #[command(about = "Authenticate with Logchef server")]
     Auth(auth::AuthArgs),
 
@@ -275,6 +285,9 @@ impl Cli {
             Some(Commands::Query(args)) => query::run(args, global).await,
             Some(Commands::Sql(args)) => sql::run(args, global).await,
             Some(Commands::Explain(args)) => explain::run(args, global).await,
+            Some(Commands::Meta(args)) => investigate::meta(args, global).await,
+            Some(Commands::Context(args)) => investigate::context(args, global).await,
+            Some(Commands::Cancel(args)) => investigate::cancel(args, global).await,
             Some(Commands::Fields(args)) => fields::run(args, global).await,
             Some(Commands::Histogram(args)) => histogram::run(args, global).await,
             Some(Commands::History(args)) => history::run(args, global).await,

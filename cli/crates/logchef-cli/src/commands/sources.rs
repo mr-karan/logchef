@@ -1,6 +1,8 @@
+use super::documents::Target;
 use anyhow::{Context, Result};
-use clap::Args;
+use clap::{Args, Subcommand};
 use logchef_core::Config;
+use logchef_core::api::SourceDetail;
 use logchef_core::cache::Cache;
 use serde::Serialize;
 
@@ -12,13 +14,36 @@ use crate::ui;
 
 #[derive(Args)]
 pub struct SourcesArgs {
+    #[command(subcommand)]
+    command: Option<Command>,
     /// Team ID or name
-    #[arg(long, short = 't')]
+    #[arg(long, short = 't', global = true)]
     team: Option<String>,
 
     /// Output format
-    #[arg(long, default_value = "text")]
+    #[arg(long, global = true, default_value = "text")]
     output: OutputFormat,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show the full source configuration
+    Show(Target),
+    /// Inspect storage and schema statistics
+    Stats(Inspect),
+    /// Inspect recent source activity
+    Activity(Inspect),
+    /// List stream fields
+    StreamFields(Target),
+}
+
+#[derive(Args)]
+struct Inspect {
+    #[command(flatten)]
+    target: Target,
+    /// Bypass the inspection cache
+    #[arg(long)]
+    refresh: bool,
 }
 
 #[derive(Clone, Debug, clap::ValueEnum)]
@@ -63,6 +88,24 @@ pub async fn run(args: SourcesArgs, global: GlobalArgs) -> Result<()> {
         .await?
     };
 
+    if let Some(command) = args.command {
+        let (target, detail) = match command {
+            Command::Show(t) => (t, SourceDetail::Show),
+            Command::Stats(i) => (i.target, SourceDetail::Stats(i.refresh)),
+            Command::Activity(i) => (i.target, SourceDetail::Activity(i.refresh)),
+            Command::StreamFields(t) => (t, SourceDetail::StreamFields),
+        };
+        let id = target
+            .resolve("source", client.list_sources(team_id), |s| (s.id, &s.name))
+            .await?;
+        let data = client.source_detail(team_id, id, detail).await?;
+        if matches!(args.output, OutputFormat::Jsonl) {
+            println!("{}", data.raw);
+        } else {
+            println!("{:#}", data.raw);
+        }
+        return Ok(());
+    }
     let sources = client
         .list_sources(team_id)
         .await

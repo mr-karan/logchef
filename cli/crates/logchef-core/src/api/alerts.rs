@@ -292,12 +292,12 @@ pub struct Destination {
 }
 
 impl Client {
-    async fn get_data<T: DeserializeOwned>(&self, path: &str) -> Result<Data<T>> {
+    pub(super) async fn get_data<T: DeserializeOwned>(&self, path: &str) -> Result<Data<T>> {
         let response: ApiResponse<serde_json::Value> = self.get(path).await?;
         Ok(Data::new(response.data))
     }
 
-    async fn post_data<T: DeserializeOwned>(
+    pub(super) async fn post_data<T: DeserializeOwned>(
         &self,
         path: &str,
         body: &serde_json::Value,
@@ -306,7 +306,7 @@ impl Client {
         Ok(Data::new(response.data))
     }
 
-    async fn put_data<T: DeserializeOwned>(
+    pub(super) async fn put_data<T: DeserializeOwned>(
         &self,
         path: &str,
         body: &serde_json::Value,
@@ -315,7 +315,7 @@ impl Client {
         Ok(Data::new(response.data))
     }
 
-    async fn delete_data<T: DeserializeOwned>(&self, path: &str) -> Result<Data<T>> {
+    pub(super) async fn delete_data<T: DeserializeOwned>(&self, path: &str) -> Result<Data<T>> {
         let response: ApiResponse<serde_json::Value> = self.delete(path).await?;
         Ok(Data::new(response.data))
     }
