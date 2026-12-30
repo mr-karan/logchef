@@ -1,6 +1,7 @@
 mod admin;
 mod advisor;
 mod alerts;
+mod audit;
 mod collections;
 mod dashboards;
 mod destinations;
@@ -638,7 +639,7 @@ impl Client {
             };
             let path = format!(
                 "/api/v1/admin/audit-events?{}",
-                audit_query(filter, page_size, &current_cursor)
+                audit_query(filter, Some(page_size), &current_cursor)
             );
             let response: ApiResponse<AuditEventsPage> = self.get(&path).await?;
             events.extend(response.data.events);
@@ -708,7 +709,7 @@ impl Client {
 /// The server clamps a larger page to this.
 const AUDIT_PAGE_MAX: usize = 500;
 
-fn audit_query(filter: &AuditEventFilter, limit: usize, cursor: &str) -> String {
+fn audit_query(filter: &AuditEventFilter, limit: Option<usize>, cursor: &str) -> String {
     let time =
         |t: &chrono::DateTime<chrono::Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let mut query = url::form_urlencoded::Serializer::new(String::new());
@@ -720,7 +721,12 @@ fn audit_query(filter: &AuditEventFilter, limit: usize, cursor: &str) -> String 
         ("target_type", filter.target_type.clone()),
         ("target_id", filter.target_id.clone()),
         ("outcome", filter.outcome.clone()),
-        ("limit", Some(limit.to_string())),
+        ("team_id", filter.team_id.map(|id| id.to_string())),
+        ("source_id", filter.source_id.map(|id| id.to_string())),
+        ("auth_method", filter.auth_method.clone()),
+        ("credential_id", filter.credential_id.clone()),
+        ("order", filter.order.clone()),
+        ("limit", limit.map(|v| v.to_string())),
         ("cursor", Some(cursor.to_owned()).filter(|c| !c.is_empty())),
     ];
     for (key, value) in pairs {

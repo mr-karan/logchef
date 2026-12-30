@@ -6,7 +6,6 @@ DELETE /api/v1/query-shares/:token
 DELETE /api/v1/saved-queries/:queryID
 DELETE /api/v1/teams/:teamID/sources/:sourceID/views/:viewID
 DELETE /api/v1/teams/:teamID/sources/:sourceID/views/:viewID/default
-GET /api/v1/admin/audit-events/export
 GET /api/v1/alerts/:alertID
 GET /api/v1/alerts/:alertID/instances
 GET /api/v1/collections/:collectionID

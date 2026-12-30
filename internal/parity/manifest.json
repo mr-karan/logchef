@@ -387,7 +387,7 @@
     "route": "GET /api/v1/admin/audit-events/export",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "audit export"
   },
   {
     "route": "GET /api/v1/admin/provisioning/export",

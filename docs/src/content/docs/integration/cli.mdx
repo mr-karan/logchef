@@ -1129,9 +1129,16 @@ for activity. The last two commands need `saved_queries:read` and
 
 ### Audit
 
+`audit export` streams NDJSON to stdout or creates a new file with `--out`.
+Narrow the time range if more than 100,000 events match. The server logs
+the export itself. Both list and export support `--auth-method`,
+`--credential-id`, `--source-id`, `--team-id` and `--order asc|desc`.
+
 The `audit list` command filters [audit events](/operations/audit-log/#from-the-cli), including the `query.run` event of every query. It needs a global admin's API token with the `audit:read` scope.
 
 ```bash
+logchef audit export --action query.run --since 24h --out queries.ndjson
+logchef audit export --team-id 2 --order asc
 logchef audit list --action query.run --since 24h
 logchef audit list --target source:7 --output jsonl
 logchef audit list --limit 50 --cursor "<next_cursor>" --output-version 2 --output json
