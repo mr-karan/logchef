@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- On ClickHouse, `~` and `!~` now ignore case for non-ASCII letters too, so
+  `body~"MÜLLER"` matches "Müller". ([#540](https://github.com/mr-karan/logchef/issues/540))
+
 ## [2.11.1] - 2026-12-30
 
 This patch fixes Ask Chef answers that ended without any text. There are no
