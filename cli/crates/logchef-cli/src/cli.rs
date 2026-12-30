@@ -171,7 +171,7 @@ enum Commands {
     #[command(about = "List and run saved collections")]
     Collections(collections::CollectionsArgs),
 
-    #[command(name = "saved-queries", about = "List and run saved queries")]
+    #[command(name = "saved-queries", about = "List, run and manage saved queries")]
     SavedQueries(saved_queries::SavedQueriesArgs),
 
     #[command(about = "List saved Explorer views")]
@@ -773,7 +773,7 @@ mod tests {
         assert!(!skill_documents_command(CORE_SKILL_MD, "dashboards get"));
         assert!(!skill_documents_command(
             CORE_SKILL_MD,
-            "saved-queries create"
+            "saved-queries nonexistent"
         ));
         assert!(!skill_documents_command(CORE_SKILL_MD, "sql --nonexistent"));
     }

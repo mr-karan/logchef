@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The CLI can inspect, create, edit and delete saved queries.
+
 ### Fixed
 - On ClickHouse, `~` and `!~` now ignore case for non-ASCII letters too, so
   `body~"MÜLLER"` matches "Müller". ([#540](https://github.com/mr-karan/logchef/issues/540))

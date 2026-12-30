@@ -17,21 +17,29 @@ use logchef_core::timerange::{ResolvedTimeRange, TimeInput, resolve_time_range};
 use serde::Serialize;
 use url::Url;
 
+use super::documents::{DeleteArgs, Input, Output, Target, require_token};
 use crate::cli::{GlobalArgs, OutputVersion};
 use crate::commands::{IdentifierFlags, query, resolve_source, resolve_team};
 use crate::session;
-use crate::ui;
+use crate::ui::{self, WriteAction};
 
 #[derive(Args)]
 #[command(after_help = "EXAMPLES:
   # List all saved queries you can see
   logchef saved-queries
 
+  # Inspect or change a saved query. Writes require an API token with saved_queries:write.
+  logchef saved-queries get 14 --output json
+  logchef saved-queries update 14 --file patch.json
+
   # Run a saved query by id, name, or an explorer URL
   logchef saved-queries 14
-  logchef saved-queries 'Checkout 5xx' --since 1h
+  logchef saved-queries 'Checkout 5xx'
   logchef saved-queries 'https://logs.example.com/logs/explore?team=8&source=11&id=14'")]
 pub struct SavedQueriesArgs {
+    #[command(subcommand)]
+    command: Option<Manage>,
+
     /// Saved-query name, numeric ID, or explorer URL. Lists saved queries if omitted.
     query: Option<String>,
 
@@ -115,9 +123,129 @@ struct QuerySelector {
     url_source_id: Option<i64>,
 }
 
+#[derive(clap::Subcommand)]
+enum Manage {
+    /// Inspect a saved query without running it
+    Get {
+        #[command(flatten)]
+        query: Target,
+        #[arg(long, default_value = "text")]
+        output: Output,
+    },
+    /// Create from JSON with name, source_id, query_language and a query_content string. Requires an API token with saved_queries:write.
+    Create {
+        #[command(flatten)]
+        input: Input,
+        #[arg(long, default_value = "text")]
+        output: Output,
+    },
+    /// Change only the fields in the JSON object. Requires an API token with saved_queries:write.
+    Update {
+        #[command(flatten)]
+        query: Target,
+        #[command(flatten)]
+        input: Input,
+        #[arg(long, default_value = "text")]
+        output: Output,
+    },
+    /// Delete a query and its reports. Requires an API token with saved_queries:write.
+    Delete {
+        #[command(flatten)]
+        query: Target,
+        #[command(flatten)]
+        delete: DeleteArgs,
+        #[arg(long, default_value = "text")]
+        output: Output,
+    },
+}
+
+const EDITABLE: &[&str] = &[
+    "name",
+    "description",
+    "query_language",
+    "editor_mode",
+    "query_content",
+];
+
+async fn query_id(client: &Client, query: Target) -> Result<i64> {
+    query
+        .resolve("Saved query", client.list_saved_queries(None), |q| {
+            (q.id, &q.name)
+        })
+        .await
+}
+
+fn summary(query: Collection) {
+    println!(
+        "Saved query {}: {} (source {}, {})",
+        query.id, query.name, query.source_id, query.query_language
+    );
+}
+
+async fn manage(command: Manage, s: &session::AuthedSession, global: &GlobalArgs) -> Result<()> {
+    let client = &s.client;
+    let version = global.output_version;
+    if !matches!(command, Manage::Get { .. }) {
+        require_token(s, global, "saved_queries:write")?;
+    }
+    match command {
+        Manage::Get { query, output } => {
+            let id = query_id(client, query).await?;
+            output.show(client.get_saved_query(id).await?, summary)
+        }
+        Manage::Create { input, output } => {
+            let fields = [EDITABLE, &["source_id", "created_from_team_id"]].concat();
+            let body = input.read("saved query", &fields)?;
+            output.write(
+                version,
+                WriteAction::Created,
+                client.create_saved_query(&body).await?,
+                None,
+                &[],
+                summary,
+            )
+        }
+        Manage::Update {
+            query,
+            input,
+            output,
+        } => {
+            let body = input.read("saved query update", EDITABLE)?;
+            let id = query_id(client, query).await?;
+            let before = output.before(version, client.get_saved_query(id)).await?;
+            output.write(
+                version,
+                WriteAction::Updated,
+                client.update_saved_query(id, &body).await?,
+                before,
+                EDITABLE,
+                summary,
+            )
+        }
+        Manage::Delete {
+            query,
+            delete,
+            output,
+        } => {
+            let id = query_id(client, query).await?;
+            delete
+                .run(
+                    &format!("saved query {id} and its reports"),
+                    client.delete_saved_query(id),
+                    output,
+                    version,
+                )
+                .await
+        }
+    }
+}
+
 pub async fn run(args: SavedQueriesArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
+    if let Some(command) = args.command {
+        return manage(command, &s, &global).await;
+    }
     let (client, ctx) = (&s.client, &s.ctx);
 
     let mut cache = Cache::new(&ctx.server_url);

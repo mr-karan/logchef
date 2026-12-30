@@ -9,6 +9,7 @@ pub mod config;
 pub mod dashboards;
 pub mod destinations;
 pub mod doctor;
+mod documents;
 pub mod explain;
 pub mod fields;
 pub mod find;

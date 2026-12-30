@@ -656,6 +656,7 @@
     "route": "POST /api/v1/saved-queries",
     "tier": "A",
     "effect": "write",
+    "cli": "saved-queries create",
     "planned": true
   },
   {
@@ -663,18 +664,20 @@
     "tier": "A",
     "effect": "read",
     "mcp": "get_saved_query",
-    "planned": true
+    "cli": "saved-queries get"
   },
   {
     "route": "PUT /api/v1/saved-queries/:queryID",
     "tier": "A",
     "effect": "write",
+    "cli": "saved-queries update",
     "planned": true
   },
   {
     "route": "DELETE /api/v1/saved-queries/:queryID",
     "tier": "A",
     "effect": "destructive",
+    "cli": "saved-queries delete",
     "planned": true
   },
   {
