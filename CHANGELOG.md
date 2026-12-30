@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Ask Chef no longer ends with "Answer cut off at the length limit" and no
+  answer when the model thinks for a while first. That hidden thinking counts
+  towards the length limit of a model call, which is now 8,192 tokens instead
+  of 2,048.
+- Ask Chef answers with what it has when slow queries use up its time. It starts
+  no new tool calls after 2 minutes and has 3 minutes in total. Before, it
+  stopped after 2 minutes, often without an answer.
+
 ## [2.11.0] - 2026-12-27
 
 ### Check before you upgrade
