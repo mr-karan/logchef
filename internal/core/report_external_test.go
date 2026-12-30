@@ -428,3 +428,75 @@ func testOutboundReportDelivery(t *testing.T, rr *ReportRunner, mailer *fakeMail
 		t.Fatalf("internal recipient did not receive the report: %v", sent)
 	}
 }
+
+func TestManualRunClaimPolicy(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) {
+			e := newReportEnv(t)
+			ctx := t.Context()
+			setExternal(t, e, true, "*")
+			r := e.create()
+			grant := access.OAuthPrincipal(e.owner, 1, "client", nil)
+			run, err := e.rr.StartManualRun(ctx, grant, r.ID, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const addr = "outside@example.org"
+			rows := []models.ReportRecipient{{Kind: models.ReportRecipientEmail, Email: addr}}
+			if mixed {
+				rows = append(rows, models.ReportRecipient{Kind: models.ReportRecipientUser, UserID: &e.owner.ID})
+			}
+			if err := e.db.ReplaceReportRecipients(ctx, r.ID, rows); err != nil {
+				t.Fatal(err)
+			}
+			e.rr.Execute(ctx, run, ReportRunToAll)
+			history, err := e.db.ListReportRuns(ctx, r.ID, 0, 1)
+			if err != nil || len(history) != 1 {
+				t.Fatalf("run history: %v, %v", history, err)
+			}
+			if d := deliveriesByTarget(history[0])[addr]; d.Status != models.ReportDeliverySkipped || d.Reason != "outbound_policy" {
+				t.Errorf("late recipient = %+v, want skipped/outbound_policy", d)
+			}
+			if !mixed && (history[0].Status != models.ReportRunSkipped || history[0].Reason != models.ReportReasonOutboundPolicy) {
+				t.Errorf("run = %s/%s, want skipped/outbound_policy", history[0].Status, history[0].Reason)
+			}
+			sent := e.mailer.messages()
+			if len(sent) != 1 || sent[0].to != e.owner.Email || strings.Contains(sent[0].msg.Text, "external") == mixed {
+				t.Errorf("want only the owner's copy or skip notice, got %d sends", len(sent))
+			}
+		})
+	}
+}
+
+func TestManualRunStaleReservation(t *testing.T) {
+	e := newReportEnv(t)
+	for name, p := range map[string]access.Principal{"session": access.SessionPrincipal(e.owner), "token": access.APITokenPrincipal(e.owner, &models.APIToken{ID: 1})} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			r := e.create()
+			req := IdempotencyRequest{Principal: p, Action: oauth.ActionReportRun, Key: "run"}
+			stale := mustReserve(t, e.db, req, time.Now().Add(-3*time.Minute))
+			current := mustReserve(t, e.db, req, time.Now())
+			if _, err := e.rr.StartManualRun(ctx, p, r.ID, stale); !errors.Is(err, ErrIdempotencyUnknown) {
+				t.Fatalf("stale owner: %v", err)
+			}
+			if _, err := e.rr.StartManualRun(ctx, p, r.ID, current); err != nil {
+				t.Fatalf("new owner: %v", err)
+			}
+		})
+	}
+}
+
+func TestRemoveUnrelatedRecipient(t *testing.T) {
+	e := newReportEnv(t)
+	ctx := t.Context()
+	r := e.create()
+	unrelated := newTestUser(t, e.db, "unrelated@example.org", "Unrelated")
+	grant := access.OAuthPrincipal(unrelated, 1, "client", nil)
+	if err := e.db.ReplaceReportRecipients(ctx, r.ID, []models.ReportRecipient{{Kind: models.ReportRecipientEmail, Email: "outside@example.org"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RemoveMyReportRecipient(ctx, e.db, grant, r.ID); !errors.Is(err, ErrReportNotFound) {
+		t.Fatalf("unrelated caller: %v, want not found", err)
+	}
+}

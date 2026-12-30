@@ -55,6 +55,18 @@ func testIdempotency(t *testing.T, db store.Store) {
 		}
 		mustReserve(t, db, req, now)
 	})
+	t.Run("panic", func(t *testing.T) {
+		req.Key = "panic"
+		func() {
+			defer func() {
+				if recover() != "stop" {
+					t.Fatal("handler panic was swallowed")
+				}
+			}()
+			_, _, _ = DoIdempotent(t.Context(), db, req, func(*Reservation) (IdempotencyResult, error) { panic("stop") })
+		}()
+		mustReserve(t, db, req, time.Now())
+	})
 	t.Run("rollback", func(t *testing.T) { testIdempotencyRollback(t, db, req) })
 	t.Run("isolation", func(t *testing.T) {
 		req.Key = "isolation"

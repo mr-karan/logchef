@@ -43,6 +43,11 @@ func checkSealedKey(t *testing.T, db store.Store, key store.IdempotencyKey, expi
 	if ok, err := db.ReleaseIdempotencyKey(ctx, "second"); err != nil || ok {
 		t.Fatalf("released a sealed key: %v %v", ok, err)
 	}
+	for _, status := range []int{99, 600} {
+		if ok, err := db.CompleteIdempotencyKey(ctx, "second", status, "", expires); err == nil || ok {
+			t.Fatalf("accepted invalid status %d", status)
+		}
+	}
 	const body = `{"id":1}`
 	if ok, err := db.CompleteIdempotencyKey(ctx, "second", http.StatusAccepted, body, expires); err != nil || !ok {
 		t.Fatalf("complete: %v %v", ok, err)
