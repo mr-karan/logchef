@@ -208,7 +208,7 @@ enum Commands {
     #[command(about = "Create, inspect and revoke query share links")]
     Shares(shares::SharesArgs),
 
-    #[command(about = "List audit events (global admins, API token with audit:read)")]
+    #[command(about = "List and export audit events (global admins, API token with audit:read)")]
     Audit(audit::AuditArgs),
 
     #[command(about = "Manage scheduled reports, inspect runs and send email")]

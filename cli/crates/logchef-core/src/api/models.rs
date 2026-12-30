@@ -1051,6 +1051,11 @@ pub struct AuditEventsResult {
 /// `from` the server starts seven days before `to`.
 #[derive(Debug, Clone, Default)]
 pub struct AuditEventFilter {
+    pub team_id: Option<i64>,
+    pub source_id: Option<i64>,
+    pub auth_method: Option<String>,
+    pub credential_id: Option<String>,
+    pub order: Option<String>,
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
     /// An exact action, or a resource with a trailing dot such as `source.`.

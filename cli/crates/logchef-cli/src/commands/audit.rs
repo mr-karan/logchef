@@ -34,10 +34,28 @@ pub struct AuditArgs {
 enum AuditCommand {
     /// List audit events, newest first.
     List(ListArgs),
+    /// Stream matching audit events as NDJSON, one per line
+    Export {
+        #[command(flatten)]
+        filters: Filters,
+        /// Write to a new file instead of stdout
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
 }
 
-#[derive(Args)]
-struct ListArgs {
+#[derive(Args, Default)]
+struct Filters {
+    #[arg(long)]
+    team_id: Option<i64>,
+    #[arg(long)]
+    source_id: Option<i64>,
+    #[arg(long)]
+    auth_method: Option<String>,
+    #[arg(long)]
+    credential_id: Option<String>,
+    #[arg(long,value_parser=["asc","desc"])]
+    order: Option<String>,
     /// Start of the range: a lookback such as 24h or 7d, or an RFC 3339
     /// time. Default: 7 days before --until.
     #[arg(long)]
@@ -63,7 +81,12 @@ struct ListArgs {
     /// Outcome.
     #[arg(long)]
     outcome: Option<Outcome>,
+}
 
+#[derive(Args)]
+struct ListArgs {
+    #[command(flatten)]
+    filters: Filters,
     /// Maximum number of events. The CLI pages through the results.
     #[arg(long, short = 'l', default_value_t = 100)]
     limit: usize,
@@ -97,6 +120,28 @@ enum OutputFormat {
 pub async fn run(args: AuditArgs, global: GlobalArgs) -> Result<()> {
     match args.command {
         AuditCommand::List(args) => list(args, global).await,
+        AuditCommand::Export { filters, out } => {
+            use std::io::Write;
+            let filter = build_filter(&filters, Utc::now())?;
+            let s = session::authed(&Config::load()?, &global)?;
+            let mut response = s
+                .client
+                .export_audit_events(&filter)
+                .await
+                .map_err(explain_forbidden)?;
+            let mut writer: Box<dyn Write> = match out {
+                Some(path) => Box::new(
+                    std::fs::File::create_new(&path)
+                        .with_context(|| format!("Cannot create {}", path.display()))?,
+                ),
+                None => Box::new(std::io::stdout().lock()),
+            };
+            while let Some(chunk) = response.chunk().await.map_err(logchef_core::Error::from)? {
+                writer.write_all(&chunk)?;
+            }
+            writer.flush()?;
+            Ok(())
+        }
     }
 }
 
@@ -104,7 +149,7 @@ async fn list(args: ListArgs, global: GlobalArgs) -> Result<()> {
     if !args.all && args.limit == 0 {
         return Err(logchef_core::Error::invalid_input("--limit must be at least 1").into());
     }
-    let filter = build_filter(&args, Utc::now())?;
+    let filter = build_filter(&args.filters, Utc::now())?;
     let config = Config::load().context("Failed to load config")?;
     let s = session::authed(&config, &global)?;
 
@@ -135,12 +180,17 @@ async fn list(args: ListArgs, global: GlobalArgs) -> Result<()> {
     Ok(())
 }
 
-fn build_filter(args: &ListArgs, now: DateTime<Utc>) -> Result<AuditEventFilter> {
+fn build_filter(args: &Filters, now: DateTime<Utc>) -> Result<AuditEventFilter> {
     let (target_type, target_id) = match args.target.as_deref() {
         None => (None, None),
         Some(target) => parse_target(target)?,
     };
     Ok(AuditEventFilter {
+        team_id: args.team_id,
+        source_id: args.source_id,
+        auth_method: args.auth_method.clone(),
+        credential_id: args.credential_id.clone(),
+        order: args.order.clone(),
         from: args
             .since
             .as_deref()
@@ -312,18 +362,15 @@ mod tests {
         "2026-11-16T12:00:00Z".parse().expect("parse now")
     }
 
-    fn args(since: Option<&str>, target: Option<&str>) -> ListArgs {
-        ListArgs {
+    fn args(since: Option<&str>, target: Option<&str>) -> Filters {
+        Filters {
             since: since.map(str::to_owned),
             until: None,
             action: Some("source.".to_owned()),
             actor: Some(3),
             target: target.map(str::to_owned),
             outcome: Some(Outcome::Failure),
-            limit: 100,
-            cursor: None,
-            all: false,
-            output: OutputFormat::Table,
+            ..Filters::default()
         }
     }
 
