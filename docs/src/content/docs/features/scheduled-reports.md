@@ -352,11 +352,15 @@ deliveries.
 
 ## CLI
 
-The [CLI](/integration/cli/#reports) lists reports, reads their run history
-and sends one now. It does not create or edit a report.
+The [CLI](/integration/cli/#reports) creates, updates and deletes reports.
+You can also pause and resume delivery, claim a report without an active
+owner, and remove yourself as a direct recipient. Preview renders an email
+without sending it. The final command below sends real email to every recipient.
 
 ```bash
 logchef reports list
+logchef reports get 4 --output json
+logchef reports preview-email 4
 logchef reports runs 4
 logchef reports run 4 --all
 ```

@@ -90,3 +90,55 @@ fn sends_only_to_self_by_default_and_preserves_the_accepted_run() {
         );
     }
 }
+
+#[test]
+fn run_history_uses_the_last_returned_id_as_cursor_and_keeps_v1_arrays() {
+    let api = ApiTest::new("run-history");
+    let path = "/api/v1/reports/3/runs";
+    let row = |id: i64| json!({"id":id,"report_id":3,"trigger":"manual","status":"sent","scheduled_for":"2026-01-01T00:00:00Z","started_at":"2026-01-01T00:00:00Z"});
+    api.server
+        .stub("GET", path, Stub::data(json!([row(9), row(6)])));
+    let out = api.invoke(
+        &[
+            "reports",
+            "runs",
+            "3",
+            "--limit",
+            "1",
+            "--output-version",
+            "2",
+        ],
+        "",
+    );
+    assert_success(&out);
+    let data = serde_json::from_str::<Value>(&stdout(&out)).unwrap();
+    assert_eq!(data["next_cursor"], "9");
+    assert_eq!(data["items"].as_array().unwrap().len(), 1);
+    api.server.stub("GET", path, Stub::data(json!([row(6)])));
+    let out = api.invoke(
+        &[
+            "reports",
+            "runs",
+            "3",
+            "--cursor",
+            "9",
+            "--all",
+            "--output-version",
+            "2",
+        ],
+        "",
+    );
+    assert_success(&out);
+    assert_eq!(
+        api.server.requests_to("GET", path)[1].path,
+        "/api/v1/reports/3/runs?limit=100&before=9"
+    );
+    assert!(serde_json::from_str::<Value>(&stdout(&out)).unwrap()["next_cursor"].is_null());
+    let out = api.invoke(&["reports", "runs", "3"], "");
+    assert_success(&out);
+    assert!(
+        serde_json::from_str::<Value>(&stdout(&out))
+            .unwrap()
+            .is_array()
+    );
+}

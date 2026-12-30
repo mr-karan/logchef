@@ -1032,6 +1032,8 @@ ID     NAME                         SOURCE                   SCHEDULE           
 
 ```bash
 logchef reports runs 4
+logchef reports runs 4 --limit 10 --cursor 42 --output-version 2 --output json
+logchef reports runs 4 --all
 ```
 
 ```
@@ -1047,6 +1049,10 @@ ID       STARTED (UTC)      TRIGGER   STATUS       REASON                 PANELS
 logchef reports run 4          # send to you now
 logchef reports run 4 --all    # send to every recipient now
 ```
+
+With output version 2, `runs --output json` returns `items` and `next_cursor`.
+Pass the cursor to `--cursor` to fetch older runs. `--all` on **runs** lists
+all retained history. On **run**, `--all` sends email to all recipients.
 
 `run <id>` starts a manual run and returns at once with its ID; follow it with `reports runs`. Only the owner and global admins start one. A report allows one manual run per minute, and a run while another is in flight is refused.
 
