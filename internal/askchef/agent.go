@@ -22,7 +22,11 @@ import (
 )
 
 // TurnTimeout bounds one turn.
-const TurnTimeout = 120 * time.Second
+const TurnTimeout = 180 * time.Second
+
+// toolTimeout is how far into a turn tool calls may start. The rest of
+// TurnTimeout is for the last tool call and the answer.
+const toolTimeout = 120 * time.Second
 
 // ErrPreempted is the cancel cause of a turn that a newer turn from the same
 // user replaced.
@@ -30,8 +34,11 @@ var ErrPreempted = errors.New("a newer turn replaced this turn")
 
 // Turn limits.
 const (
-	maxToolCalls       = 12
-	maxOutputTokens    = 2048
+	maxToolCalls = 12
+	// maxOutputTokens caps one model call. Models such as Claude Sonnet 5.5
+	// think by default, and that thinking counts here although Logchef never
+	// receives its text, so the cap is well above the length of an answer.
+	maxOutputTokens    = 8192
 	maxToolResultBytes = 12 * 1024
 	maxErrorChars      = 300
 	// maxInputTokens is the input token budget of a turn, summed over its
@@ -46,6 +53,9 @@ func limitNote(limit StopReason) string {
 	used := fmt.Sprintf("all %d tool calls", maxToolCalls)
 	if limit == StopBudget {
 		used = "its token budget"
+	}
+	if limit == StopDeadline {
+		used = "its time for tool calls"
 	}
 	return "[This turn has used " + used + ". Do not call tools. Answer now from the results above, and list what you could not check under **Not established**.]"
 }
@@ -98,6 +108,7 @@ func (f *failure) Unwrap() error { return f.err }
 // turnRun is the state of one running turn.
 type turnRun struct {
 	agent     *Agent
+	started   time.Time
 	log       *slog.Logger
 	send      func(Event)
 	tools     *toolbox
@@ -117,7 +128,8 @@ func (a *Agent) Run(ctx context.Context, turn Turn, emit func(Event) bool) {
 	defer cancel()
 
 	run := &turnRun{
-		agent: a,
+		agent:   a,
+		started: started,
 		log: a.log.With("user_id", turn.Principal.User.ID, "team_id", turn.Request.TeamID,
 			"source_id", turn.Request.SourceID),
 		send: func(ev Event) {
@@ -201,8 +213,15 @@ func (r *turnRun) converse(ctx context.Context, system string) (StopReason, erro
 		}
 		results := make([]ai.ChatBlock, 0, len(uses)+1)
 		for _, use := range uses {
-			if limit == StopBudget {
-				results = append(results, ai.ToolResultBlock{ToolUseID: use.ID, Text: "[tool not run: this turn has used its token budget]", IsError: true})
+			if limit == "" && time.Since(r.started) >= toolTimeout {
+				limit = StopDeadline
+			}
+			if limit != "" {
+				text := "[tool not run: this turn has used its token budget]"
+				if limit == StopDeadline {
+					text = "[tool not run: this turn has used its time for tool calls]"
+				}
+				results = append(results, ai.ToolResultBlock{ToolUseID: use.ID, Text: text, IsError: true})
 				continue
 			}
 			result, refusedCall := r.runTool(ctx, use)

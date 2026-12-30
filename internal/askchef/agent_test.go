@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mr-karan/logchef/internal/ai"
@@ -1080,6 +1081,48 @@ func TestTurnStreamCutByTheDeadlineEndsAsDeadline(t *testing.T) {
 	if done := events[1].(askchef.Done); done.StopReason != askchef.StopDeadline {
 		t.Fatalf("done = %+v, want deadline", done)
 	}
+}
+
+// slowChat takes delay before its first reply.
+type slowChat struct {
+	*scriptedChat
+	delay time.Duration
+}
+
+func (c *slowChat) Stream(ctx context.Context, req ai.ChatRequest, onText func(string)) (ai.ChatResponse, error) {
+	delay := c.delay
+	c.delay = 0
+	select {
+	case <-ctx.Done():
+		return ai.ChatResponse{}, ctx.Err()
+	case <-time.After(delay):
+	}
+	return c.scriptedChat.Stream(ctx, req, onText)
+}
+
+// A slow turn stops calling tools while there is still time to answer.
+func TestTurnAnswersBeforeTheDeadline(t *testing.T) {
+	w := newWorld(t)
+	synctest.Test(t, func(t *testing.T) {
+		script := &scriptedChat{replies: []ai.ChatResponse{
+			reply(toolUse("tu-1", "get_sources", map[string]any{}), toolUse("tu-2", "get_sources", map[string]any{})),
+			reply(ai.TextBlock{Text: "Here is what I found."}),
+		}}
+		events := w.run(t, &slowChat{scriptedChat: script, delay: 130 * time.Second}, access.AssistantPrincipal(w.member), w.request())
+
+		if got, want := eventNames(events), []string{"text", "done"}; !slices.Equal(got, want) {
+			t.Fatalf("events = %v, want %v", got, want)
+		}
+		if done := events[1].(askchef.Done); done.StopReason != askchef.StopDeadline || done.ToolCalls != 0 {
+			t.Fatalf("done = %+v, want deadline with no tool calls", done)
+		}
+		final := script.request(1)
+		last := final.Messages[len(final.Messages)-1].Blocks
+		note, ok := last[len(last)-1].(ai.TextBlock)
+		if len(toolResults(final)) != 2 || !ok || !strings.Contains(note.Text, "time for tool calls. Do not call tools") {
+			t.Fatalf("final request ends %#v", last)
+		}
+	})
 }
 
 func TestTurnPreemptedDuringAToolCall(t *testing.T) {
