@@ -279,7 +279,7 @@ func TestFailedToCancelHeldDeliveryKeepsEpisodeOpen(t *testing.T) {
 			failure := errors.New("delivery store unavailable")
 			m.db = cancelFailureStore{Store: db, err: failure}
 			if mode == "manual resolve" {
-				if err := m.ManualResolve(ctx, alert.ID, nil, "checked", nil); !errors.Is(err, failure) {
+				if err := m.ManualResolve(ctx, alert.ID, nil, "checked", nil, nil); !errors.Is(err, failure) {
 					t.Errorf("manual resolve = %v, want the cancellation failure", err)
 				}
 			} else if err := m.handleResolved(ctx, alert, 1); err != nil {

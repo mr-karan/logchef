@@ -493,7 +493,7 @@ func TestManualResolveOneGroup(t *testing.T) {
 	f.tick(t, groupedResult(row("checkout", 12), row("search", 30)))
 	f.queue.take()
 	key := `["checkout"]`
-	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, &key, "fixed", nil); err != nil {
+	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, &key, "fixed", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.sent = f.queue.take()
@@ -503,11 +503,11 @@ func TestManualResolveOneGroup(t *testing.T) {
 	if got, want := f.instances(t), map[string]models.AlertInstanceState{"search": "firing"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("instances after resolving checkout = %v, want %v", got, want)
 	}
-	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, &key, "again", nil); !models.IsNotFound(err) {
+	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, &key, "again", nil, nil); !models.IsNotFound(err) {
 		t.Errorf("second resolve of checkout err = %v, want not found", err)
 	}
 	f.queue.take()
-	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "all", nil); err != nil {
+	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "all", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.sent = f.queue.take()
@@ -521,7 +521,7 @@ func TestManualResolveAllGroups(t *testing.T) {
 	f := newGroupedFixture(t)
 	f.tick(t, groupedResult(row("checkout", 12), row("search", 30)))
 	f.queue.take()
-	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "all", nil); err != nil {
+	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "all", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.sent = f.queue.take()
@@ -694,7 +694,7 @@ func TestManualResolveRollsBackWithItsRecordHook(t *testing.T) {
 
 	errAudit := errors.New("audit insert failed")
 	var recorded int
-	err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "fixed", func(tx store.StoreOps) error {
+	err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "fixed", nil, func(tx store.StoreOps) error {
 		recorded++
 		return errAudit
 	})
@@ -711,7 +711,7 @@ func TestManualResolveRollsBackWithItsRecordHook(t *testing.T) {
 		t.Errorf("the rolled-back resolve kicked the drain %d times", n)
 	}
 
-	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "fixed", func(store.StoreOps) error { return nil }); err != nil {
+	if err := f.manager.ManualResolve(t.Context(), f.alert.ID, nil, "fixed", nil, func(store.StoreOps) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if got := open(); got != 0 {

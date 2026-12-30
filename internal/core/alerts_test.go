@@ -315,7 +315,7 @@ func TestCreateAlertFullLifecycle(t *testing.T) {
 		t.Fatalf("ListAlertsBySource: %v / %d", err, len(bySrc))
 	}
 
-	if _, err := DeleteAlert(ctx, db, log, alert.ID, nil); err != nil {
+	if _, err := DeleteAlert(ctx, db, log, access.SessionPrincipal(owner), alert.ID, nil); err != nil {
 		t.Fatalf("DeleteAlert: %v", err)
 	}
 	if _, err := GetAlert(ctx, db, log, alert.ID); !errors.Is(err, ErrAlertNotFound) {
@@ -503,7 +503,7 @@ func TestAlertJobFollowsTheRule(t *testing.T) {
 		t.Errorf("UpdateAlert(9s) err = %v, want ErrInvalidAlertConfiguration", err)
 	}
 
-	if _, err := DeleteAlert(ctx, db, log, alert.ID, nil); err != nil {
+	if _, err := DeleteAlert(ctx, db, log, access.SessionPrincipal(owner), alert.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := job(alert.ID); !errors.Is(err, models.ErrNotFound) {
@@ -515,7 +515,7 @@ func TestDeleteAlertNotFound(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	log := discardLogger()
-	if _, err := DeleteAlert(context.Background(), db, log, models.AlertID(999999), nil); !errors.Is(err, ErrAlertNotFound) {
+	if _, err := DeleteAlert(context.Background(), db, log, access.SystemPrincipal(), models.AlertID(999999), nil); !errors.Is(err, ErrAlertNotFound) {
 		t.Errorf("DeleteAlert(missing) err = %v, want ErrAlertNotFound", err)
 	}
 }
@@ -535,7 +535,7 @@ func TestResolveAlertNoUnresolvedHistory(t *testing.T) {
 	}
 
 	// No alert_history row exists yet, so there is nothing to resolve.
-	if err := ResolveAlert(ctx, db, log, alert.ID, nil, "manual resolve"); !errors.Is(err, ErrAlertNotFound) {
+	if err := ResolveAlert(ctx, db, nil, log, access.SessionPrincipal(owner), alert.ID, nil, "manual resolve", nil); !errors.Is(err, ErrAlertNotFound) {
 		t.Errorf("ResolveAlert(no history) err = %v, want ErrAlertNotFound", err)
 	}
 }
