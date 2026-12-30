@@ -245,13 +245,17 @@ func (rr *ReportRunner) complete(ctx context.Context, run *models.ReportRun, to 
 		return nil
 	}
 	switch {
+	case res.Reason == models.ReportReasonOutboundPolicy:
+		text := fmt.Sprintf("Logchef skipped the report %q because the server's external email policy blocked delivery. Check the recipients and allowed domains in Logchef.\n", r.Name)
+		rr.notifyReportOwner(finishCtx, r, "Report skipped", text)
 	case res.Reason == models.ReportReasonOwnerInactive && r.PauseReason != models.ReportPauseOwnerInactive:
 		return rr.pause(finishCtx, run, r, models.ReportPauseOwnerInactive, claim)
 	case res.Status == models.ReportRunFailed && failures >= reportFailurePause && r.State == models.ReportStateActive:
 		if err := rr.pause(finishCtx, run, r, models.ReportPauseFailures, claim); err != nil {
 			return err
 		}
-		rr.noticeOwnerOfPause(finishCtx, r, res.Reason)
+		text := fmt.Sprintf("The report %q failed %d times in a row and is paused. The last run failed with %s.\nResume it in Logchef once the cause is fixed.\n", r.Name, reportFailurePause, res.Reason)
+		rr.notifyReportOwner(finishCtx, r, "Report paused", text)
 	}
 	return nil
 }
@@ -303,9 +307,8 @@ func (rr *ReportRunner) pause(ctx context.Context, run *models.ReportRun, r *mod
 	return nil
 }
 
-// noticeOwnerOfPause sends the owner one plain email that names the report
-// and the last reason. It is best effort: the pause stands either way.
-func (rr *ReportRunner) noticeOwnerOfPause(ctx context.Context, r *models.Report, reason models.ReportRunReason) {
+// A notice is best effort and goes out only after the run commits.
+func (rr *ReportRunner) notifyReportOwner(ctx context.Context, r *models.Report, subject, text string) {
 	if r.OwnerID == nil {
 		return
 	}
@@ -313,15 +316,14 @@ func (rr *ReportRunner) noticeOwnerOfPause(ctx context.Context, r *models.Report
 	if err != nil || owner.Status != models.UserStatusActive || owner.Email == "" {
 		return
 	}
-	text := fmt.Sprintf("The report %q failed %d times in a row and is paused. The last run failed with %s.\nResume it in Logchef once the cause is fixed.\n", r.Name, reportFailurePause, reason)
 	msg := reports.MailMessage{
-		Subject: "[Logchef] Report paused: " + r.Name,
+		Subject: "[Logchef] " + subject + ": " + r.Name,
 		Date:    time.Now(),
 		Text:    text,
 		HTML:    "<p>" + html.EscapeString(text) + "</p>",
 	}
 	if err := rr.Mailer.Send(ctx, mail.Address{Name: owner.FullName, Address: owner.Email}, msg); err != nil {
-		rr.Log.Warn("report pause notice not sent", "report_id", r.ID, "error", err)
+		rr.Log.Warn("report owner notice not sent", "report_id", r.ID, "error", err)
 	}
 }
 

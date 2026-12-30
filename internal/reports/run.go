@@ -196,7 +196,7 @@ func (d Delivery) sleep(ctx context.Context, wait time.Duration) error {
 // deliveryCounts tallies a run's deliveries by what they mean for its
 // status.
 type deliveryCounts struct {
-	sent, failed, unknown, deadline, notConfigured int
+	sent, failed, unknown, deadline, notConfigured, refused int
 }
 
 func countDeliveries(deliveries []models.ReportDelivery) deliveryCounts {
@@ -214,8 +214,11 @@ func countDeliveries(deliveries []models.ReportDelivery) deliveryCounts {
 		case models.ReportDeliveryUnknown:
 			c.unknown++
 		case models.ReportDeliverySkipped:
-			if d.Reason == string(models.ReportReasonDeadline) {
+			switch d.Reason {
+			case string(models.ReportReasonDeadline):
 				c.deadline++
+			case SkipExternalDisabled, SkipDomainNotAllowed:
+				c.refused++
 			}
 		}
 	}
@@ -236,6 +239,8 @@ func DeliveryOutcome(panels []models.ReportPanelOutcome, deliveries []models.Rep
 			return models.ReportRunFailed, models.ReportReasonAllDeliveriesFailed
 		case c.deadline > 0:
 			return models.ReportRunFailed, models.ReportReasonTimeout
+		case c.refused > 0:
+			return models.ReportRunSkipped, models.ReportReasonOutboundPolicy
 		}
 		return models.ReportRunFailed, models.ReportReasonNoAccess
 	}
