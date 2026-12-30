@@ -1081,6 +1081,27 @@ sends real email** and returns the background run. Check delivery with
 --yes` to remove yourself as a direct recipient, and `reports delete 4 --yes`
 to delete the schedule. Use IDs for reports outside your own list.
 
+### Manage teams
+
+Use `teams:read` to inspect teams and `teams:write` to change them. Global
+admins can list every team and membership, create teams and delete them.
+Use the web UI for service account assignments.
+
+```bash
+logchef teams list --all
+logchef teams memberships
+echo '{"name":"Support"}' | logchef teams create
+logchef teams get 2
+echo '{"description":"Support logs"}' | logchef teams update 2
+logchef teams members list 2
+echo '{"user_id":7,"role":"member"}' | logchef teams members add 2
+echo '{"role":"editor"}' | logchef teams members update 2 7
+logchef teams sources link 2 3
+logchef teams sources unlink 2 3 --yes
+logchef teams members remove 2 7 --yes
+logchef teams delete 2 --yes
+```
+
 ### Audit
 
 The `audit list` command filters [audit events](/operations/audit-log/#from-the-cli), including the `query.run` event of every query. It needs a global admin's API token with the `audit:read` scope.

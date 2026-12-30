@@ -217,7 +217,7 @@ enum Commands {
     #[command(about = "Follow matching LogChefQL results")]
     Tail(tail::TailArgs),
 
-    #[command(about = "List available teams")]
+    #[command(about = "Manage teams, memberships and source access")]
     Teams(teams::TeamsArgs),
 
     #[command(about = "Show current user and accessible teams")]

@@ -221,61 +221,61 @@
     "route": "GET /api/v1/admin/teams",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "teams list --all"
   },
   {
     "route": "GET /api/v1/admin/team-memberships",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "teams memberships"
   },
   {
     "route": "POST /api/v1/admin/teams",
     "tier": "B",
     "effect": "write",
-    "planned": true
+    "cli": "teams create"
   },
   {
     "route": "DELETE /api/v1/admin/teams/:teamID",
     "tier": "B",
     "effect": "destructive",
-    "planned": true
+    "cli": "teams delete"
   },
   {
     "route": "GET /api/v1/teams/:teamID",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "teams get"
   },
   {
     "route": "PUT /api/v1/teams/:teamID",
     "tier": "B",
     "effect": "write",
-    "planned": true
+    "cli": "teams update"
   },
   {
     "route": "GET /api/v1/teams/:teamID/members",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "teams members list"
   },
   {
     "route": "POST /api/v1/teams/:teamID/members",
     "tier": "B",
     "effect": "access",
-    "planned": true
+    "cli": "teams members add"
   },
   {
     "route": "PUT /api/v1/teams/:teamID/members/:userID",
     "tier": "B",
     "effect": "access",
-    "planned": true
+    "cli": "teams members update"
   },
   {
     "route": "DELETE /api/v1/teams/:teamID/members/:userID",
     "tier": "B",
     "effect": "access",
-    "planned": true
+    "cli": "teams members remove"
   },
   {
     "route": "GET /api/v1/teams/:teamID/sources",
@@ -291,13 +291,13 @@
     "route": "POST /api/v1/teams/:teamID/sources",
     "tier": "B",
     "effect": "access",
-    "planned": true
+    "cli": "teams sources link"
   },
   {
     "route": "DELETE /api/v1/teams/:teamID/sources/:sourceID",
     "tier": "B",
     "effect": "access",
-    "planned": true
+    "cli": "teams sources unlink"
   },
   {
     "route": "GET /api/v1/admin/sources",

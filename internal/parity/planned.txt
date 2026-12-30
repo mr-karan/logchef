@@ -1,12 +1,9 @@
-DELETE /api/v1/admin/teams/:teamID
 DELETE /api/v1/alerts/:alertID
 DELETE /api/v1/collections/:collectionID
 DELETE /api/v1/collections/:collectionID/items/:queryID
 DELETE /api/v1/dashboards/:dashboardID
 DELETE /api/v1/query-shares/:token
 DELETE /api/v1/saved-queries/:queryID
-DELETE /api/v1/teams/:teamID/members/:userID
-DELETE /api/v1/teams/:teamID/sources/:sourceID
 DELETE /api/v1/teams/:teamID/sources/:sourceID/views/:viewID
 DELETE /api/v1/teams/:teamID/sources/:sourceID/views/:viewID/default
 GET /api/v1/admin/audit-events/export
@@ -19,8 +16,6 @@ GET /api/v1/admin/service-accounts/:userID/tokens
 GET /api/v1/admin/settings
 GET /api/v1/admin/settings/:key
 GET /api/v1/admin/settings/category/:category
-GET /api/v1/admin/team-memberships
-GET /api/v1/admin/teams
 GET /api/v1/admin/users
 GET /api/v1/admin/users/:userID
 GET /api/v1/alerts/:alertID
@@ -34,15 +29,12 @@ GET /api/v1/reports
 GET /api/v1/reports/:reportID
 GET /api/v1/reports/:reportID/runs
 GET /api/v1/reports/recipient-options
-GET /api/v1/teams/:teamID
-GET /api/v1/teams/:teamID/members
 GET /api/v1/teams/:teamID/sources/:sourceID
 GET /api/v1/teams/:teamID/sources/:sourceID/activity
 GET /api/v1/teams/:teamID/sources/:sourceID/logs/stream-fields
 GET /api/v1/teams/:teamID/sources/:sourceID/stats
 GET /api/v1/teams/:teamID/sources/:sourceID/views/:viewID
 GET /api/v1/users
-POST /api/v1/admin/teams
 POST /api/v1/alerts
 POST /api/v1/alerts/:alertID/resolve
 POST /api/v1/collections
@@ -53,8 +45,6 @@ POST /api/v1/reports/:reportID/pause
 POST /api/v1/reports/:reportID/resume
 POST /api/v1/reports/:reportID/run
 POST /api/v1/saved-queries
-POST /api/v1/teams/:teamID/members
-POST /api/v1/teams/:teamID/sources
 POST /api/v1/teams/:teamID/sources/:sourceID/query-shares
 POST /api/v1/teams/:teamID/sources/:sourceID/views
 PUT /api/v1/alerts/:alertID
@@ -63,7 +53,5 @@ PUT /api/v1/collections/:collectionID/items/:queryID
 PUT /api/v1/dashboards/:dashboardID
 PUT /api/v1/reports/:reportID
 PUT /api/v1/saved-queries/:queryID
-PUT /api/v1/teams/:teamID
-PUT /api/v1/teams/:teamID/members/:userID
 PUT /api/v1/teams/:teamID/sources/:sourceID/views/:viewID
 PUT /api/v1/teams/:teamID/sources/:sourceID/views/:viewID/default

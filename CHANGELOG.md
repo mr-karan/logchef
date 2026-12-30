@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Manage teams, human memberships and source links from the CLI.
 - Schedule schema advice, dismiss or restore findings and export provisioning JSON from the CLI.
 - List all sources as an admin, validate connections and manage sources with the CLI.
 - Create, update, test and delete notification destinations from the CLI. Read credentials from JSON, a file or stdin.
