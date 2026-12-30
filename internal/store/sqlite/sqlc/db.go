@@ -513,6 +513,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listDeliverySummariesStmt, err = db.PrepareContext(ctx, listDeliverySummaries); err != nil {
 		return nil, fmt.Errorf("error preparing query ListDeliverySummaries: %w", err)
 	}
+	if q.listDependentReportEmailsStmt, err = db.PrepareContext(ctx, listDependentReportEmails); err != nil {
+		return nil, fmt.Errorf("error preparing query ListDependentReportEmails: %w", err)
+	}
 	if q.listExpiredExportJobPathsStmt, err = db.PrepareContext(ctx, listExpiredExportJobPaths); err != nil {
 		return nil, fmt.Errorf("error preparing query ListExpiredExportJobPaths: %w", err)
 	}
@@ -1717,6 +1720,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listDeliverySummariesStmt: %w", cerr)
 		}
 	}
+	if q.listDependentReportEmailsStmt != nil {
+		if cerr := q.listDependentReportEmailsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listDependentReportEmailsStmt: %w", cerr)
+		}
+	}
 	if q.listExpiredExportJobPathsStmt != nil {
 		if cerr := q.listExpiredExportJobPathsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listExpiredExportJobPathsStmt: %w", cerr)
@@ -2559,6 +2567,7 @@ type Queries struct {
 	listCollectionsForUserStmt               *sql.Stmt
 	listDashboardSummariesStmt               *sql.Stmt
 	listDeliverySummariesStmt                *sql.Stmt
+	listDependentReportEmailsStmt            *sql.Stmt
 	listExpiredExportJobPathsStmt            *sql.Stmt
 	listInterruptedExportJobsStmt            *sql.Stmt
 	listLatestReportRunsStmt                 *sql.Stmt
@@ -2856,6 +2865,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listCollectionsForUserStmt:               q.listCollectionsForUserStmt,
 		listDashboardSummariesStmt:               q.listDashboardSummariesStmt,
 		listDeliverySummariesStmt:                q.listDeliverySummariesStmt,
+		listDependentReportEmailsStmt:            q.listDependentReportEmailsStmt,
 		listExpiredExportJobPathsStmt:            q.listExpiredExportJobPathsStmt,
 		listInterruptedExportJobsStmt:            q.listInterruptedExportJobsStmt,
 		listLatestReportRunsStmt:                 q.listLatestReportRunsStmt,

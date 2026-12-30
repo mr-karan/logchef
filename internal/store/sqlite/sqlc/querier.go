@@ -343,6 +343,7 @@ type Querier interface {
 	// bound is cut to it. report_count is the number of reports a delete removes.
 	ListDashboardSummaries(ctx context.Context) ([]ListDashboardSummariesRow, error)
 	ListDeliverySummaries(ctx context.Context, arg ListDeliverySummariesParams) ([]ListDeliverySummariesRow, error)
+	ListDependentReportEmails(ctx context.Context, arg ListDependentReportEmailsParams) ([]ListDependentReportEmailsRow, error)
 	// List artifact paths for expired export jobs
 	ListExpiredExportJobPaths(ctx context.Context, before string) ([]sql.NullString, error)
 	ListInterruptedExportJobs(ctx context.Context, arg ListInterruptedExportJobsParams) ([]ListInterruptedExportJobsRow, error)

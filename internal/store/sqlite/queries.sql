@@ -2249,6 +2249,14 @@ WHERE id = sqlc.arg(id)
   AND (last_preview_at IS NULL
        OR last_preview_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', CAST(sqlc.arg(window_modifier) AS TEXT)));
 
+-- name: ListDependentReportEmails :many
+SELECT report_id, email FROM report_recipients
+WHERE kind = 'email' AND report_id IN (
+    SELECT id FROM reports
+    WHERE saved_query_id = sqlc.narg(saved_query_id) OR dashboard_id = sqlc.narg(dashboard_id)
+)
+ORDER BY report_id, id;
+
 -- name: ListReportRecipients :many
 SELECT * FROM report_recipients WHERE report_id = sqlc.arg(report_id) ORDER BY id;
 

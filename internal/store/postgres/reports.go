@@ -180,6 +180,21 @@ func (s *Store) TakeReportCooldown(ctx context.Context, id models.ReportID, kind
 	return n == 1, nil
 }
 
+func (s *Store) ListDependentReportEmails(ctx context.Context, savedQueryID, dashboardID *int) ([]models.ReportRecipient, error) {
+	rows, err := s.q.ListDependentReportEmails(ctx, sqlc.ListDependentReportEmailsParams{
+		SavedQueryID: intParam(savedQueryID),
+		DashboardID:  intParam(dashboardID),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listing dependent report emails: %w", err)
+	}
+	out := make([]models.ReportRecipient, len(rows))
+	for i, row := range rows {
+		out[i] = models.ReportRecipient{ReportID: models.ReportID(row.ReportID), Kind: models.ReportRecipientEmail, Email: row.Email}
+	}
+	return out, nil
+}
+
 func (s *Store) ListReportRecipients(ctx context.Context, id models.ReportID) ([]models.ReportRecipient, error) {
 	rows, err := s.q.ListReportRecipients(ctx, int64(id))
 	if err != nil {

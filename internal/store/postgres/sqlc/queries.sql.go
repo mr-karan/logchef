@@ -5248,6 +5248,45 @@ func (q *Queries) ListDeliverySummaries(ctx context.Context, arg ListDeliverySum
 	return items, nil
 }
 
+const listDependentReportEmails = `-- name: ListDependentReportEmails :many
+SELECT report_id, email FROM report_recipients
+WHERE kind = 'email' AND report_id IN (
+    SELECT id FROM reports
+    WHERE saved_query_id = $1 OR dashboard_id = $2
+)
+ORDER BY report_id, id
+`
+
+type ListDependentReportEmailsParams struct {
+	SavedQueryID pgtype.Int8 `json:"saved_query_id"`
+	DashboardID  pgtype.Int8 `json:"dashboard_id"`
+}
+
+type ListDependentReportEmailsRow struct {
+	ReportID int64  `json:"report_id"`
+	Email    string `json:"email"`
+}
+
+func (q *Queries) ListDependentReportEmails(ctx context.Context, arg ListDependentReportEmailsParams) ([]ListDependentReportEmailsRow, error) {
+	rows, err := q.db.Query(ctx, listDependentReportEmails, arg.SavedQueryID, arg.DashboardID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDependentReportEmailsRow{}
+	for rows.Next() {
+		var i ListDependentReportEmailsRow
+		if err := rows.Scan(&i.ReportID, &i.Email); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listExpiredExportJobPaths = `-- name: ListExpiredExportJobPaths :many
 SELECT file_path
 FROM export_jobs
