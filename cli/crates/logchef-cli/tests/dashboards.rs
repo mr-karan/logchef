@@ -71,3 +71,122 @@ fn dashboards_list_asks_for_schema_2_and_prints_the_summaries() {
     let printed: Value = serde_json::from_str(&stdout(&out)).unwrap();
     assert_eq!(printed, json!([overview, broken]));
 }
+
+#[test]
+fn export_round_trips_every_panel_field_and_checks_revision() {
+    let api = ApiTest::new("dashboard-crud");
+    let path = "/api/v1/dashboards/7";
+    let panels = json!({"version":2,"features":["tabs","formats"],"tabs":[{"id":"one"},{"id":"two"}],
+        "panels":[{"id":"p","viz":{"type":"stat","future":{"nested":[1,2,3]}}}]});
+    let body = json!({"name":"Traffic","description":"example","panels":panels});
+    let dashboard = json!({"id":7,"name":"Traffic","description":"example","panels":panels,"revision":3,"can_edit":true,"created_by":12,"corrupt":false});
+    assert_eq!(
+        api.request(
+            "POST",
+            "/api/v1/dashboards",
+            &["dashboards", "create"],
+            body.clone(),
+            dashboard.clone()
+        ),
+        dashboard
+    );
+    assert_eq!(
+        api.request(
+            "GET",
+            path,
+            &["dashboards", "get", "7"],
+            Value::Null,
+            dashboard.clone()
+        ),
+        dashboard
+    );
+    let exported = api.request(
+        "GET",
+        path,
+        &["dashboards", "export", "7"],
+        Value::Null,
+        dashboard.clone(),
+    );
+    let mut editable = body;
+    editable["revision"] = json!(3);
+    assert_eq!(exported, editable);
+    assert_eq!(
+        api.request(
+            "PUT",
+            path,
+            &["dashboards", "update", "7", "-f", "-"],
+            exported,
+            dashboard.clone()
+        ),
+        dashboard
+    );
+    api.server.stub(
+        "PUT",
+        path,
+        Stub::json(
+            409,
+            json!({"status":"error","error_type":"ConflictError","message":"stale"}),
+        ),
+    );
+    let out = api.invoke(
+        &[
+            "dashboards",
+            "update",
+            "7",
+            "--if-revision",
+            "2",
+            "--output-version",
+            "2",
+        ],
+        &editable.to_string(),
+    );
+    assert_eq!(out.status.code(), Some(6), "{}", stdout(&out));
+    assert_eq!(api.server.requests_to("PUT", path)[1].json()["revision"], 2);
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout(&out)).unwrap()["error"]["status"],
+        409
+    );
+    api.request(
+        "DELETE",
+        path,
+        &["dashboards", "delete", "7", "--yes"],
+        Value::Null,
+        json!({"message":"Dashboard deleted"}),
+    );
+    for r in &api.server.state().requests {
+        assert_eq!(r.headers["x-logchef-dashboard-schema"], "2");
+        assert_eq!(
+            r.headers["x-logchef-dashboard-features"],
+            "result_frames,formats,result_charts,stat_compare,thresholds,table_rules,column_formats,tabs,free_grid,panel_time,loki_queries"
+        );
+    }
+}
+
+#[test]
+fn dashboards_never_export_a_stub_or_advertise_an_unknown_feature() {
+    let api = ApiTest::new("unsafe-dashboard");
+    let path = "/api/v1/dashboards/7";
+    for data in [
+        json!({"corrupt":true}),
+        json!({"panels_corrupt":true,"panels":{}}),
+        json!({"panels":{"panels":[{"locked":true}]}}),
+        json!({"panels":{"features":["unknown"]}}),
+        json!({"panels":{},"future_field":true}),
+    ] {
+        api.server.stub("GET", path, Stub::data(data));
+        let out = api.invoke(&["dashboards", "export", "7"], "");
+        assert!(!out.status.success());
+        assert!(stdout(&out).is_empty());
+    }
+    for body in [
+        json!({"name":"D","panels":{}}),
+        json!({"revision":1,"name":"D","panels":{"features":["unknown"]}}),
+    ] {
+        let out = api.invoke(
+            &["dashboards", "update", "7", "--output-version", "2"],
+            &body.to_string(),
+        );
+        assert_eq!(out.status.code(), Some(7));
+    }
+    assert!(api.server.requests_to("PUT", path).is_empty());
+}

@@ -169,11 +169,9 @@ curl -sS --fail-with-body -H "Authorization: Bearer $LOGCHEF_AUTH_TOKEN" \
      CLI's `logchef collections` lists saved queries, not collections.
    - Silences: `logchef silences list -S <source>` (MCP `list_alert_silences`).
    - Destinations: `logchef destinations list` (MCP `list_destinations`).
-   - Dashboards: `logchef dashboards list` (MCP `list_dashboards`, and
-     `get_dashboard` for one dashboard's panels), or `GET /dashboards` with the
-     header `X-Logchef-Dashboard-Schema: 2`. A list entry has the name, panel
-     count, panel kinds and tab count; a dashboard you see is one you created
-     or one with a panel on a team you belong to.
+   - Dashboards: `logchef dashboards list` and
+     `logchef dashboards get <id> --output json` for the panels
+     (MCP `list_dashboards` and `get_dashboard`).
    - Scheduled reports, with a token that has `reports:read`:
      `logchef reports list`.
 
@@ -209,8 +207,8 @@ its `team_id` and `source_id`; a dashboard is visible to its creator, global
 admins and the members of any team its panels name.
 
 Here, team 3 and source 7 stand for the IDs from Discovery 1, and the filters
-for the app filter and fields from Discovery 2. The body of
-`POST /api/v1/dashboards` (`dashboard.json`):
+for the app filter and fields from Discovery 2. Use this document for
+`logchef dashboards create` (`dashboard.json`):
 
 ```json
 {
@@ -255,28 +253,19 @@ for the app filter and fields from Discovery 2. The body of
 }
 ```
 
-Create it with both headers. `X-Logchef-Dashboard-Schema: 2` makes the
-response a schema 2 blob, and `X-Logchef-Dashboard-Features` must list every
-feature the body uses, or the response marks the dashboard as one this client
-cannot edit:
+After confirmation, create the dashboard with the CLI.
 
 ```bash
-curl -sS --fail-with-body -X POST "$LOGCHEF_SERVER_URL/api/v1/dashboards" \
-  -H "Authorization: Bearer $LOGCHEF_AUTH_TOKEN" \
-  -H "Content-Type: application/json" \
-  -H "X-Logchef-Dashboard-Schema: 2" \
-  -H "X-Logchef-Dashboard-Features: result_charts,tabs" \
-  --data-binary @"$TMP/dashboard.json"
+logchef dashboards create -f "$TMP/dashboard.json" --output json
 ```
 
-The features this body uses are `tabs` (more than one tab) and
-`result_charts` (a chart, pie or toplist in result mode). Others: a stat in
-result mode or a `reduce` other than `sum` is `result_frames`; a fixed
-`query.interval`, a `query.range` or a calendar `default_time_range` is
-`panel_time`; a width outside 2, 3, 4, 6, 8, 9 and 12, or a height above 6, is
-`free_grid`; `viz.format` is `formats`; thresholds are `thresholds`. The
-response's `panels.features` is the list the server computed: if it names a
-feature your header left out, add it to the header before any later save.
+The CLI supplies both headers. In HTTP client notation its schema is
+`-H "X-Logchef-Dashboard-Schema: 2"` and its supported features are
+`-H "X-Logchef-Dashboard-Features: result_frames,formats,result_charts,stat_compare,thresholds,table_rules,column_formats,tabs,free_grid,panel_time,loki_queries"`.
+The example uses `tabs` and `result_charts`. Never copy a feature list from
+a server response into a request header. For edits, save
+`logchef dashboards export <id>` to a file and keep its revision.
+On conflict, export again and reapply the edits.
 
 - A dashboard holds at most 24 panels and 10 tabs. The grid is 12 columns
   wide; a panel is 2 to 12 columns wide and 1 to 12 rows high, and each layout
@@ -526,9 +515,8 @@ chat or the shell history.
    `description`, `scope` and `definition`:
    `{"version": 1, "columns": [{"name": "..."}], "sort": [{"column": "<timestamp column>", "desc": true}], "display_mode": "table", "filter": "<logchefql>", "time_range": "1h"}`.
    Unknown keys are refused.
-5. **Dashboard**: `POST /dashboards` with the body and both headers shown
-   above. Check that the response's `panels.features` adds nothing to your
-   header, and open `/dashboards/<id>` to check it renders.
+5. **Dashboard**: run the create command above once. Check the panels with
+   `logchef dashboards get <id> --output json` and open `/dashboards/<id>`.
 6. **Alerts**: check with `logchef alerts create -f "$TMP/alert.json" -S <source> --dry-run`,
    then create with `logchef alerts create -f "$TMP/alert.json" -S <source> --output json`
    (include `"is_active": true` only if the user chose active; omitting it
