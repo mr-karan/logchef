@@ -1,12 +1,15 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use chrono::{DateTime, Utc};
 use clap::{Args, Subcommand};
 use logchef_core::Config;
 use logchef_core::api::{Report, ReportRun, ReportSchedule};
 use logchef_core::auth::API_TOKENS_PAGE;
 
+use super::documents::{DeleteArgs, Input, Output, Target, document_session};
 use crate::cli::GlobalArgs;
-use crate::session;
+use crate::ui::WriteAction;
+use logchef_core::api::{Client, ReportAction};
+
 use crate::ui;
 
 #[derive(Args)]
@@ -27,10 +30,12 @@ use crate::ui;
 Reports need an API token with the reports:read scope (reports:write for
 `run`), or *. Pass it with --token or LOGCHEF_AUTH_TOKEN. Create one under
 {API_TOKENS_PAGE}. A `logchef auth`
-sign-in cannot reach reports. Create and edit reports in the web UI."))]
+sign-in cannot reach reports."))]
 pub struct ReportsArgs {
     #[command(subcommand)]
     command: ReportsCommand,
+    #[arg(long, global = true, default_value = "table")]
+    output: OutputFormat,
 }
 
 #[derive(Subcommand)]
@@ -39,7 +44,42 @@ enum ReportsCommand {
     List(ListArgs),
     /// List the runs of a report, newest first. Owner or global admin.
     Runs(RunsArgs),
-    /// Start a manual run of a report. Owner or global admin.
+    /// Show report details
+    Get(Target),
+    /// List users and teams available as recipients
+    RecipientOptions,
+    /// Schedule a report from JSON
+    Create(Input),
+    /// Replace all report fields, including recipients
+    Update {
+        #[command(flatten)]
+        target: Target,
+        #[command(flatten)]
+        input: Input,
+    },
+    /// Stop scheduled delivery
+    Pause(Target),
+    /// Resume scheduled delivery
+    Resume(Target),
+    /// Take ownership of a report
+    Claim(Target),
+    /// Render the email without sending it
+    PreviewEmail(Target),
+    /// Delete the report
+    Delete {
+        #[command(flatten)]
+        target: Target,
+        #[command(flatten)]
+        delete: DeleteArgs,
+    },
+    /// Remove yourself as a direct recipient
+    Leave {
+        #[command(flatten)]
+        target: Target,
+        #[command(flatten)]
+        delete: DeleteArgs,
+    },
+    /// Send real email now to yourself or, with --all, every recipient.
     Run(RunArgs),
 }
 
@@ -48,30 +88,22 @@ struct ListArgs {
     /// Which reports to list.
     #[arg(long, default_value = "mine")]
     scope: Scope,
-
-    /// Output format.
-    #[arg(long, default_value = "table")]
-    output: OutputFormat,
 }
 
 #[derive(Args)]
 struct RunsArgs {
-    /// Report ID.
-    id: i64,
+    #[command(flatten)]
+    target: Target,
 
     /// Maximum number of runs, 1 to 100.
     #[arg(long, short = 'l', default_value_t = 20)]
     limit: u32,
-
-    /// Output format.
-    #[arg(long, default_value = "table")]
-    output: OutputFormat,
 }
 
 #[derive(Args)]
 struct RunArgs {
-    /// Report ID.
-    id: i64,
+    #[command(flatten)]
+    target: Target,
 
     /// Send to every recipient instead of only to you.
     #[arg(long)]
@@ -105,60 +137,162 @@ enum OutputFormat {
 }
 
 pub async fn run(args: ReportsArgs, global: GlobalArgs) -> Result<()> {
+    use ReportsCommand::*;
+    let version = global.output_version;
+    let output = match args.output {
+        OutputFormat::Table => Output::Text,
+        OutputFormat::Json => Output::Json,
+    };
+    let scope = match &args.command {
+        List(..) | Runs(..) | Get(..) | RecipientOptions | PreviewEmail(..) => None,
+        _ => Some("reports:write"),
+    };
+    let s = document_session(&Config::load()?, &global, scope)?;
+    let c = &s.client;
     match args.command {
-        ReportsCommand::List(args) => list(args, global).await,
-        ReportsCommand::Runs(args) => runs(args, global).await,
-        ReportsCommand::Run(args) => start(args, global).await,
+        List(a) => list(a, c, args.output).await,
+        Runs(a) => runs(a, c, args.output).await,
+        Run(a) => {
+            let id = resolve(c, &a.target, "mine").await?;
+            let data = c
+                .run_report(id, a.all)
+                .await
+                .map_err(|err| explain(err, "start the run", Some(id), "reports:write"))?;
+            let to = if a.all { "every recipient" } else { "you" };
+            if output == Output::Text {
+                let run = data.parse()?;
+                println!(
+                    "Started run {} of report {}, sending to {to}. It finishes in the background. Check it with `logchef reports runs {}`.",
+                    run.id, run.report_id, run.report_id
+                );
+                return Ok(());
+            }
+            ui::print_write(
+                version,
+                data.raw.clone(),
+                ui::WriteEnvelope::new(WriteAction::Sent, false, data.raw),
+            )
+        }
+        Get(t) => output.value(c.get_report(resolve(c, &t, "mine").await?).await?),
+        RecipientOptions => output.value(c.report_recipient_options().await?),
+        Create(input) => output.mutation(
+            version,
+            WriteAction::Created,
+            c.create_report(&input.read("report", KEYS)?).await?,
+            None,
+            &[],
+        ),
+        Update { target, input } => {
+            let body = input.read("report", KEYS)?;
+            let id = resolve(c, &target, "mine").await?;
+            let before = output.before(version, c.get_report(id)).await?;
+            output.mutation(
+                version,
+                WriteAction::Updated,
+                c.update_report(id, &body).await?,
+                before,
+                KEYS,
+            )
+        }
+        PreviewEmail(t) => output.value(
+            c.report_action(resolve(c, &t, "mine").await?, ReportAction::PreviewEmail)
+                .await?,
+        ),
+        Pause(ref t) | Resume(ref t) | Claim(ref t) => {
+            let id = resolve(
+                c,
+                t,
+                if matches!(args.command, Claim(_)) {
+                    "all"
+                } else {
+                    "mine"
+                },
+            )
+            .await?;
+            let action = match args.command {
+                Pause(_) => ReportAction::Pause,
+                Resume(_) => ReportAction::Resume,
+                _ => ReportAction::Claim,
+            };
+            let before = output.before(version, c.get_report(id)).await?;
+            output.mutation(
+                version,
+                WriteAction::Updated,
+                c.report_action(id, action).await?,
+                before,
+                &["state", "owner", "pause_reason", "next_run_at"],
+            )
+        }
+        Delete { target, delete } => {
+            let id = resolve(c, &target, "mine").await?;
+            delete
+                .run(
+                    &format!("report {id}"),
+                    c.delete_report(id),
+                    output,
+                    version,
+                )
+                .await
+        }
+        Leave { target, delete } => {
+            let id = resolve(c, &target, "received").await?;
+            delete
+                .run(
+                    &format!("your subscription to report {id}"),
+                    c.leave_report(id),
+                    output,
+                    version,
+                )
+                .await
+        }
     }
 }
 
-async fn list(args: ListArgs, global: GlobalArgs) -> Result<()> {
-    let config = Config::load().context("Failed to load config")?;
-    let s = session::authed(&config, &global)?;
-    let reports = s
-        .client
+const KEYS: &[&str] = &[
+    "name",
+    "source",
+    "schedule",
+    "timezone",
+    "time_range",
+    "range_anchor",
+    "variables",
+    "max_rows",
+    "skip_if_empty",
+    "attach_csv",
+    "recipients",
+];
+
+async fn resolve(client: &Client, target: &Target, scope: &str) -> Result<i64> {
+    target
+        .resolve("report", client.list_reports(scope), |r| (r.id, &r.name))
+        .await
+}
+
+async fn list(args: ListArgs, client: &Client, output: OutputFormat) -> Result<()> {
+    let reports = client
         .list_reports(args.scope.as_str())
         .await
         .map_err(|err| explain(err, "list reports", None, "reports:read"))?;
-    match args.output {
+    match output {
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&reports)?),
         OutputFormat::Table => print!("{}", render_reports(&reports)),
     }
     Ok(())
 }
 
-async fn runs(args: RunsArgs, global: GlobalArgs) -> Result<()> {
+async fn runs(args: RunsArgs, client: &Client, output: OutputFormat) -> Result<()> {
     if !(1..=100).contains(&args.limit) {
         return Err(logchef_core::Error::invalid_input("--limit must be 1 to 100").into());
     }
-    let config = Config::load().context("Failed to load config")?;
-    let s = session::authed(&config, &global)?;
-    let runs = s
-        .client
-        .list_report_runs(args.id, args.limit)
+    let id = resolve(client, &args.target, "mine").await?;
+    let runs = client
+        .list_report_runs(id, args.limit)
         .await
-        .map_err(|err| explain(err, "read the run history", Some(args.id), "reports:read"))?;
-    match args.output {
+        .map_err(|err| explain(err, "read the run history", Some(id), "reports:read"))?;
+    match output {
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&runs)?),
         OutputFormat::Table => print!("{}", render_runs(&runs)),
     }
-    Ok(())
-}
-
-async fn start(args: RunArgs, global: GlobalArgs) -> Result<()> {
-    let config = Config::load().context("Failed to load config")?;
-    let s = session::authed(&config, &global)?;
-    let run = s
-        .client
-        .run_report(args.id, args.all)
-        .await
-        .map_err(|err| explain(err, "start the run", Some(args.id), "reports:write"))?;
-    let to = if args.all { "every recipient" } else { "you" };
-    println!(
-        "Started run {} of report {}, sending to {to}. It finishes in the background; \
-         check it with `logchef reports runs {}`.",
-        run.id, run.report_id, run.report_id
-    );
     Ok(())
 }
 

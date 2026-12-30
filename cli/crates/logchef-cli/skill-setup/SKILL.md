@@ -169,7 +169,7 @@ REST calls go to `$LOGCHEF_SERVER_URL/api/v1` and wrap results in `data`.
      `logchef dashboards get <id> --output json` for the panels
      (MCP `list_dashboards` and `get_dashboard`).
    - Scheduled reports, with a token that has `reports:read`:
-     `logchef reports list`.
+     `logchef reports list` and `logchef reports get <id> --output json`.
 
 ## Discovery 3: design
 

@@ -950,9 +950,9 @@ Deletion also removes the dashboard's scheduled reports.
 
 ### Reports
 
-The `reports` command lists [scheduled reports](/features/scheduled-reports/), reads their run history, and sends one now. Create and edit reports in the web UI.
+The `reports` command lists [scheduled reports](/features/scheduled-reports/), reads their run history, and sends one now.
 
-It needs an API token with the `reports:read` scope, and `reports:write` for `reports run`, passed with `--token` or `LOGCHEF_AUTH_TOKEN`. A `logchef auth` sign-in cannot reach reports, and a 403 says which scope the command needs.
+It needs an API token with the `reports:read` scope, and `reports:write` to change or send a report, passed with `--token` or `LOGCHEF_AUTH_TOKEN`. A `logchef auth` sign-in cannot reach reports, and a 403 says which scope the command needs.
 
 ```bash
 logchef reports list
@@ -993,6 +993,37 @@ logchef reports run 4 --all    # send to every recipient now
 ```
 
 `run <id>` starts a manual run and returns at once with its ID; follow it with `reports runs`. Only the owner and global admins start one. A report allows one manual run per minute, and a run while another is in flight is refused.
+
+Use a full JSON request for both create and update. Update replaces all
+recipients. For example, save this definition as `report.json` and replace
+the IDs with a saved query and a team you can use.
+
+```json
+{
+  "name": "Daily errors",
+  "source": {"kind": "saved_query", "saved_query_id": 3},
+  "schedule": {"frequency": "daily", "hour": 9, "minute": 0},
+  "timezone": "UTC", "time_range": "24h",
+  "recipients": [{"kind": "team", "team_id": 2}]
+}
+```
+
+```bash
+logchef reports recipient-options
+logchef reports create -f report.json
+logchef reports get 4 --output json
+logchef reports pause 4
+logchef reports update 4 -f report.json
+logchef reports preview-email 4
+logchef reports resume 4
+```
+
+`preview-email` renders the message without sending it and needs
+`logs:read` as well as `reports:read`. **`reports run 4 --output json`
+sends real email** and returns the background run. Check delivery with
+`reports runs 4`. Use `reports claim 4` to take ownership, `reports leave 4
+--yes` to remove yourself as a direct recipient, and `reports delete 4 --yes`
+to delete the schedule. Use IDs for reports outside your own list.
 
 ### Audit
 

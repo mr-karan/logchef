@@ -1001,49 +1001,55 @@
     "route": "POST /api/v1/reports",
     "tier": "B",
     "effect": "write",
-    "planned": true
+    "cli": "reports create"
   },
   {
     "route": "GET /api/v1/reports/recipient-options",
     "tier": "A",
     "effect": "read",
-    "planned": true
+    "planned": true,
+    "cli": "reports recipient-options"
   },
   {
     "route": "GET /api/v1/reports/:reportID",
     "tier": "A",
     "effect": "read",
-    "planned": true
+    "planned": true,
+    "cli": "reports get"
   },
   {
     "route": "PUT /api/v1/reports/:reportID",
     "tier": "A",
     "effect": "write",
-    "planned": true
+    "planned": true,
+    "cli": "reports update"
   },
   {
     "route": "DELETE /api/v1/reports/:reportID",
     "tier": "B",
     "effect": "destructive",
-    "planned": true
+    "cli": "reports delete"
   },
   {
     "route": "POST /api/v1/reports/:reportID/pause",
     "tier": "A",
     "effect": "write",
-    "planned": true
+    "planned": true,
+    "cli": "reports pause"
   },
   {
     "route": "POST /api/v1/reports/:reportID/resume",
     "tier": "A",
     "effect": "write",
-    "planned": true
+    "planned": true,
+    "cli": "reports resume"
   },
   {
     "route": "POST /api/v1/reports/:reportID/claim",
     "tier": "A",
     "effect": "access",
-    "planned": true
+    "planned": true,
+    "cli": "reports claim"
   },
   {
     "route": "POST /api/v1/reports/:reportID/run",
@@ -1056,7 +1062,7 @@
     "route": "POST /api/v1/reports/:reportID/preview",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "reports preview-email"
   },
   {
     "route": "GET /api/v1/reports/:reportID/runs",
@@ -1069,7 +1075,7 @@
     "route": "DELETE /api/v1/reports/:reportID/recipients/me",
     "tier": "B",
     "effect": "write",
-    "planned": true
+    "cli": "reports leave"
   },
   {
     "route": "GET /oauth/authorize",

@@ -49,7 +49,10 @@ impl Client {
     }
 
     pub async fn delete_query_share(&self, token: &str) -> Result<Value> {
-        let url = format!("{}{}", self.base_url, path(token)?);
+        self.delete_document(&path(token)?).await
+    }
+    pub(super) async fn delete_document(&self, path: &str) -> Result<Value> {
+        let url = format!("{}{path}", self.base_url);
         let response = self.send(|| self.http.delete(&url)).await?;
         if response.status() == reqwest::StatusCode::NO_CONTENT {
             return Ok(Value::Null);
