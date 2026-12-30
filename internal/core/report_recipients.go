@@ -320,28 +320,25 @@ func recipientResponses(rows []models.ReportRecipient, users map[models.UserID]*
 // through a team alone gets ErrInvalidReport saying so, and anyone else
 // ErrReportNotFound.
 func RemoveMyReportRecipient(ctx context.Context, db store.StoreOps, p access.Principal, id models.ReportID) (*models.Report, error) {
-	r, err := reloadReport(ctx, db, id)
+	received, err := db.ListReportsForRecipient(ctx, p.User.ID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listing reports sent to user %d: %w", p.User.ID, err)
+	}
+	i := slices.IndexFunc(received, func(r *models.Report) bool { return r.ID == id })
+	if i < 0 {
+		return nil, ErrReportNotFound
 	}
 	if err := checkOutbound(ctx, db, p, id); err != nil {
 		return nil, err
 	}
 	err = db.RemoveReportUserRecipient(ctx, id, p.User.ID)
-	if err == nil {
-		return r, nil
-	}
-	if !models.IsNotFound(err) {
-		return nil, fmt.Errorf("removing the caller from report %d: %w", id, err)
-	}
-	received, err := db.ListReportsForRecipient(ctx, p.User.ID)
-	if err != nil {
-		return nil, fmt.Errorf("listing reports sent to user %d: %w", p.User.ID, err)
-	}
-	if slices.ContainsFunc(received, func(x *models.Report) bool { return x.ID == id }) {
+	if models.IsNotFound(err) {
 		return nil, invalidReport("recipients: you receive this report through a team; leave the team or ask the report owner to remove it")
 	}
-	return nil, ErrReportNotFound
+	if err != nil {
+		return nil, fmt.Errorf("removing the caller from report %d: %w", id, err)
+	}
+	return received[i], nil
 }
 
 // resolveRunRecipients turns the report's rows into people now: users by

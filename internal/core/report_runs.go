@@ -64,37 +64,44 @@ type ReportRunner struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 }
 
-// StartManualRun takes the manual-run cooldown and claims a run of a report
-// the caller may edit. The caller then executes the run in the background.
-// A non-nil reservation seals in the transaction that creates the run.
-func (rr *ReportRunner) StartManualRun(ctx context.Context, p access.Principal, id models.ReportID, reservation *Reservation) (*models.ReportRun, error) {
+// ClaimedReportRun carries delivery authority from claim to execution.
+// Manual runs are never resumed from storage. If the process dies before
+// Execute, no mail goes out and InterruptStaleReportRuns marks the row
+// interrupted after its deadline and grace period.
+type ClaimedReportRun struct {
+	*models.ReportRun
+	allowExternal bool
+}
+
+// StartManualRun claims a manual run for background execution. Keyed runs
+// take the cooldown, seal the reservation and create the run atomically.
+func (rr *ReportRunner) StartManualRun(ctx context.Context, p access.Principal, id models.ReportID, reservation *Reservation) (*ClaimedReportRun, error) {
 	if _, err := GetReportForEditor(ctx, rr.DB, p, id); err != nil {
 		return nil, err
 	}
-	if p.Method != access.AuthOAuth {
+	// Unkeyed sessions and API tokens consume the cooldown even on a busy report.
+	atomicCooldown := reservation != nil || p.Method == access.AuthOAuth
+	if !atomicCooldown {
 		if err := takeManualRunCooldown(ctx, rr.DB, p, id); err != nil {
 			return nil, err
 		}
-		var run *models.ReportRun
-		err := rr.DB.WithTx(ctx, func(tx store.StoreOps) error {
-			var err error
-			run, err = rr.createManualRun(ctx, tx, p, id, reservation)
-			return err
-		})
-		return run, err
 	}
-	// Taking the cooldown locks the report row. Refusing the run rolls back
-	// the cooldown too. Other credentials retain their original cooldown semantics.
 	var run *models.ReportRun
 	err := rr.DB.WithTx(ctx, func(tx store.StoreOps) error {
-		if err := takeManualRunCooldown(ctx, tx, p, id); err != nil {
-			return err
+		if atomicCooldown {
+			if err := takeManualRunCooldown(ctx, tx, p, id); err != nil {
+				return err
+			}
 		}
 		var err error
 		run, err = rr.createManualRun(ctx, tx, p, id, reservation)
 		return err
 	})
-	return run, err
+	if err != nil {
+		return nil, err
+	}
+	// Until per-address approvals exist, no OAuth claim authorizes external mail.
+	return &ClaimedReportRun{ReportRun: run, allowExternal: p.Method != access.AuthOAuth}, nil
 }
 
 func takeManualRunCooldown(ctx context.Context, db store.StoreOps, p access.Principal, id models.ReportID) error {
@@ -190,7 +197,7 @@ func (rr *ReportRunner) runScheduled(ctx context.Context, job jobs.Job) error {
 	}
 	runCtx, cancel := context.WithDeadline(ctx, *run.DeadlineAt)
 	defer cancel()
-	err = rr.complete(runCtx, run, ReportRunToAll, &job)
+	err = rr.complete(runCtx, &ClaimedReportRun{ReportRun: run, allowExternal: true}, ReportRunToAll, &job)
 	if errors.Is(err, jobs.ErrLeaseLost) {
 		rr.Log.Warn("a later claim owns this report's job; the run's result was not stored", "report_id", id, "run_id", run.ID)
 		return nil
@@ -220,7 +227,7 @@ func (rr *ReportRunner) skipTick(ctx context.Context, job jobs.Job, id models.Re
 // Execute runs a claimed manual run and writes its result. ctx ends at the
 // run's handler deadline; the final update runs on a context that deadline
 // does not cancel.
-func (rr *ReportRunner) Execute(ctx context.Context, run *models.ReportRun, to ReportRunRecipients) {
+func (rr *ReportRunner) Execute(ctx context.Context, run *ClaimedReportRun, to ReportRunRecipients) {
 	if err := rr.complete(ctx, run, to, nil); err != nil {
 		rr.Log.Error("report run not completed", "report_id", run.ReportID, "run_id", run.ID, "error", err)
 	}
@@ -230,7 +237,7 @@ func (rr *ReportRunner) Execute(ctx context.Context, run *models.ReportRun, to R
 // of a scheduled run and nil for a manual one. Every write of a scheduled
 // run first proves its claim, so a run whose claim another replica took
 // over writes nothing and returns jobs.ErrLeaseLost.
-func (rr *ReportRunner) complete(ctx context.Context, run *models.ReportRun, to ReportRunRecipients, claim *jobs.Job) error {
+func (rr *ReportRunner) complete(ctx context.Context, run *ClaimedReportRun, to ReportRunRecipients, claim *jobs.Job) error {
 	var (
 		r   *models.Report
 		res models.ReportRunResult
@@ -268,12 +275,12 @@ func (rr *ReportRunner) complete(ctx context.Context, run *models.ReportRun, to 
 	}
 	switch {
 	case res.Reason == models.ReportReasonOutboundPolicy:
-		text := fmt.Sprintf("Logchef skipped the report %q because the server's external email policy blocked delivery. Check the recipients and allowed domains in Logchef.\n", r.Name)
+		text := fmt.Sprintf("Logchef skipped the report %q because external delivery was not authorized. Check the recipients and allowed domains in Logchef.\n", r.Name)
 		rr.notifyReportOwner(finishCtx, r, "Report skipped", text)
 	case res.Reason == models.ReportReasonOwnerInactive && r.PauseReason != models.ReportPauseOwnerInactive:
-		return rr.pause(finishCtx, run, r, models.ReportPauseOwnerInactive, claim)
+		return rr.pause(finishCtx, run.ReportRun, r, models.ReportPauseOwnerInactive, claim)
 	case res.Status == models.ReportRunFailed && failures >= reportFailurePause && r.State == models.ReportStateActive:
-		if err := rr.pause(finishCtx, run, r, models.ReportPauseFailures, claim); err != nil {
+		if err := rr.pause(finishCtx, run.ReportRun, r, models.ReportPauseFailures, claim); err != nil {
 			return err
 		}
 		text := fmt.Sprintf("The report %q failed %d times in a row and is paused. The last run failed with %s.\nResume it in Logchef once the cause is fixed.\n", r.Name, reportFailurePause, res.Reason)
@@ -698,7 +705,7 @@ func panelID(p plannedPanel) string {
 	return p.fixed.ID
 }
 
-func (rr *ReportRunner) execute(ctx context.Context, run *models.ReportRun, r *models.Report, to ReportRunRecipients) (models.ReportRunResult, error) {
+func (rr *ReportRunner) execute(ctx context.Context, run *ClaimedReportRun, r *models.Report, to ReportRunRecipients) (models.ReportRunResult, error) {
 	if run.DeadlineAt == nil {
 		return models.ReportRunResult{}, fmt.Errorf("run %d has no deadline", run.ID)
 	}
@@ -724,7 +731,7 @@ func (rr *ReportRunner) execute(ctx context.Context, run *models.ReportRun, r *m
 		return res, nil
 	}
 
-	people, err := rr.runRecipients(ctx, run, r.ID, to)
+	people, err := rr.runRecipients(ctx, run.ReportRun, r.ID, to)
 	if err != nil {
 		return models.ReportRunResult{}, err
 	}
@@ -747,7 +754,7 @@ func (rr *ReportRunner) execute(ctx context.Context, run *models.ReportRun, r *m
 	// The settings are read again at every send, so turning external
 	// recipients off stops them on the next run.
 	var policy reports.ExternalPolicy
-	if slices.ContainsFunc(people, func(p reports.Resolved) bool { return p.User == nil }) {
+	if run.allowExternal && slices.ContainsFunc(people, func(p reports.Resolved) bool { return p.User == nil }) {
 		if policy, err = LoadExternalPolicy(ctx, rr.DB); err != nil {
 			return models.ReportRunResult{}, err
 		}
@@ -760,6 +767,10 @@ func (rr *ReportRunner) execute(ctx context.Context, run *models.ReportRun, r *m
 				Class: recipient.Class, Target: recipient.Target, Via: recipient.Via,
 				Status: models.ReportDeliverySkipped, Reason: reason, LockedPanels: lockedIDs(plan.panels, locked),
 			})
+		}
+		if person.User == nil && !run.allowExternal {
+			skip(string(models.ReportReasonOutboundPolicy), nil)
+			continue
 		}
 		if i >= reports.MaxResolvedRecipients {
 			skip(reports.SkipRecipientLimit, nil)

@@ -291,7 +291,7 @@ func (s *Server) handleRunReport(c fiber.Ctx) error {
 		cancel()
 		return SendErrorWithType(c, fiber.StatusServiceUnavailable, "The server is shutting down", models.GeneralErrorType)
 	}
-	return SendSuccess(c, fiber.StatusAccepted, run)
+	return SendSuccess(c, fiber.StatusAccepted, run.ReportRun)
 }
 
 // handlePreviewReport returns the email the caller would receive, without

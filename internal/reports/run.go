@@ -217,7 +217,7 @@ func countDeliveries(deliveries []models.ReportDelivery) deliveryCounts {
 			switch d.Reason {
 			case string(models.ReportReasonDeadline):
 				c.deadline++
-			case SkipExternalDisabled, SkipDomainNotAllowed:
+			case SkipExternalDisabled, SkipDomainNotAllowed, string(models.ReportReasonOutboundPolicy):
 				c.refused++
 			}
 		}
