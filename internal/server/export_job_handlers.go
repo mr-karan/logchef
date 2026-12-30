@@ -100,6 +100,11 @@ func (s *Server) handleCreateExportJob(c fiber.Ctx) error {
 		auditErr error
 	)
 	err = s.store.WithTx(ctx, func(tx store.StoreOps) error {
+		if r := requestReservation(c); r != nil {
+			if err := r.Seal(ctx, tx); err != nil {
+				return err
+			}
+		}
 		if err := tx.CreateExportJob(ctx, job); err != nil {
 			return err
 		}
@@ -496,6 +501,9 @@ func (s *Server) cleanupExpiredBackgroundState() {
 	s.interruptStaleReportRuns(ctx)
 
 	now := time.Now().UTC()
+	if err := s.store.PruneIdempotencyKeys(ctx, now); err != nil {
+		s.log.Warn("failed to prune expired idempotency keys", "error", err)
+	}
 	if err := s.store.PruneExpiredQueryShares(ctx, now); err != nil {
 		s.log.Warn("failed to prune expired query shares", "error", err)
 	}

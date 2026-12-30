@@ -131,6 +131,9 @@ func (s *Server) handleTestDestination(c fiber.Ctx) error {
 	}
 	ctx, cancel := context.WithTimeout(c.Context(), destinationTestTimeout)
 	defer cancel()
+	if err := sealReservation(c, s.store); err != nil {
+		return sendIdempotencyError(c, err)
+	}
 	results := s.alertsManager.TestDestination(ctx, d)
 	ok := !slices.ContainsFunc(results, func(r models.DestinationTestResult) bool { return !r.OK })
 	return SendSuccess(c, fiber.StatusOK, fiber.Map{"ok": ok, "results": results})
