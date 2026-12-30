@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.11.1] - 2026-12-30
+
+This patch fixes Ask Chef answers that ended without any text. There are no
+database migrations and no config changes.
+
 ### Fixed
 - Ask Chef no longer ends with "Answer cut off at the length limit" and no
   answer when the model thinks for a while first. That hidden thinking counts

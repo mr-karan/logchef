@@ -829,11 +829,31 @@ const unreleasedShots = [
       <p>What's new in Logchef.</p>
     </header>
 
+    <article class="version" id="v2.11.1">
+      <div class="version-header">
+        <a class="version-tag" href="#v2.11.1">v2.11.1</a>
+        <span class="version-date">Dec 30, 2026</span>
+        <span class="version-badge">Latest</span>
+        <a href="https://github.com/mr-karan/logchef/releases/tag/v2.11.1" class="version-link" target="_blank" rel="noopener">Release notes &rarr;</a>
+      </div>
+
+      <p class="release-intro">
+        This patch fixes Ask Chef answers that ended without any text. It has no database migration and no config changes.
+      </p>
+
+      <div class="change-section">
+        <div class="change-type fixed">Fixed</div>
+        <ul class="change-list">
+          <li>Ask Chef no longer stops at the length limit with no answer when the model thinks for a while first.</li>
+          <li>Ask Chef answers with what it has when slow queries use up its time.</li>
+        </ul>
+      </div>
+    </article>
+
     <article class="version" id="v2.11.0">
       <div class="version-header">
         <a class="version-tag" href="#v2.11.0">v2.11.0</a>
         <span class="version-date">Dec 27, 2026</span>
-        <span class="version-badge">Latest</span>
         <a href="https://github.com/mr-karan/logchef/releases/tag/v2.11.0" class="version-link" target="_blank" rel="noopener">Release notes &rarr;</a>
       </div>
 
