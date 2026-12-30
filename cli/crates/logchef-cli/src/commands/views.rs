@@ -5,10 +5,9 @@ use logchef_core::api::{Client, SavedView, SavedViewList};
 use logchef_core::cache::resolve_unique_name;
 
 use super::documents::{
-    DeleteArgs, Input, Output, RevisionInput, SourceArgs, Target, require_token,
+    DeleteArgs, Input, Output, RevisionInput, SourceArgs, Target, document_session,
 };
 use crate::cli::GlobalArgs;
-use crate::session;
 use crate::ui::WriteAction;
 
 #[derive(Args)]
@@ -65,12 +64,10 @@ fn summary(view: SavedView) {
 
 pub async fn run(args: ViewsArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
-    let s = session::authed(&config, &global)?;
+    let write = !matches!(args.command, ViewsCommand::List | ViewsCommand::Get(_));
+    let s = document_session(&config, &global, write.then_some("saved_views:write"))?;
     let client = &s.client;
     let version = global.output_version;
-    if !matches!(args.command, ViewsCommand::List | ViewsCommand::Get(_)) {
-        require_token(&s, &global, "saved_views:write")?;
-    }
     let (team, source) = args.source.resolve(&s, version).await?;
     let output = args.output;
     let resolve = async |view: Target| {

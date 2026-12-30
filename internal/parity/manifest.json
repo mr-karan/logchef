@@ -104,18 +104,21 @@
     "route": "GET /api/v1/query-shares/:token",
     "tier": "A",
     "effect": "read",
+    "cli": "shares get",
     "planned": true
   },
   {
     "route": "DELETE /api/v1/query-shares/:token",
     "tier": "A",
     "effect": "write",
+    "cli": "shares delete",
     "planned": true
   },
   {
     "route": "POST /api/v1/teams/:teamID/sources/:sourceID/query-shares",
     "tier": "A",
     "effect": "write",
+    "cli": "shares create",
     "planned": true
   },
   {

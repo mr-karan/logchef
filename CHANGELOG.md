@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Manage saved Explorer views and their defaults from the CLI.
 - Export and edit whole dashboards from the CLI with revision checks.
 - Manage collections, saved query links, member roles and team sharing with the CLI.
+- Create, inspect and revoke query share links from the CLI.
 
 ### Fixed
 - On ClickHouse, `~` and `!~` now ignore case for non-ASCII letters too, so

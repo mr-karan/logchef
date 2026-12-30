@@ -126,9 +126,10 @@ logchef tail 'status>=500' --poll -s 1m --interval 1 --limit 200
 Reuse curated queries instead of rebuilding them:
 
 ```bash
-logchef collections -t platform -S app-logs                 # list collections for a source
-logchef collections "Error Dashboard" -s 1h                 # run by name, override window
-logchef collections "Error Dashboard" --var env=prod        # fill a {{env}} variable
+logchef collections list                                    # personal and shared collections
+logchef collections items 7                                 # links to saved queries
+logchef saved-queries get 14 --output json                   # inspect without running
+logchef saved-queries "Error Dashboard" --var env=prod       # fill a {{env}} variable
 
 logchef saved-queries                                       # list saved queries
 logchef saved-queries 14                                    # run by id
@@ -136,7 +137,7 @@ logchef saved-queries 'https://logs.example.com/logs/explore?team=8&source=11&id
 logchef saved-queries "Error Dashboard" --show-sql          # print template, variable values and origins, plus translated LogchefQL
 ```
 
-Collections/saved queries can be either LogchefQL or native; the `TYPE` column
+Saved queries can use LogchefQL or a native language. The `TYPE` column
 in the list tells you which. Variables use `{{name}}` placeholders; override with
 `--var name=value`.
 

@@ -4,9 +4,8 @@ use logchef_core::api::{DASHBOARD_FEATURES, Dashboard, DashboardSummary};
 use logchef_core::{Config, Error};
 use serde_json::Value;
 
-use super::documents::{DeleteArgs, Input, Output, RevisionInput, Target, require_token};
+use super::documents::{DeleteArgs, Input, Output, RevisionInput, Target, document_session};
 use crate::cli::GlobalArgs;
-use crate::session;
 use crate::ui::{self, WriteAction};
 
 #[derive(Args)]
@@ -115,16 +114,14 @@ fn export(mut body: Value) -> Result<()> {
 
 pub async fn run(args: DashboardsArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
-    let s = session::authed(&config, &global)?;
+    let write = !matches!(
+        args.command,
+        DashboardsCommand::Get(_) | DashboardsCommand::List | DashboardsCommand::Export(_)
+    );
+    let s = document_session(&config, &global, write.then_some("dashboards:write"))?;
     let client = &s.client;
     let version = global.output_version;
     let output = args.output;
-    if !matches!(
-        args.command,
-        DashboardsCommand::Get(_) | DashboardsCommand::List | DashboardsCommand::Export(_)
-    ) {
-        require_token(&s, &global, "dashboards:write")?;
-    }
     let resolve = async |dashboard: Target| {
         dashboard
             .resolve(

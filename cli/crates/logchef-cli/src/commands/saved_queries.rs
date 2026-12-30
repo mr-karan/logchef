@@ -17,7 +17,7 @@ use logchef_core::timerange::{ResolvedTimeRange, TimeInput, resolve_time_range};
 use serde::Serialize;
 use url::Url;
 
-use super::documents::{DeleteArgs, Input, Output, Target, require_token};
+use super::documents::{DeleteArgs, Input, Output, Target, document_session};
 use crate::cli::{GlobalArgs, OutputVersion};
 use crate::commands::{IdentifierFlags, query, resolve_source, resolve_team};
 use crate::session;
@@ -185,9 +185,6 @@ fn summary(query: SavedQuery) {
 async fn manage(command: Manage, s: &session::AuthedSession, global: &GlobalArgs) -> Result<()> {
     let client = &s.client;
     let version = global.output_version;
-    if !matches!(command, Manage::Get { .. }) {
-        require_token(s, global, "saved_queries:write")?;
-    }
     match command {
         Manage::Get { query, output } => {
             let id = query_id(client, query).await?;
@@ -242,7 +239,8 @@ async fn manage(command: Manage, s: &session::AuthedSession, global: &GlobalArgs
 
 pub async fn run(args: SavedQueriesArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
-    let s = session::authed(&config, &global)?;
+    let write = !matches!(&args.command, None | Some(Manage::Get { .. }));
+    let s = document_session(&config, &global, write.then_some("saved_queries:write"))?;
     if let Some(command) = args.command {
         return manage(command, &s, &global).await;
     }

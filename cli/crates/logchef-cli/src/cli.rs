@@ -5,7 +5,7 @@ use tracing_subscriber::EnvFilter;
 use crate::commands::{
     advisor, agent, alerts, audit, auth, collections, completions, config, dashboards,
     destinations, doctor, explain, fields, find, histogram, history, open, query, reports,
-    saved_queries, schema, silences, skills, sources, sql, tail, teams, views, whoami,
+    saved_queries, schema, shares, silences, skills, sources, sql, tail, teams, views, whoami,
 };
 
 const LONG_ABOUT: &str = "\
@@ -177,6 +177,9 @@ enum Commands {
     #[command(about = "List and manage saved Explorer views")]
     Views(views::ViewsArgs),
 
+    #[command(about = "Create, inspect and revoke query share links")]
+    Shares(shares::SharesArgs),
+
     #[command(about = "List audit events (global admins, API token with audit:read)")]
     Audit(audit::AuditArgs),
 
@@ -279,6 +282,7 @@ impl Cli {
             Some(Commands::Collections(args)) => collections::run(args, global).await,
             Some(Commands::SavedQueries(args)) => saved_queries::run(args, global).await,
             Some(Commands::Views(args)) => views::run(args, global).await,
+            Some(Commands::Shares(args)) => shares::run(args, global).await,
             Some(Commands::Audit(args)) => audit::run(args, global).await,
             Some(Commands::Reports(args)) => reports::run(args, global).await,
             Some(Commands::Alerts(args)) => alerts::run(args, global).await,
