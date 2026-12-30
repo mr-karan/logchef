@@ -5,9 +5,8 @@ use logchef_core::{Config, Error};
 use serde_json::Value;
 
 use crate::cli::GlobalArgs;
-use crate::commands::documents::{DeleteArgs, Input, Output, Target, require_token};
+use crate::commands::documents::{DeleteArgs, Input, Output, Target, document_session};
 use crate::commands::{changes_to_json, diff_json_fields};
-use crate::session;
 use crate::ui::{WriteAction, WriteEnvelope, print_write};
 
 #[derive(Subcommand)]
@@ -138,7 +137,15 @@ fn row(rows: Option<Value>, field: &str, id: i64) -> Option<Value> {
 
 pub(super) async fn run(command: Command, output: Output, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
-    let s = session::authed(&config, &global)?;
+    let write = !matches!(
+        &command,
+        Command::List
+            | Command::Get(_)
+            | Command::Items(Group { action: None, .. })
+            | Command::Teams(Group { action: None, .. })
+            | Command::Members(Group { action: None, .. })
+    );
+    let s = document_session(&config, &global, write.then_some("collections:write"))?;
     let client = &s.client;
     let version = global.output_version;
     let fields = &["name", "description"];
@@ -148,16 +155,6 @@ pub(super) async fn run(command: Command, output: Output, global: GlobalArgs) ->
             collection.ok_or_else(|| Error::invalid_input("Provide a collection ID or name"))?;
         collection_id(Target { value, flags }).await
     };
-    if !matches!(
-        &command,
-        Command::List
-            | Command::Get(_)
-            | Command::Items(Group { action: None, .. })
-            | Command::Teams(Group { action: None, .. })
-            | Command::Members(Group { action: None, .. })
-    ) {
-        require_token(&s, &global, "collections:write")?;
-    }
     match command {
         Command::List => output.show(client.list_collections().await?, |list| {
             for c in list {

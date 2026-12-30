@@ -16,7 +16,7 @@ Set with `--output <fmt>` on `query`, `sql`, `tail`, `collections`,
 | `csv` | server-side CSV export, streamed | **`sql` only**; spreadsheets, large pulls |
 
 `tail` supports `text`, `jsonl`, `msg` only. `find` supports `text`, `json`,
-`jsonl`. Listing collections/saved-queries rejects `msg`/`json-flat`.
+`jsonl`. Use `text` or `json` to manage collections, queries, dashboards, views and shares.
 
 ## Clean output for machines
 
@@ -98,8 +98,8 @@ remains a bare JSON array.
 
 ### Uniform write envelope (`--output-version 2 --output json`)
 
-Write commands (`alerts create|update|pause|resume|delete|resolve`,
-`silences create|update|delete`) return:
+Writes to alerts, silences, saved queries, views, dashboards, collections and
+query shares use the same envelope.
 
 ```json
 {
@@ -111,21 +111,16 @@ Write commands (`alerts create|update|pause|resume|delete|resolve`,
 }
 ```
 
-`action` is one of `created`, `updated` (including `alerts resolve`),
-`unchanged` (e.g. `alerts create --if-not-exists`, a no-op `pause`/`resume`, or
-an update/dry-run with an empty diff), or `deleted`. `data` is always the
-resource object (alert or silence) for both real writes and dry runs, with
-preview-only metadata such as `group_by_changed` inside `data`. `changes`
-appears on updates and update dry runs when fields changed, and is omitted
-otherwise. `preview` holds the live test evaluation result from
-`alerts create|update --dry-run` when run, and is omitted otherwise. Under v1,
-`alerts` and `silences` keep their `{"action","id","saved","alert"|"silence"}`
-shape.
+The action is `created`, `updated`, `unchanged` or `deleted`. Read the server
+result from `data`. A share deletion returns `null`. Updates show field
+differences in `changes`. Request the matching read scope for these comparisons.
+Only alert rules support `--dry-run` and `preview`. Under v1, alert and silence
+writes keep their original shape. The other families return raw server data.
 
 ### Identifier disambiguation (`--id` / `--name`)
 
 Commands that accept a positional ID or name (`alerts get|update|delete|pause|resume|resolve|history|instances`,
-`saved-queries`, `collections`, `advisor`) treat all-digit strings as numeric IDs
+`saved-queries`, `collections`, `views`, `dashboards`, `advisor`) treat all-digit strings as numeric IDs
 under v2 (legacy `collections` keeps name-first lookup under v1 unless `--id`,
 `--name`, or `--output-version 2` is passed). Pass the boolean flag `--name`
 (for example `logchef alerts get 404 --name`) to force name lookup for a numeric

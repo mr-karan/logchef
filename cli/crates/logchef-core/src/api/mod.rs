@@ -4,6 +4,7 @@ mod dashboards;
 mod models;
 mod reports;
 mod saved_queries;
+mod shares;
 mod views;
 
 pub use alerts::*;
@@ -11,6 +12,7 @@ pub use collections::*;
 pub use dashboards::*;
 pub use models::*;
 pub use reports::*;
+pub use shares::*;
 
 use crate::auth::{self, API_TOKENS_PAGE, SavedCredential};
 use crate::error::{

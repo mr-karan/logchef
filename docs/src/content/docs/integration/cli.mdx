@@ -1111,6 +1111,24 @@ It prints a deprecation notice to stderr unless you pass `--quiet`.
 Use `logchef collections -- list` for a saved query named `list`.
 Prefer `logchef saved-queries` for new scripts.
 
+### Query shares
+
+A share stores a query and its Explorer settings. Recipients need access to the source.
+Use `query_shares:read` to read a share. Writes require an API token with
+`query_shares:write`. OAuth sign-in can only write alerts.
+Set `payload.mode` to `logchefql` or `sql`. The optional `expires_in_seconds`
+cannot exceed the server default.
+
+```bash
+share=$(echo '{"payload":{"version":1,"mode":"logchefql","query":"level=\"error\"","limit":100},"expires_in_seconds":3600}' |
+  logchef shares create -t 2 -S 7 --output-version 2 --output json)
+token=$(echo "$share" | jq -r .data.token)
+logchef shares get "$token" --output json
+logchef shares delete "$token" --yes
+```
+
+Keep the URL and token private. To change a share, create a new one and revoke the old link.
+
 ### Teams
 
 List teams available to your account:
@@ -1573,7 +1591,7 @@ Opt in per invocation with `--output-version 2` (recommended when you want older
 
   Under default v1, `audit list --output json` stays a bare JSON array.
 
-- **Uniform write envelope** (`--output json` on `alerts create|update|pause|resume|delete|resolve` and `silences create|update|delete`):
+- **Uniform write envelope** (`--output json` on writes to alerts, silences, dashboards, saved queries, views, collections and query shares):
 
 ```json
 {
@@ -1585,9 +1603,17 @@ Opt in per invocation with `--output-version 2` (recommended when you want older
 }
 ```
 
-  `action` is `created`, `updated` (including `alerts resolve`), `unchanged` (`alerts create --if-not-exists`, no-op `pause`/`resume`, or an update/dry-run with an empty diff), or `deleted`. `data` is always the resource object (alert or silence) for both real writes and dry runs, with preview-only metadata such as `group_by_changed` included as fields on `data`. `changes` lists modified writable fields on updates and update dry runs and is omitted when nothing changed. `preview` holds the live test evaluation result returned by `alerts create|update --dry-run` (omitted when test evaluation was skipped or on non-dry-run writes). Under default v1, `alerts` and `silences` keep their `{"action","id","saved","alert"|"silence"}` shape.
+  The action is `created`, `updated`, `unchanged` or `deleted`.
+  The `data` field holds the server result. Deleting a share returns `null`.
+  Updates show field differences in `changes`. To compute them, the CLI reads
+  the previous state first. Include the corresponding read scope on your token.
+  Only alert rules support previews. Under v1, alerts and silences keep their
+  `{"action","id","saved","alert"|"silence"}` shape. The other families return raw server data.
 
-- **Identifier disambiguation (`--id` / `--name`):** positional ID-or-name lookups (`alerts get|update|delete|pause|resume|resolve|history|instances`, `saved-queries`, `collections`, `advisor`) parse all-digit values as IDs under v2 (legacy `collections` keeps name-first lookup under v1 unless `--id`/`--name` or `--output-version 2` is passed). Pass the boolean flag `--name` (for example `logchef alerts get 404 --name`) to force name lookup for numeric names, or `--id` (for example `logchef alerts get 42 --id`) to force numeric ID parsing. Zero matches exit `5` under v2; multiple matches exit `6` and list candidate IDs.
+  Use `--yes` for non-interactive deletes and removals. Pass `--if-exists` to
+  treat an HTTP 404 on deletion as a successful no-op.
+
+- **Identifier disambiguation (`--id` / `--name`):** positional ID-or-name lookups (`alerts get|update|delete|pause|resume|resolve|history|instances`, `saved-queries`, `collections`, `views`, `dashboards`, `advisor`) parse all-digit values as IDs under v2 (legacy `collections` keeps name-first lookup under v1 unless `--id`/`--name` or `--output-version 2` is passed). Pass the boolean flag `--name` (for example `logchef alerts get 404 --name`) to force name lookup for numeric names, or `--id` (for example `logchef alerts get 42 --id`) to force numeric ID parsing. Zero matches exit `5` under v2; multiple matches exit `6` and list candidate IDs.
 
 #### Exit Codes (`--output-version 2`)
 

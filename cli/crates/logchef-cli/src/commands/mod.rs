@@ -21,6 +21,7 @@ pub mod query;
 pub mod reports;
 pub mod saved_queries;
 pub mod schema;
+pub mod shares;
 pub mod silences;
 pub mod skills;
 pub mod sources;

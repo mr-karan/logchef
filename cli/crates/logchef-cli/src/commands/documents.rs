@@ -68,13 +68,44 @@ impl Input {
     }
 }
 
-pub(super) fn require_token(s: &AuthedSession, global: &GlobalArgs, scope: &str) -> Result<()> {
-    if global.token.is_none() && matches!(s.ctx.auth, Some(ContextAuth::OAuth(_))) {
-        return Err(Error::api_with_type(None, format!(
-            "This write requires an API token with {scope}. OAuth sign-in can only write alerts. Pass --token or set LOGCHEF_AUTH_TOKEN."
-        ), Some(logchef_core::error::INSUFFICIENT_SCOPE.into())).into());
+pub(super) fn document_session(
+    config: &logchef_core::Config,
+    global: &GlobalArgs,
+    write_scope: Option<&str>,
+) -> Result<AuthedSession> {
+    let session = crate::session::authed(config, global);
+    let Some(scope) = write_scope else {
+        return session;
+    };
+    let reason = || {
+        format!(
+            "This write requires an API token with {scope}. OAuth sign-in can only write alerts."
+        )
+    };
+    let fix = "Pass --token or set LOGCHEF_AUTH_TOKEN";
+    match session {
+        Err(err)
+            if matches!(
+                err.downcast_ref::<Error>(),
+                Some(Error::AuthRequired { .. })
+            ) =>
+        {
+            Err(Error::AuthRequired {
+                reason: reason(),
+                fix: fix.to_owned(),
+            }
+            .into())
+        }
+        Ok(s) if global.token.is_none() && matches!(s.ctx.auth, Some(ContextAuth::OAuth(_))) => {
+            Err(Error::api_with_type(
+                None,
+                format!("{} {fix}.", reason()),
+                Some(logchef_core::error::INSUFFICIENT_SCOPE.into()),
+            )
+            .into())
+        }
+        other => other,
     }
-    Ok(())
 }
 
 #[derive(Args)]
@@ -151,8 +182,10 @@ impl Output {
         text: impl FnOnce(T),
     ) -> Result<()> {
         if self == Self::Text {
+            let parsed = data.parse()?;
             print!("{action:?} ");
-            return self.show(data, text);
+            text(parsed);
+            return Ok(());
         }
         let changes = before.map(|old| changes_to_json(&diff_json_fields(&old, &data.raw, keys)));
         let envelope = WriteEnvelope::new(action, false, data.raw.clone()).with_changes(changes);

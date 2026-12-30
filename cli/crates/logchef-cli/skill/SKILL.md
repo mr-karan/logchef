@@ -82,6 +82,7 @@ source resolve, and prints a fix hint for each problem.
 | `logchef collections teams ID` | List shares. Use `logchef collections teams add ID` with `team_id`, or `logchef collections teams remove ID TEAM_ID --yes`. |
 | `logchef open [query]` | Open a query in the web explorer — carries the query (`--sql` for native), `--since` or `--from/--to`, `--limit`, and `--view <id\|name>` for a saved view; `--print` just prints the URL. |
 | `logchef saved-queries get\|create\|update\|delete` | Inspect by ID or exact name without running. Writes require an API token with `saved_queries:write`. Create with `-f query.json` or stdin. Encode `query_content` as a JSON string. Update accepts a partial object. Delete with `--yes` only after confirmation. |
+| `logchef shares create\|get\|delete` | Create with `-t TEAM -S SOURCE -f share.json` and a `payload` object containing `mode` and `query`. Pass the returned token to get or delete. Writes require an API token with `query_shares:write`. Treat the token and URL as private. |
 | `logchef views list` / `get <id>` | Saved Explorer views of a source (personal, team, source): id, name, scope, default mark, and the parts each sets (columns, sort, display mode, filter, time range). `--output json` for raw data. |
 | `logchef views create\|update\|delete\|set-default\|clear-default` | Use `-t TEAM -S SOURCE` and an API token with `saved_views:write`. Create from JSON with `-f` or stdin. Update replaces name, description and definition. Pass the loaded revision with `--if-revision`. |
 | `logchef alerts list [-S <src>]` / `get <id\|name>` / `history <id\|name>` / `instances <id\|name>` | Inspect alert rules: list rules you can see (every source or one), show one rule by ID or exact name (`--id` / `--name`), read recent trigger/resolution history (`--limit`), or list group instances (firing first). Read-only; works with a `logchef auth` sign-in or an API token with `alerts:read`. |
@@ -309,7 +310,7 @@ backward-compatible for existing scripts; output version 2 adds:
   `preview` carries dry-run test evaluation results when run.
 - **Identifier disambiguation**: pass the boolean flag `--id` or `--name`
   alongside the positional argument on identifier lookups (`alerts`,
-  `saved-queries`, `collections`, `advisor`) when a name is all digits (such as
+  `saved-queries`, `collections`, `views`, `dashboards`, `advisor`) when a name is all digits (such as
   `"404"`).
 
 ```bash
