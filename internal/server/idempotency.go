@@ -73,6 +73,9 @@ func (s *Server) idempotency(c fiber.Ctx) error {
 			ConfirmedFailure: action.ID == oauth.ActionID(audit.SettingTest) && status == fiber.StatusBadGateway,
 		}, nil
 	})
+	if result.RecordErr != nil {
+		s.log.Error("failed to store the outcome of a keyed request", "action", action.ID, "error", result.RecordErr)
+	}
 	if err != nil {
 		return sendIdempotencyError(c, err)
 	}
