@@ -1,5 +1,7 @@
+use super::documents::{DeleteArgs, Output, Target, document_session};
+use crate::ui::WriteAction;
 use anyhow::{Context, Result};
-use clap::Args;
+use clap::{Args, Subcommand};
 use logchef_core::Config;
 use logchef_core::api::{Client, SchemaAdvice, SchemaFinding};
 use logchef_core::auth::API_TOKENS_PAGE;
@@ -27,10 +29,14 @@ The schema advisor is for global admins. Use an API token with the
 sources:read scope (pass it with --token or LOGCHEF_AUTH_TOKEN). Create one
 under {API_TOKENS_PAGE}. A
 `logchef auth` sign-in cannot reach admin routes. Logchef never runs the DDL."))]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct AdvisorArgs {
+    #[command(subcommand)]
+    command: Option<Command>,
     /// Source ID, name or table (database.table). Names are looked up among
     /// all sources.
-    source: String,
+    #[arg(required = true)]
+    source: Option<String>,
 
     #[command(flatten)]
     identifier: IdentifierFlags,
@@ -52,14 +58,35 @@ pub struct AdvisorArgs {
 
     /// Output format. json prints the server's response unchanged,
     /// dismissed findings included.
-    #[arg(long, default_value = "text")]
-    output: OutputFormat,
+    #[arg(long, global = true, default_value = "text")]
+    output: Output,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, clap::ValueEnum)]
-enum OutputFormat {
-    Text,
-    Json,
+#[derive(Subcommand)]
+enum Command {
+    /// Enable or disable the weekly refresh (sources:write)
+    Schedule {
+        #[command(flatten)]
+        source: Target,
+        #[arg(long,action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    /// Dismiss a finding (sources:write)
+    Dismiss {
+        #[command(flatten)]
+        source: Target,
+        finding: String,
+        #[arg(long, default_value = "")]
+        reason: String,
+    },
+    /// Remove a finding dismissal (sources:write)
+    Restore {
+        #[command(flatten)]
+        source: Target,
+        finding: String,
+        #[command(flatten)]
+        delete: DeleteArgs,
+    },
 }
 
 /// A refresh runs on the server for up to 30 seconds.
@@ -67,6 +94,58 @@ const REFRESH_TIMEOUT_SECS: u64 = 60;
 
 pub async fn run(args: AdvisorArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
+    if let Some(command) = args.command {
+        let s = document_session(&config, &global, Some("sources:write"))?;
+        let c = &s.client;
+        let target = match &command {
+            Command::Schedule { source, .. }
+            | Command::Dismiss { source, .. }
+            | Command::Restore { source, .. } => source,
+        };
+        let id = target
+            .resolve("source", c.list_all_sources(), |s| (s.id, &s.name))
+            .await?;
+        let version = global.output_version;
+        let output = args.output;
+        return match command {
+            Command::Schedule { enabled, .. } => {
+                let before = if version.is_v2() && output == Output::Json {
+                    let info = c.get_schema_advice(id).await?;
+                    Some(serde_json::json!({"enabled":info["scheduled_refresh"]}))
+                } else {
+                    None
+                };
+                output.mutation(
+                    version,
+                    WriteAction::Updated,
+                    c.schedule_advice(id, enabled).await?,
+                    before,
+                    &["enabled"],
+                )
+            }
+            Command::Dismiss {
+                finding, reason, ..
+            } => output.mutation(
+                version,
+                WriteAction::Created,
+                c.dismiss_finding(id, &finding, &reason).await?,
+                None,
+                &[],
+            ),
+            Command::Restore {
+                finding, delete, ..
+            } => {
+                delete
+                    .run(
+                        &format!("dismissal of {finding}"),
+                        c.restore_finding(id, &finding),
+                        output,
+                        version,
+                    )
+                    .await
+            }
+        };
+    }
     let s = session::authed_with_timeout(&config, &global, |ctx| {
         if args.refresh {
             ctx.timeout_secs.max(REFRESH_TIMEOUT_SECS)
@@ -76,9 +155,13 @@ pub async fn run(args: AdvisorArgs, global: GlobalArgs) -> Result<()> {
     })?;
     let client = &s.client;
 
-    let source_id = resolve(client, &args.source, args.identifier.mode())
-        .await
-        .map_err(explain_forbidden)?;
+    let source_id = resolve(
+        client,
+        args.source.as_deref().expect("required by clap"),
+        args.identifier.mode(),
+    )
+    .await
+    .map_err(explain_forbidden)?;
     let raw = if args.refresh {
         client
             .refresh_schema_advice(source_id, args.window_days)
@@ -88,7 +171,7 @@ pub async fn run(args: AdvisorArgs, global: GlobalArgs) -> Result<()> {
     }
     .map_err(explain_forbidden)?;
 
-    if args.output == OutputFormat::Json {
+    if args.output == Output::Json {
         println!("{}", serde_json::to_string_pretty(&raw)?);
         return Ok(());
     }

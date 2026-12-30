@@ -4,9 +4,9 @@ use tracing_subscriber::EnvFilter;
 
 use crate::commands::{
     advisor, agent, alerts, audit, auth, collections, completions, config, dashboards,
-    destinations, doctor, explain, fields, find, histogram, history, investigate, open, query,
-    reports, saved_queries, schema, shares, silences, skills, sources, sql, tail, teams, views,
-    whoami,
+    destinations, doctor, explain, fields, find, histogram, history, investigate, open,
+    provisioning, query, reports, saved_queries, schema, shares, silences, skills, sources, sql,
+    tail, teams, views, whoami,
 };
 
 const LONG_ABOUT: &str = "\
@@ -140,6 +140,9 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Export provisioning configuration
+    Provisioning(provisioning::ProvisioningArgs),
+
     /// Cancel one of your running queries
     Cancel(investigate::CancelArgs),
 
@@ -288,6 +291,7 @@ impl Cli {
             Some(Commands::Meta(args)) => investigate::meta(args, global).await,
             Some(Commands::Context(args)) => investigate::context(args, global).await,
             Some(Commands::Cancel(args)) => investigate::cancel(args, global).await,
+            Some(Commands::Provisioning(args)) => provisioning::run(args, global).await,
             Some(Commands::Fields(args)) => fields::run(args, global).await,
             Some(Commands::Histogram(args)) => histogram::run(args, global).await,
             Some(Commands::History(args)) => history::run(args, global).await,

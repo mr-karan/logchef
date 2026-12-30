@@ -340,9 +340,10 @@ fn definition(input: SecretInput, keys: &[&str]) -> Result<Value> {
                 Some("basic") => &mut conn["auth"]["password"],
                 _ if secret.is_empty() => return Ok(body),
                 _ => {
-                    return Err(
-                        Error::invalid_input("Set connection.auth.mode to basic or bearer").into(),
-                    );
+                    return Err(Error::invalid_input(
+                        "Set connection.auth.mode to basic or bearer",
+                    )
+                    .into());
                 }
             }
         } else {
