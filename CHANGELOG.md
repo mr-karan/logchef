@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Export and edit whole dashboards from the CLI with revision checks.
 - Manage collections, saved query links, member roles and team sharing with the CLI.
 - Create, inspect and revoke query share links from the CLI.
+- Send an `Idempotency-Key` header on create and send requests to retry
+  them for 24 hours without creating a second object or sending twice.
+  `GET /api/v1/meta` advertises `capabilities.idempotency_keys`.
 
 ### Fixed
 - On ClickHouse, `~` and `!~` now ignore case for non-ASCII letters too, so
