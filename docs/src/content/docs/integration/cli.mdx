@@ -564,7 +564,8 @@ logchef context 2026-01-01T12:00:00Z --before 5 --after 10
 logchef cancel query-123
 ```
 
-For Loki, pass the target row's labels with `--stream-labels '{"app":"api"}'`.
+Stream field discovery on VictoriaLogs requires the optimizer. VictoriaLogs
+does not support log context. For Loki, pass the target row's labels with `--stream-labels '{"app":"api"}'`.
 Use `--before-offset`, `--after-offset`, and `--exclude-boundary` to page
 through context. Cancellation only applies to your own running query.
 
@@ -980,6 +981,8 @@ logchef destinations delete 3 --yes
 Both test commands **send real messages**. To keep a stored credential,
 omit `secret` on update and keep the same authentication settings.
 An Alertmanager configuration needs the existing authentication mode and URLs.
+For a local webhook test, the server must allow the destination host in
+`alerts.webhook_allowed_hosts`.
 
 ### Dashboards
 
