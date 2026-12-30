@@ -3,7 +3,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
 use crate::commands::{
-    advisor, agent, alerts, audit, auth, collections, completions, config, dashboards,
+    admin, advisor, agent, alerts, audit, auth, collections, completions, config, dashboards,
     destinations, doctor, explain, fields, find, histogram, history, investigate, open,
     provisioning, query, reports, saved_queries, schema, shares, silences, skills, sources, sql,
     tail, teams, views, whoami,
@@ -140,6 +140,21 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Show query activity by account, source or user
+    Activity(admin::ActivityArgs),
+
+    /// Read instance settings
+    Settings(admin::SettingsArgs),
+
+    /// Inspect service accounts, tokens and teams
+    ServiceAccounts(admin::ServiceAccountsArgs),
+
+    /// List your API tokens
+    Tokens(admin::TokensArgs),
+
+    /// List users and inspect human accounts
+    Users(admin::UsersArgs),
+
     /// Export provisioning configuration
     Provisioning(provisioning::ProvisioningArgs),
 
@@ -292,6 +307,11 @@ impl Cli {
             Some(Commands::Context(args)) => investigate::context(args, global).await,
             Some(Commands::Cancel(args)) => investigate::cancel(args, global).await,
             Some(Commands::Provisioning(args)) => provisioning::run(args, global).await,
+            Some(Commands::Users(args)) => admin::users(args, global).await,
+            Some(Commands::Tokens(args)) => admin::tokens(args, global).await,
+            Some(Commands::ServiceAccounts(args)) => admin::service_accounts(args, global).await,
+            Some(Commands::Settings(args)) => admin::settings(args, global).await,
+            Some(Commands::Activity(args)) => admin::activity(args, global).await,
             Some(Commands::Fields(args)) => fields::run(args, global).await,
             Some(Commands::Histogram(args)) => histogram::run(args, global).await,
             Some(Commands::History(args)) => history::run(args, global).await,

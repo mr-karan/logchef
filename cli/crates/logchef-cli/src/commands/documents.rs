@@ -13,7 +13,7 @@ use crate::session::AuthedSession;
 use crate::ui::{WriteAction, WriteEnvelope, print_write};
 
 #[derive(Args)]
-pub(super) struct Target {
+pub(crate) struct Target {
     /// ID or exact name
     #[arg(value_name = "ID_OR_NAME")]
     pub value: String,
