@@ -1,4 +1,4 @@
-use super::{Client, Data};
+use super::{Client, Data, Source, sensitive::sanitized};
 use crate::{Error, Result};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -11,13 +11,37 @@ pub enum SourceDetail {
 }
 
 impl Client {
+    pub async fn admin_sources(&self) -> Result<Data<Vec<Source>>> {
+        sanitized(self.get_data("/api/v1/admin/sources").await, &Value::Null)
+    }
+    pub async fn create_source(&self, body: &Value) -> Result<Data<Value>> {
+        sanitized(self.post_data("/api/v1/admin/sources", body).await, body)
+    }
+    pub async fn validate_source(&self, body: &Value) -> Result<Data<Value>> {
+        sanitized(
+            self.post_data("/api/v1/admin/sources/validate", body).await,
+            body,
+        )
+    }
+    pub async fn update_source(&self, id: i64, body: &Value) -> Result<Data<Value>> {
+        sanitized(
+            self.put_data(&format!("/api/v1/admin/sources/{id}"), body)
+                .await,
+            body,
+        )
+    }
+    pub async fn delete_source(&self, id: i64) -> Result<Value> {
+        self.delete_document(&format!("/api/v1/admin/sources/{id}"))
+            .await
+    }
+
     pub async fn server_meta(&self) -> Result<Data<Value>> {
         self.get_data("/api/v1/meta").await
     }
 
     pub async fn source_detail(
         &self,
-        team: i64,
+        team: Option<i64>,
         id: i64,
         detail: SourceDetail,
     ) -> Result<Data<Value>> {
@@ -28,8 +52,15 @@ impl Client {
             SourceDetail::StreamFields => ("/logs/stream-fields", false),
         };
         let query = if refresh { "?refresh=true" } else { "" };
-        self.get_data(&format!("/api/v1/teams/{team}/sources/{id}{suffix}{query}"))
-            .await
+        let prefix = match team {
+            Some(team) => format!("teams/{team}"),
+            None => "admin".into(),
+        };
+        sanitized(
+            self.get_data(&format!("/api/v1/{prefix}/sources/{id}{suffix}{query}"))
+                .await,
+            &Value::Null,
+        )
     }
 
     pub async fn log_context(&self, team: i64, id: i64, body: &Value) -> Result<Data<Value>> {

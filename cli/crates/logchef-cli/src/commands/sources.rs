@@ -1,15 +1,21 @@
-use super::documents::Target;
+use super::{
+    documents::{DeleteArgs, Output, Target, document_session},
+    secret_input::{SecretInput, insert_secret},
+};
+use crate::ui::WriteAction;
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use logchef_core::Config;
 use logchef_core::api::SourceDetail;
 use logchef_core::cache::Cache;
+use logchef_core::{Error, api::Client};
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::cli::GlobalArgs;
 use crate::commands::prompt::prompt_team;
 use crate::commands::resolve_team;
-use crate::session;
+
 use crate::ui;
 
 #[derive(Args)]
@@ -27,6 +33,29 @@ pub struct SourcesArgs {
 
 #[derive(Subcommand)]
 enum Command {
+    /// List the team's sources, or all sources as a global admin
+    List {
+        #[arg(long, conflicts_with = "team")]
+        all: bool,
+    },
+    /// Create a source from a JSON definition
+    Create(SecretInput),
+    /// Validate a connection without saving it
+    Validate(SecretInput),
+    /// Update source fields from JSON. Omit connection to keep it.
+    Update {
+        #[command(flatten)]
+        target: Target,
+        #[command(flatten)]
+        input: SecretInput,
+    },
+    /// Delete the source
+    Delete {
+        #[command(flatten)]
+        target: Target,
+        #[command(flatten)]
+        delete: DeleteArgs,
+    },
     /// Show the full source configuration
     Show(Target),
     /// Inspect storage and schema statistics
@@ -41,6 +70,9 @@ enum Command {
 struct Inspect {
     #[command(flatten)]
     target: Target,
+    /// Inspect as a global admin without a team
+    #[arg(long, conflicts_with = "team")]
+    admin: bool,
     /// Bypass the inspection cache
     #[arg(long)]
     refresh: bool,
@@ -68,44 +100,100 @@ struct SourceOut {
 
 pub async fn run(args: SourcesArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
-    let s = session::authed(&config, &global)?;
+    let scope = matches!(
+        args.command,
+        Some(
+            Command::Create(_)
+                | Command::Validate(_)
+                | Command::Update { .. }
+                | Command::Delete { .. }
+        )
+    )
+    .then_some("sources:write");
+    let s = document_session(&config, &global, scope)?;
     let (client, ctx) = (&s.client, &s.ctx);
 
-    let mut cache = Cache::new(&ctx.server_url);
-    let default_team = ctx.defaults.team_with_env();
-
-    let is_interactive = args.team.is_none() && default_team.is_none() && crate::ui::interactive();
-
-    let team_id = if is_interactive {
-        prompt_team(client, &mut cache).await?
-    } else {
-        resolve_team(
-            client,
-            &mut cache,
-            args.team.or(default_team),
-            global.output_version,
-        )
-        .await?
+    let version = global.output_version;
+    let output = match args.output {
+        OutputFormat::Json | OutputFormat::Jsonl => Output::Json,
+        _ => Output::Text,
     };
-
-    if let Some(command) = args.command {
-        let (target, detail) = match command {
-            Command::Show(t) => (t, SourceDetail::Show),
-            Command::Stats(i) => (i.target, SourceDetail::Stats(i.refresh)),
-            Command::Activity(i) => (i.target, SourceDetail::Activity(i.refresh)),
-            Command::StreamFields(t) => (t, SourceDetail::StreamFields),
-        };
-        let id = target
-            .resolve("source", client.list_sources(team_id), |s| (s.id, &s.name))
-            .await?;
-        let data = client.source_detail(team_id, id, detail).await?;
-        if matches!(args.output, OutputFormat::Jsonl) {
-            println!("{}", data.raw);
-        } else {
-            println!("{:#}", data.raw);
+    let inspect = match args.command {
+        Some(Command::List { all: true }) => {
+            let data = client.admin_sources().await?;
+            return display(data.raw, args.output);
         }
-        return Ok(());
+        Some(Command::Create(input)) => {
+            let body = definition(input, CREATE)?;
+            return output.mutation(
+                version,
+                WriteAction::Created,
+                client.create_source(&body).await?,
+                None,
+                &[],
+            );
+        }
+        Some(Command::Validate(input)) => {
+            let body = definition(
+                input,
+                &[
+                    "source_type",
+                    "connection",
+                    "timestamp_field",
+                    "severity_field",
+                ],
+            )?;
+            return output.value(client.validate_source(&body).await?);
+        }
+        Some(Command::Update { target, input }) => {
+            let body = definition(input, UPDATE)?;
+            let id = admin_id(client, &target).await?;
+            let before = output
+                .before_item(version, client.admin_sources(), id)
+                .await?;
+            return output.mutation(
+                version,
+                WriteAction::Updated,
+                client.update_source(id, &body).await?,
+                before,
+                UPDATE,
+            );
+        }
+        Some(Command::Delete { target, delete }) => {
+            let id = admin_id(client, &target).await?;
+            return delete
+                .run(
+                    &format!("source {id}"),
+                    client.delete_source(id),
+                    output,
+                    version,
+                )
+                .await;
+        }
+        Some(Command::Show(t)) => Some((t, false, SourceDetail::Show)),
+        Some(Command::Stats(i)) => Some((i.target, i.admin, SourceDetail::Stats(i.refresh))),
+        Some(Command::Activity(i)) => Some((i.target, i.admin, SourceDetail::Activity(i.refresh))),
+        Some(Command::StreamFields(t)) => Some((t, false, SourceDetail::StreamFields)),
+        None | Some(Command::List { all: false }) => None,
+    };
+    if let Some((target, admin, detail)) = inspect {
+        let (team, id) = if admin {
+            (None, admin_id(client, &target).await?)
+        } else {
+            let team = team_id(client, ctx, args.team, version).await?;
+            (
+                Some(team),
+                target
+                    .resolve("source", client.list_sources(team), |s| (s.id, &s.name))
+                    .await?,
+            )
+        };
+        return display(
+            client.source_detail(team, id, detail).await?.raw,
+            args.output,
+        );
     }
+    let team_id = team_id(client, ctx, args.team, version).await?;
     let sources = client
         .list_sources(team_id)
         .await
@@ -173,4 +261,94 @@ pub async fn run(args: SourcesArgs, global: GlobalArgs) -> Result<()> {
     }
 
     Ok(())
+}
+
+async fn team_id(
+    client: &Client,
+    ctx: &logchef_core::config::Context,
+    team: Option<String>,
+    version: crate::cli::OutputVersion,
+) -> Result<i64> {
+    let mut cache = Cache::new(&ctx.server_url);
+    let default_team = ctx.defaults.team_with_env();
+
+    let is_interactive = team.is_none() && default_team.is_none() && crate::ui::interactive();
+
+    if is_interactive {
+        prompt_team(client, &mut cache).await
+    } else {
+        resolve_team(client, &mut cache, team.or(default_team), version).await
+    }
+}
+
+async fn admin_id(client: &Client, target: &Target) -> Result<i64> {
+    target
+        .resolve("source", client.list_all_sources(), |s| (s.id, &s.name))
+        .await
+}
+
+fn display(data: Value, output: OutputFormat) -> Result<()> {
+    if matches!(output, OutputFormat::Jsonl) {
+        match data {
+            Value::Array(items) => {
+                for item in items {
+                    println!("{item}");
+                }
+            }
+            _ => println!("{data}"),
+        }
+    } else {
+        println!("{data:#}");
+    }
+    Ok(())
+}
+
+const CREATE: &[&str] = &[
+    "name",
+    "description",
+    "source_type",
+    "connection",
+    "meta_is_auto_created",
+    "meta_ts_field",
+    "meta_severity_field",
+    "ttl_days",
+    "schema",
+];
+const UPDATE: &[&str] = &[
+    "name",
+    "description",
+    "connection",
+    "meta_ts_field",
+    "meta_severity_field",
+    "ttl_days",
+];
+
+fn definition(input: SecretInput, keys: &[&str]) -> Result<Value> {
+    let (mut body, secret) = input.read("source", keys)?;
+    if let Some(conn) = body.get("connection")
+        && !conn.is_object()
+    {
+        return Err(Error::invalid_input("Expected a connection object").into());
+    }
+    if let Some(secret) = secret {
+        let conn = body
+            .get_mut("connection")
+            .ok_or_else(|| Error::invalid_input("Supply connection with the credential"))?;
+        let slot = if conn.get("base_url").is_some() || conn.get("auth").is_some() {
+            match conn["auth"]["mode"].as_str() {
+                Some("bearer") => &mut conn["auth"]["token"],
+                Some("basic") => &mut conn["auth"]["password"],
+                _ if secret.is_empty() => return Ok(body),
+                _ => {
+                    return Err(
+                        Error::invalid_input("Set connection.auth.mode to basic or bearer").into(),
+                    );
+                }
+            }
+        } else {
+            &mut conn["password"]
+        };
+        insert_secret(slot, secret)?;
+    }
+    Ok(body)
 }

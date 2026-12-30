@@ -568,6 +568,33 @@ For Loki, pass the target row's labels with `--stream-labels '{"app":"api"}'`.
 Use `--before-offset`, `--after-offset`, and `--exclude-boundary` to page
 through context. Cancellation only applies to your own running query.
 
+### Manage sources
+
+Global admins can use `sources:read` to inspect any source and
+`sources:write` to validate connections and change sources.
+
+```bash
+logchef sources list --all
+logchef sources stats 3 --admin
+logchef sources activity 3 --admin --refresh
+logchef sources validate -f connection.json --secret-stdin < password.txt
+logchef sources create -f source.json --secret-file password.txt
+echo '{"description":"API logs"}' | logchef sources update 3
+logchef sources delete 3 --yes
+```
+
+For validation, supply `source_type` and `connection`, plus optional
+`timestamp_field` and `severity_field`. Creation also takes `name` and uses
+`meta_ts_field` and `meta_severity_field`. The secret goes to
+`connection.password` for ClickHouse. For VictoriaLogs and Loki,
+`connection.auth.mode` selects `basic` (password) or `bearer` (token).
+You can also supply credentials in the JSON file.
+
+Updates take only the fields to change. Omit `connection` to leave it alone.
+When replacing it, keep the username, authentication mode and header names
+to retain stored credentials. Leave redacted values blank. A new endpoint
+can require fresh credentials.
+
 ### Fields
 
 The `fields` command is for field discovery. With no argument it lists the source's fields and types; pass a field name to list its observed values (with counts) over a lookback window.
