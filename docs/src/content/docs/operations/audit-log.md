@@ -292,6 +292,9 @@ event per line. `to` is capped at now. Above 100,000 matching events it answers
 ### From the CLI
 
 ```bash
+# Export all matching events to a new NDJSON file
+logchef audit export --action source. --since 24h --out sources.ndjson
+
 # Every source change in the last 24 hours
 logchef audit list --action source. --since 24h
 
@@ -301,6 +304,9 @@ logchef audit list --target source:7 --output jsonl
 # Failed sign-ins over the last week
 logchef audit list --action session.login --outcome failure --since 7d
 ```
+
+Omit `--out` to stream the export to stdout. Use the same filters for
+`list` and `export`. Pagination flags apply to `list` only.
 
 `--since` and `--until` take a lookback such as `24h` or an RFC 3339 time.
 `--actor` takes a user ID, `--target` a type or `type:id`, and `--limit`
