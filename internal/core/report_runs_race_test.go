@@ -80,7 +80,7 @@ func runReportRace(t *testing.T, open func(t *testing.T) store.Store) {
 		errs := make([]error, 2)
 		var wg sync.WaitGroup
 		for j, rr := range runners {
-			wg.Go(func() { _, errs[j] = rr.StartManualRun(ctx, p, r.ID) })
+			wg.Go(func() { _, errs[j] = rr.StartManualRun(ctx, p, r.ID, nil) })
 		}
 		wg.Wait()
 		if failed := countErrs(errs); failed != 1 {
@@ -98,7 +98,7 @@ func runReportRace(t *testing.T, open func(t *testing.T) store.Store) {
 		r := newReport(100 + i)
 		errs := make([]error, 2)
 		var wg sync.WaitGroup
-		wg.Go(func() { _, errs[0] = runners[0].StartManualRun(ctx, p, r.ID) })
+		wg.Go(func() { _, errs[0] = runners[0].StartManualRun(ctx, p, r.ID, nil) })
 		wg.Go(func() {
 			_, errs[1] = b.CreateReportRun(ctx, models.ReportRunClaim{
 				ReportID: r.ID, Trigger: models.ReportTriggerSchedule, ScheduledFor: time.Date(2026, 11, 16, i, 0, 0, 0, time.UTC), HandlerBudget: time.Minute,
