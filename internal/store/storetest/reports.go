@@ -27,6 +27,7 @@ func RunReports(t *testing.T, open Opener) {
 	t.Run("DeletedUser", func(t *testing.T) { testReportDeletedUser(t, ctx, s) })
 	t.Run("DeletedSource", func(t *testing.T) { testReportDeletedSource(t, ctx, s) })
 	t.Run("StateAndClaim", func(t *testing.T) { testReportStateAndClaim(t, ctx, s) })
+	t.Run("DependentEmails", func(t *testing.T) { testDependentReportEmails(t, ctx, s) })
 	t.Run("Recipients", func(t *testing.T) { testReportRecipients(t, ctx, s) })
 	t.Run("TickConflict", func(t *testing.T) { testReportTickConflict(t, ctx, s) })
 	t.Run("OneRunningRow", func(t *testing.T) { testReportOneRunningRow(t, ctx, s) })
@@ -313,6 +314,40 @@ func testReportStateAndClaim(t *testing.T, ctx context.Context, s store.Store) {
 	}
 }
 
+func testDependentReportEmails(t *testing.T, ctx context.Context, s store.Store) {
+	r, owner, query := mkSavedQueryReport(t, ctx, s, "dependent")
+	rows := []models.ReportRecipient{
+		{Kind: models.ReportRecipientUser, UserID: &owner.ID},
+		{Kind: models.ReportRecipientEmail, Email: "first@example.org"},
+		{Kind: models.ReportRecipientEmail, Email: "second@example.org"},
+	}
+	if err := s.ReplaceReportRecipients(ctx, r.ID, rows); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		emails, err := s.ListDependentReportEmails(ctx, r.SavedQueryID, r.DashboardID)
+		if err != nil || len(emails) != 2 {
+			t.Fatalf("ListDependentReportEmails = %+v, %v, want two email rows", emails, err)
+		}
+		for i, email := range emails {
+			if email.ReportID != r.ID || email.Kind != models.ReportRecipientEmail || email.Email != rows[i+1].Email {
+				t.Errorf("email %d = %+v, want %s from report %d", i, email, rows[i+1].Email, r.ID)
+			}
+		}
+	}
+	check()
+	dash := mkReportDashboard(t, ctx, s, owner)
+	r.SourceKind, r.DashboardID, r.SavedQueryID = models.ReportSourceDashboard, &dash.ID, nil
+	if err := s.UpdateReport(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if emails, err := s.ListDependentReportEmails(ctx, &query.ID, nil); err != nil || len(emails) != 0 {
+		t.Errorf("old query still has recipients: %+v, %v", emails, err)
+	}
+}
+
 func testReportRecipients(t *testing.T, ctx context.Context, s store.Store) {
 	r, owner, _ := mkSavedQueryReport(t, ctx, s, "recipients")
 	direct := mkUser(t, ctx, s, "recipients-direct@test.dev")
@@ -341,10 +376,6 @@ func testReportRecipients(t *testing.T, ctx context.Context, s store.Store) {
 	}
 	if *got[0].UserID != direct.ID || *got[1].TeamID != team.ID || got[2].Email != "Recipients-MAIL@test.dev" || got[1].UserID != nil {
 		t.Errorf("recipients = %+v", got)
-	}
-	emails, err := s.ListDependentReportEmails(ctx, r.SavedQueryID, nil)
-	if err != nil || len(emails) != 2 || emails[0].ReportID != r.ID || emails[0].Email != want[2].Email || emails[1].Email != want[3].Email {
-		t.Errorf("ListDependentReportEmails = %+v, %v, want both email rows of report %d", emails, err, r.ID)
 	}
 
 	for _, u := range []*models.User{direct, member, byMail} {
