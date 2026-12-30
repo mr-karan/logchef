@@ -565,6 +565,8 @@ type ReportStore interface {
 	// one was less than models.ReportCooldown ago, or the report is gone.
 	TakeReportCooldown(ctx context.Context, id models.ReportID, kind models.ReportCooldownKind) (bool, error)
 
+	// ListDependentReportEmails includes paused reports. Set exactly one source ID.
+	ListDependentReportEmails(ctx context.Context, savedQueryID, dashboardID *int) ([]models.ReportRecipient, error)
 	ListReportRecipients(ctx context.Context, id models.ReportID) ([]models.ReportRecipient, error)
 	// ReplaceReportRecipients replaces every recipient row of the report in
 	// one transaction that holds the report, so concurrent replaces never

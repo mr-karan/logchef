@@ -166,6 +166,21 @@ func (db *DB) TakeReportCooldown(ctx context.Context, id models.ReportID, kind m
 	return n == 1, nil
 }
 
+func (db *DB) ListDependentReportEmails(ctx context.Context, savedQueryID, dashboardID *int) ([]models.ReportRecipient, error) {
+	rows, err := db.readQueries.ListDependentReportEmails(ctx, sqlc.ListDependentReportEmailsParams{
+		SavedQueryID: nullIntPtr(savedQueryID),
+		DashboardID:  nullIntPtr(dashboardID),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listing dependent report emails: %w", err)
+	}
+	out := make([]models.ReportRecipient, len(rows))
+	for i, row := range rows {
+		out[i] = models.ReportRecipient{ReportID: models.ReportID(row.ReportID), Kind: models.ReportRecipientEmail, Email: row.Email}
+	}
+	return out, nil
+}
+
 func (db *DB) ListReportRecipients(ctx context.Context, id models.ReportID) ([]models.ReportRecipient, error) {
 	rows, err := db.readQueries.ListReportRecipients(ctx, int64(id))
 	if err != nil {

@@ -342,6 +342,10 @@ func testReportRecipients(t *testing.T, ctx context.Context, s store.Store) {
 	if *got[0].UserID != direct.ID || *got[1].TeamID != team.ID || got[2].Email != "Recipients-MAIL@test.dev" || got[1].UserID != nil {
 		t.Errorf("recipients = %+v", got)
 	}
+	emails, err := s.ListDependentReportEmails(ctx, r.SavedQueryID, nil)
+	if err != nil || len(emails) != 2 || emails[0].ReportID != r.ID || emails[0].Email != want[2].Email || emails[1].Email != want[3].Email {
+		t.Errorf("ListDependentReportEmails = %+v, %v, want both email rows of report %d", emails, err, r.ID)
+	}
 
 	for _, u := range []*models.User{direct, member, byMail} {
 		if reports, err := s.ListReportsForRecipient(ctx, u.ID); err != nil || len(reports) != 1 || reports[0].ID != r.ID {
