@@ -461,12 +461,15 @@ func CreateReport(ctx context.Context, db store.Store, p access.Principal, in *R
 	if err != nil {
 		return nil, err
 	}
-	if err := checkNewRecipients(ctx, db, p, nil, recipients); err != nil {
-		return nil, err
-	}
 	r.OwnerID = &p.User.ID
 	saved := &SavedReport{Report: r, Recipients: recipients}
 	err = db.WithTx(ctx, func(tx store.StoreOps) error {
+		if err := checkOutbound(ctx, tx, p, saved); err != nil {
+			return err
+		}
+		if err := checkNewRecipients(ctx, tx, p, nil, recipients); err != nil {
+			return err
+		}
 		if err := tx.CreateReport(ctx, r); err != nil {
 			return err
 		}
@@ -482,6 +485,9 @@ func CreateReport(ctx context.Context, db store.Store, p access.Principal, in *R
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, ErrInvalidReport) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("creating report: %w", err)
 	}
 	return saved, nil
@@ -508,15 +514,8 @@ func UpdateReport(ctx context.Context, db store.Store, p access.Principal, id mo
 	if err != nil {
 		return nil, nil, err
 	}
-	held, err := db.ListReportRecipients(ctx, id)
-	if err != nil {
-		return nil, nil, fmt.Errorf("listing recipients of report %d: %w", id, err)
-	}
 	recipients, err := parseReportRecipients(in.Recipients, owner)
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := checkNewRecipients(ctx, db, p, held, recipients); err != nil {
 		return nil, nil, err
 	}
 	r.ID = existing.ID
@@ -532,6 +531,15 @@ func UpdateReport(ctx context.Context, db store.Store, p access.Principal, id mo
 			return fmt.Errorf("listing recipients of report %d: %w", id, err)
 		}
 		before = &SavedReport{Report: current, Recipients: currentRecipients}
+		if err := checkOutbound(ctx, tx, p, before); err != nil {
+			return err
+		}
+		if err := checkOutbound(ctx, tx, p, &SavedReport{Report: r, Recipients: recipients}); err != nil {
+			return err
+		}
+		if err := checkNewRecipients(ctx, tx, p, currentRecipients, recipients); err != nil {
+			return err
+		}
 		if err := tx.UpdateReport(ctx, r); err != nil {
 			return err
 		}
@@ -548,7 +556,7 @@ func UpdateReport(ctx context.Context, db store.Store, p access.Principal, id mo
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, ErrReportNotFound) {
+		if errors.Is(err, ErrReportNotFound) || errors.Is(err, ErrInvalidReport) {
 			return nil, nil, err
 		}
 		return nil, nil, fmt.Errorf("updating report %d: %w", id, err)
@@ -592,6 +600,9 @@ func DeleteReport(ctx context.Context, db store.Store, p access.Principal, id mo
 		if r, err = reloadReport(ctx, tx, id); err != nil {
 			return err
 		}
+		if err := checkOutbound(ctx, tx, p, id); err != nil {
+			return err
+		}
 		if err := tx.DeleteReport(ctx, id); err != nil {
 			return err
 		}
@@ -617,7 +628,12 @@ func PauseReport(ctx context.Context, db store.Store, p access.Principal, id mod
 	if err != nil {
 		return nil, err
 	}
-	after, err := writeReport(ctx, db, r, nil, func(tx store.StoreOps) error { return tx.PauseReport(ctx, id, models.ReportPauseUser) }, record)
+	after, err := writeReport(ctx, db, r, nil, func(tx store.StoreOps) error {
+		if err := checkOutbound(ctx, tx, p, id); err != nil {
+			return err
+		}
+		return tx.PauseReport(ctx, id, models.ReportPauseUser)
+	}, record)
 	if err != nil && !errors.Is(err, ErrReportNotFound) {
 		return nil, fmt.Errorf("pausing report %d: %w", id, err)
 	}
@@ -632,7 +648,12 @@ func ResumeReport(ctx context.Context, db store.Store, p access.Principal, id mo
 	if err != nil {
 		return nil, err
 	}
-	after, err := writeReport(ctx, db, r, nil, func(tx store.StoreOps) error { return tx.ResumeReport(ctx, id) }, record)
+	after, err := writeReport(ctx, db, r, nil, func(tx store.StoreOps) error {
+		if err := checkOutbound(ctx, tx, p, id); err != nil {
+			return err
+		}
+		return tx.ResumeReport(ctx, id)
+	}, record)
 	if err != nil && !errors.Is(err, ErrReportNotFound) {
 		return nil, fmt.Errorf("resuming report %d: %w", id, err)
 	}
@@ -670,6 +691,9 @@ func ClaimReport(ctx context.Context, db store.Store, p access.Principal, id mod
 	after, err = writeReport(ctx, db, r, nil, func(tx store.StoreOps) error {
 		var err error
 		if claimed, err = reloadReport(ctx, tx, id); err != nil {
+			return err
+		}
+		if err := checkOutbound(ctx, tx, p, id); err != nil {
 			return err
 		}
 		return tx.ClaimReport(ctx, id, p.User.ID)

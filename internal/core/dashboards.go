@@ -561,12 +561,9 @@ func UpdateDashboard(ctx context.Context, db store.Store, log *slog.Logger, id i
 	}
 
 	err = db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
-		existing, err := tx.GetDashboard(ctx, id)
+		existing, err := dashboardForSave(ctx, tx, p, id)
 		if err != nil {
-			if models.IsNotFound(err) {
-				return ErrDashboardNotFound
-			}
-			return fmt.Errorf("failed to load dashboard: %w", err)
+			return err
 		}
 		roles, err := dashboardTeamRoles(ctx, tx, p)
 		if err != nil {
@@ -586,6 +583,9 @@ func UpdateDashboard(ctx context.Context, db store.Store, log *slog.Logger, id i
 			return err
 		}
 
+		if err := checkOutbound(ctx, tx, p, existing); err != nil {
+			return err
+		}
 		prior := *existing
 		before = &prior
 		existing.Name = name
@@ -618,6 +618,23 @@ func UpdateDashboard(ctx context.Context, db store.Store, log *slog.Logger, id i
 		return nil, nil, err
 	}
 	return before, updated, nil
+}
+
+func dashboardForSave(ctx context.Context, tx store.StoreOps, p access.Principal, id int) (*models.Dashboard, error) {
+	// Lock the dashboard before reading its report dependencies. On Postgres
+	// this waits for any report insert already holding a key share lock.
+	load := tx.GetDashboard
+	if p.Method == access.AuthOAuth {
+		load = tx.GetDashboardForUpdate
+	}
+	d, err := load(ctx, id)
+	if models.IsNotFound(err) {
+		return nil, ErrDashboardNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to load dashboard: %w", err)
+	}
+	return d, nil
 }
 
 func authorizeDashboardSave(ctx context.Context, tx store.StoreOps, p access.Principal, roles teamRoles, existing *models.Dashboard, proposed json.RawMessage) error {
@@ -667,7 +684,7 @@ func authorizeDashboardSave(ctx context.Context, tx store.StoreOps, p access.Pri
 // read under the row lock of the delete, and the number of reports the
 // delete removed with it.
 // record, when set, runs last in the transaction with the result.
-func DeleteDashboard(ctx context.Context, db store.Store, log *slog.Logger, id int,
+func DeleteDashboard(ctx context.Context, db store.Store, log *slog.Logger, p access.Principal, id int,
 	record func(tx store.StoreOps, deleted *models.Dashboard, reports int) error,
 ) (*models.Dashboard, int, error) {
 	var deleted *models.Dashboard
@@ -675,6 +692,9 @@ func DeleteDashboard(ctx context.Context, db store.Store, log *slog.Logger, id i
 	err := db.WithTx(ctx, thenRecord(func(tx store.StoreOps) error {
 		var err error
 		if deleted, err = tx.GetDashboardForUpdate(ctx, id); err != nil {
+			return err
+		}
+		if err := checkOutbound(ctx, tx, p, deleted); err != nil {
 			return err
 		}
 		if reports, err = tx.DeleteDashboardReports(ctx, id); err != nil {

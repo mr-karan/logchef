@@ -473,7 +473,7 @@ func TestSavedQueryVariableNamesReserveTheMacroPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	update := func(variables ...string) error {
-		_, _, err := UpdateSavedQuery(ctx, db, nil, log, stored.ID, "old", "", content(variables...), models.QueryLanguageClickHouseSQL, models.SavedQueryEditorModeNative, nil)
+		_, _, err := UpdateSavedQuery(ctx, db, nil, log, access.SessionPrincipal(user), stored.ID, "old", "", content(variables...), models.QueryLanguageClickHouseSQL, models.SavedQueryEditorModeNative, nil)
 		return err
 	}
 	if err := update("a", "__tenant"); err != nil {
@@ -491,7 +491,7 @@ func TestSavedQueryVariableNamesReserveTheMacroPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = UpdateSavedQuery(ctx, db, nil, log, shadow.ID, "shadow", "", content("a", "__from"), models.QueryLanguageClickHouseSQL, models.SavedQueryEditorModeNative, nil)
+	_, _, err = UpdateSavedQuery(ctx, db, nil, log, access.SessionPrincipal(user), shadow.ID, "shadow", "", content("a", "__from"), models.QueryLanguageClickHouseSQL, models.SavedQueryEditorModeNative, nil)
 	if !errors.Is(err, ErrInvalidQueryContent) {
 		t.Errorf("an update that keeps a stored macro name: error = %v", err)
 	}

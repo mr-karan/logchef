@@ -61,6 +61,8 @@ func parseReportID(c fiber.Ctx) (models.ReportID, error) {
 // table of RFC 0008 lists them.
 func (s *Server) sendReportError(c fiber.Ctx, err error, action string) error {
 	switch {
+	case errors.Is(err, core.ErrOutboundApprovalRequired):
+		return sendOutboundRefusal(c)
 	case errors.Is(err, core.ErrInvalidReport):
 		return SendErrorWithType(c, fiber.StatusBadRequest, err.Error(), models.ValidationErrorType)
 	case errors.Is(err, core.ErrReportForbidden):

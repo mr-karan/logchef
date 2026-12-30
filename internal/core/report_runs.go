@@ -70,14 +70,32 @@ func (rr *ReportRunner) StartManualRun(ctx context.Context, p access.Principal, 
 	if _, err := GetReportForEditor(ctx, rr.DB, p, id); err != nil {
 		return nil, err
 	}
-	taken, err := rr.DB.TakeReportCooldown(ctx, id, models.ReportCooldownManualRun)
+	if p.Method != access.AuthOAuth {
+		return rr.claimManualRun(ctx, rr.DB, p, id)
+	}
+	// Taking the cooldown locks the report row. Refusing the run rolls back
+	// the cooldown too. Other credentials retain their original cooldown semantics.
+	var run *models.ReportRun
+	err := rr.DB.WithTx(ctx, func(tx store.StoreOps) error {
+		var err error
+		run, err = rr.claimManualRun(ctx, tx, p, id)
+		return err
+	})
+	return run, err
+}
+
+func (rr *ReportRunner) claimManualRun(ctx context.Context, db store.StoreOps, p access.Principal, id models.ReportID) (*models.ReportRun, error) {
+	taken, err := db.TakeReportCooldown(ctx, id, models.ReportCooldownManualRun)
 	if err != nil {
 		return nil, fmt.Errorf("taking the manual run cooldown of report %d: %w", id, err)
+	}
+	if err := checkOutbound(ctx, db, p, id); err != nil {
+		return nil, err
 	}
 	if !taken {
 		return nil, ErrReportCooldown
 	}
-	run, err := rr.DB.CreateReportRun(ctx, models.ReportRunClaim{
+	run, err := db.CreateReportRun(ctx, models.ReportRunClaim{
 		ReportID:      id,
 		Trigger:       models.ReportTriggerManual,
 		ScheduledFor:  time.Now().UTC(),

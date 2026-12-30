@@ -191,11 +191,12 @@ func (s *Server) handleGetSavedQuery(c fiber.Ctx) error {
 // handleUpdateSavedQuery updates a saved query. Allowed only for the creator
 // or a global admin; legacy queries (created_by IS NULL) require global admin.
 func (s *Server) handleUpdateSavedQuery(c fiber.Ctx) error {
+	p := principalFromLocals(c)
 	query, user, ok := s.loadSavedQueryWithVisibility(c)
 	if !ok {
 		return nil
 	}
-	canEdit, editErr := core.UserCanEditSavedQuery(c.Context(), s.store, query, principalFromLocals(c))
+	canEdit, editErr := core.UserCanEditSavedQuery(c.Context(), s.store, query, p)
 	if editErr != nil {
 		s.log.Error("failed to check saved query edit access", "error", editErr, "query_id", query.ID, "user_id", user.ID)
 		return SendErrorWithType(c, fiber.StatusInternalServerError, "Failed to verify edit access", models.GeneralErrorType)
@@ -237,11 +238,14 @@ func (s *Server) handleUpdateSavedQuery(c fiber.Ctx) error {
 	}
 
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
-	_, updated, updateErr := core.UpdateSavedQuery(c.Context(), s.store, s.datasources, s.log, query.ID, name, description, queryContent, queryLanguage, editorMode, func(tx store.StoreOps, before, updated *models.SavedQuery) error {
+	_, updated, updateErr := core.UpdateSavedQuery(c.Context(), s.store, s.datasources, s.log, p, query.ID, name, description, queryContent, queryLanguage, editorMode, func(tx store.StoreOps, before, updated *models.SavedQuery) error {
 		auditSet(c, audit.SavedQueryTarget(updated), audit.SavedQueryFields(before), audit.SavedQueryFields(updated))
 		return w.record(tx)
 	})
 	if updateErr := w.done(updateErr); updateErr != nil {
+		if errors.Is(updateErr, core.ErrOutboundApprovalRequired) {
+			return sendOutboundRefusal(c)
+		}
 		if errors.Is(updateErr, core.ErrQueryNotFound) {
 			return SendErrorWithType(c, fiber.StatusNotFound, "Saved query not found", models.NotFoundErrorType)
 		}
@@ -255,21 +259,25 @@ func (s *Server) handleUpdateSavedQuery(c fiber.Ctx) error {
 
 // handleDeleteSavedQuery removes a saved query (creator + global admin only).
 func (s *Server) handleDeleteSavedQuery(c fiber.Ctx) error {
+	p := principalFromLocals(c)
 	query, _, ok := s.loadSavedQueryWithVisibility(c)
 	if !ok {
 		return nil
 	}
-	if !core.UserCanDeleteSavedQuery(query, principalFromLocals(c)) {
+	if !core.UserCanDeleteSavedQuery(query, p) {
 		return SendErrorWithType(c, fiber.StatusForbidden, "Only the creator or a global admin can delete this query", models.AuthorizationErrorType)
 	}
 
 	w := s.beginAuditedWrite(c, fiber.StatusOK)
-	_, _, delErr := core.DeleteSavedQuery(c.Context(), s.store, s.log, query.ID, func(tx store.StoreOps, deleted *models.SavedQuery, reports int) error {
+	_, _, delErr := core.DeleteSavedQuery(c.Context(), s.store, s.log, p, query.ID, func(tx store.StoreOps, deleted *models.SavedQuery, reports int) error {
 		auditSet(c, audit.SavedQueryTarget(deleted), audit.SavedQueryFields(deleted), nil)
 		auditDetail(c, "reports_removed", reports)
 		return w.record(tx)
 	})
 	delErr = w.done(delErr)
+	if errors.Is(delErr, core.ErrOutboundApprovalRequired) {
+		return sendOutboundRefusal(c)
+	}
 	if errors.Is(delErr, core.ErrQueryNotFound) {
 		return SendErrorWithType(c, fiber.StatusNotFound, "Saved query not found", models.NotFoundErrorType)
 	}
