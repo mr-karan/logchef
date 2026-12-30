@@ -66,36 +66,58 @@ type ReportRunner struct {
 
 // StartManualRun takes the manual-run cooldown and claims a run of a report
 // the caller may edit. The caller then executes the run in the background.
-func (rr *ReportRunner) StartManualRun(ctx context.Context, p access.Principal, id models.ReportID) (*models.ReportRun, error) {
+// A non-nil reservation seals in the transaction that creates the run.
+func (rr *ReportRunner) StartManualRun(ctx context.Context, p access.Principal, id models.ReportID, reservation *Reservation) (*models.ReportRun, error) {
 	if _, err := GetReportForEditor(ctx, rr.DB, p, id); err != nil {
 		return nil, err
 	}
 	if p.Method != access.AuthOAuth {
-		return rr.claimManualRun(ctx, rr.DB, p, id)
+		if err := takeManualRunCooldown(ctx, rr.DB, p, id); err != nil {
+			return nil, err
+		}
+		var run *models.ReportRun
+		err := rr.DB.WithTx(ctx, func(tx store.StoreOps) error {
+			var err error
+			run, err = rr.createManualRun(ctx, tx, p, id, reservation)
+			return err
+		})
+		return run, err
 	}
 	// Taking the cooldown locks the report row. Refusing the run rolls back
 	// the cooldown too. Other credentials retain their original cooldown semantics.
 	var run *models.ReportRun
 	err := rr.DB.WithTx(ctx, func(tx store.StoreOps) error {
+		if err := takeManualRunCooldown(ctx, tx, p, id); err != nil {
+			return err
+		}
 		var err error
-		run, err = rr.claimManualRun(ctx, tx, p, id)
+		run, err = rr.createManualRun(ctx, tx, p, id, reservation)
 		return err
 	})
 	return run, err
 }
 
-func (rr *ReportRunner) claimManualRun(ctx context.Context, db store.StoreOps, p access.Principal, id models.ReportID) (*models.ReportRun, error) {
+func takeManualRunCooldown(ctx context.Context, db store.StoreOps, p access.Principal, id models.ReportID) error {
 	taken, err := db.TakeReportCooldown(ctx, id, models.ReportCooldownManualRun)
 	if err != nil {
-		return nil, fmt.Errorf("taking the manual run cooldown of report %d: %w", id, err)
+		return fmt.Errorf("taking the manual run cooldown of report %d: %w", id, err)
 	}
 	if err := checkOutbound(ctx, db, p, id); err != nil {
-		return nil, err
+		return err
 	}
 	if !taken {
-		return nil, ErrReportCooldown
+		return ErrReportCooldown
 	}
-	run, err := db.CreateReportRun(ctx, models.ReportRunClaim{
+	return nil
+}
+
+func (rr *ReportRunner) createManualRun(ctx context.Context, tx store.StoreOps, p access.Principal, id models.ReportID, reservation *Reservation) (*models.ReportRun, error) {
+	if reservation != nil {
+		if err := reservation.Seal(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	run, err := tx.CreateReportRun(ctx, models.ReportRunClaim{
 		ReportID:      id,
 		Trigger:       models.ReportTriggerManual,
 		ScheduledFor:  time.Now().UTC(),

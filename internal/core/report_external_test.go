@@ -12,6 +12,7 @@ import (
 	"github.com/mr-karan/logchef/internal/core/access"
 	"github.com/mr-karan/logchef/internal/datasource"
 	"github.com/mr-karan/logchef/internal/jobs"
+	"github.com/mr-karan/logchef/internal/oauth"
 	"github.com/mr-karan/logchef/internal/reports"
 	"github.com/mr-karan/logchef/pkg/models"
 )
@@ -349,7 +350,7 @@ func testOutboundReportDelivery(t *testing.T, rr *ReportRunner, mailer *fakeMail
 		t.Fatal(err)
 	}
 	grant := access.OAuthPrincipal(owner, 1, "client", []models.TokenScope{models.TokenScopeReportsWrite})
-	if _, err := rr.StartManualRun(ctx, grant, r.ID); !errors.Is(err, ErrOutboundApprovalRequired) {
+	if _, err := rr.StartManualRun(ctx, grant, r.ID, nil); !errors.Is(err, ErrOutboundApprovalRequired) {
 		t.Errorf("manual run: got %v, want outbound refusal", err)
 	}
 	if runs, err := db.ListReportRuns(ctx, r.ID, 0, 1); err != nil || len(runs) != 0 {
@@ -379,7 +380,7 @@ func testOutboundReportDelivery(t *testing.T, rr *ReportRunner, mailer *fakeMail
 		}
 	}
 	// A refused grant must leave the manual cooldown available to the owner.
-	run, err := rr.StartManualRun(ctx, access.SessionPrincipal(owner), r.ID)
+	run, err := rr.StartManualRun(ctx, access.SessionPrincipal(owner), r.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,9 +409,18 @@ func testOutboundReportDelivery(t *testing.T, rr *ReportRunner, mailer *fakeMail
 	if err := db.ReplaceReportRecipients(ctx, inside.ID, []models.ReportRecipient{{Kind: models.ReportRecipientUser, UserID: &owner.ID}}); err != nil {
 		t.Fatal(err)
 	}
-	run, err = rr.StartManualRun(ctx, grant, inside.ID)
+	req := IdempotencyRequest{Principal: grant, Action: oauth.ActionReportRun, Key: "inside", Target: "run"}
+	run, err = rr.StartManualRun(ctx, grant, inside.ID, mustReserve(t, db, req, time.Now()))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Before any mail goes out, a retry must no longer be able to start a run.
+	key, err := req.storeKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record, err := db.GetIdempotencyKey(ctx, key); err != nil || !record.Sealed {
+		t.Fatalf("reservation after the claim = %+v, %v; want sealed", record, err)
 	}
 	rr.Execute(ctx, run, ReportRunToAll)
 	sent := mailer.messages()

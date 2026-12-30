@@ -317,7 +317,7 @@ func TestScheduledReportBusy(t *testing.T) {
 	e := newReportEnv(t)
 	ctx := context.Background()
 	r, tick := e.createDaily(30 * time.Minute)
-	if _, err := e.rr.StartManualRun(ctx, access.SessionPrincipal(e.owner), r.ID); err != nil {
+	if _, err := e.rr.StartManualRun(ctx, access.SessionPrincipal(e.owner), r.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.rr.runScheduled(ctx, e.claimJob(ctx, r.ID, tick, time.Minute)); err != nil {

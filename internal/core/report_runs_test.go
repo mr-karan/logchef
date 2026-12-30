@@ -465,7 +465,7 @@ func TestReportRunBudgetAndCleanup(t *testing.T) {
 	if n := cleanupAt(16 * time.Minute); n != 0 {
 		t.Fatalf("cleanup 16 minutes in interrupted %d runs, want 0", n)
 	}
-	if _, err := e.rr.StartManualRun(ctx, access.SessionPrincipal(e.owner), r.ID); !errors.Is(err, models.ErrReportRunInFlight) {
+	if _, err := e.rr.StartManualRun(ctx, access.SessionPrincipal(e.owner), r.ID, nil); !errors.Is(err, models.ErrReportRunInFlight) {
 		t.Fatalf("manual run during the scheduled run = %v, want ErrReportRunInFlight", err)
 	}
 	if n := cleanupAt(25*time.Minute + reports.InterruptGrace + time.Second); n != 1 {
@@ -484,15 +484,15 @@ func TestReportManualRunCooldownAndInFlight(t *testing.T) {
 	r := e.create()
 	ctx := context.Background()
 	p := access.SessionPrincipal(e.owner)
-	run, err := e.rr.StartManualRun(ctx, p, r.ID)
+	run, err := e.rr.StartManualRun(ctx, p, r.ID, nil)
 	if err != nil || run.Status != models.ReportRunRunning || run.DeadlineAt == nil {
 		t.Fatalf("StartManualRun = %+v, %v", run, err)
 	}
-	if _, err := e.rr.StartManualRun(ctx, p, r.ID); !errors.Is(err, ErrReportCooldown) {
+	if _, err := e.rr.StartManualRun(ctx, p, r.ID, nil); !errors.Is(err, ErrReportCooldown) {
 		t.Errorf("a second manual run within a minute = %v, want ErrReportCooldown", err)
 	}
 	other := newTestUser(t, e.db, "other@example.com", "Other")
-	if _, err := e.rr.StartManualRun(ctx, access.SessionPrincipal(other), r.ID); !errors.Is(err, ErrReportNotFound) {
+	if _, err := e.rr.StartManualRun(ctx, access.SessionPrincipal(other), r.ID, nil); !errors.Is(err, ErrReportNotFound) {
 		t.Errorf("a manual run by a stranger = %v, want ErrReportNotFound", err)
 	}
 }

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -27,26 +26,6 @@ func sealReservation(c fiber.Ctx, db store.IdempotencyStore) error {
 		return r.Seal(c.Context(), db)
 	}
 	return nil
-}
-
-// The run claim and its reservation must commit together, before the
-// background worker can send mail. Only the keyed request uses this store.
-type reservedReportStore struct {
-	store.Store
-	reservation *core.Reservation
-}
-
-func (s reservedReportStore) CreateReportRun(ctx context.Context, claim models.ReportRunClaim) (*models.ReportRun, error) {
-	var run *models.ReportRun
-	err := s.WithTx(ctx, func(tx store.StoreOps) error {
-		if err := s.reservation.Seal(ctx, tx); err != nil {
-			return err
-		}
-		var err error
-		run, err = tx.CreateReportRun(ctx, claim)
-		return err
-	})
-	return run, err
 }
 
 func (s *Server) idempotency(c fiber.Ctx) error {
@@ -103,6 +82,10 @@ func sendIdempotencyError(c fiber.Ctx, err error) error {
 	case errors.Is(err, core.ErrIdempotencyUnknown):
 		return SendErrorWithType(c, fiber.StatusConflict, err, "idempotency_outcome_unknown")
 	default:
+		// The handler's own HTTP error, not a failure to record the outcome.
+		if _, ok := errors.AsType[*fiber.Error](err); ok {
+			return err
+		}
 		return SendErrorWithType(c, fiber.StatusServiceUnavailable, "Could not record the request outcome", "idempotency_unavailable")
 	}
 }

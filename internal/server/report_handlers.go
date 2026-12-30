@@ -279,13 +279,7 @@ func (s *Server) handleRunReport(c fiber.Ctx) error {
 	default:
 		return SendErrorWithType(c, fiber.StatusBadRequest, "recipients must be me or all", models.ValidationErrorType)
 	}
-	runner := s.reports
-	if r := requestReservation(c); r != nil {
-		keyed := *runner
-		keyed.DB = reservedReportStore{Store: runner.DB, reservation: r}
-		runner = &keyed
-	}
-	run, err := runner.StartManualRun(c.Context(), principalFromLocals(c), id)
+	run, err := s.reports.StartManualRun(c.Context(), principalFromLocals(c), id, requestReservation(c))
 	if err != nil {
 		return s.sendReportError(c, err, "start the run")
 	}
