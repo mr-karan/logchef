@@ -5,6 +5,7 @@ mod audit;
 mod collections;
 mod dashboards;
 mod destinations;
+mod documents;
 mod models;
 mod provisioning;
 mod reports;
@@ -12,16 +13,17 @@ mod saved_queries;
 mod sensitive;
 mod shares;
 mod sources;
-pub use sources::*;
 mod teams;
 mod views;
 
 pub use alerts::*;
 pub use collections::*;
 pub use dashboards::*;
+pub use documents::Data;
 pub use models::*;
 pub use reports::*;
 pub use shares::*;
+pub use sources::*;
 
 use crate::auth::{self, API_TOKENS_PAGE, SavedCredential};
 use crate::error::{

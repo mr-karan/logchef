@@ -9,7 +9,8 @@ pub(super) fn sanitized<T>(result: Result<Data<T>>, body: &Value) -> Result<Data
         // Reads have no submitted credentials. Keep the server's explanation
         // (for example, that the source does not support stream discovery).
         Error::Api {
-            error_type: Some(_), ..
+            error_type: Some(_),
+            ..
         } if body.is_null() => err,
         Error::Api {
             status, error_type, ..
