@@ -86,7 +86,7 @@
     "route": "GET /api/v1/me/tokens",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "tokens list"
   },
   {
     "route": "POST /api/v1/me/tokens",
@@ -125,13 +125,13 @@
     "route": "GET /api/v1/users",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "users list"
   },
   {
     "route": "GET /api/v1/admin/users",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "users list --admin"
   },
   {
     "route": "POST /api/v1/admin/users",
@@ -143,7 +143,7 @@
     "route": "GET /api/v1/admin/users/:userID",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "users get"
   },
   {
     "route": "PUT /api/v1/admin/users/:userID",
@@ -167,7 +167,7 @@
     "route": "GET /api/v1/admin/service-accounts",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "service-accounts list"
   },
   {
     "route": "POST /api/v1/admin/service-accounts",
@@ -185,7 +185,7 @@
     "route": "GET /api/v1/admin/service-accounts/:userID/tokens",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "service-accounts tokens"
   },
   {
     "route": "POST /api/v1/admin/service-accounts/:userID/tokens",
@@ -203,7 +203,7 @@
     "route": "GET /api/v1/admin/service-accounts/:userID/teams",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "service-accounts teams"
   },
   {
     "route": "POST /api/v1/admin/service-accounts/:userID/teams",
@@ -375,7 +375,7 @@
     "route": "GET /api/v1/admin/query-stats",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "activity"
   },
   {
     "route": "GET /api/v1/admin/audit-events",
@@ -399,19 +399,19 @@
     "route": "GET /api/v1/admin/settings",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "settings list"
   },
   {
     "route": "GET /api/v1/admin/settings/category/:category",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "settings list --category"
   },
   {
     "route": "GET /api/v1/admin/settings/:key",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "settings get"
   },
   {
     "route": "PUT /api/v1/admin/settings/:key",
@@ -441,13 +441,13 @@
     "route": "GET /api/v1/admin/saved-queries",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "saved-queries --all"
   },
   {
     "route": "GET /api/v1/admin/collection-links/report",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "collections links-report"
   },
   {
     "route": "GET /api/v1/teams/:teamID/sources/:sourceID",

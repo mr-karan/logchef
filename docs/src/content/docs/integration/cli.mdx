@@ -1102,6 +1102,31 @@ logchef teams members remove 2 7 --yes
 logchef teams delete 2 --yes
 ```
 
+### Inspect access and activity
+
+Team admins can run `users list`. Use `--admin` for the global admin route.
+`tokens list` shows your own token metadata. Use the web UI to issue or
+revoke tokens, change accounts or edit settings.
+
+```bash
+logchef users list --admin
+logchef users get 7
+logchef tokens list
+logchef service-accounts list
+logchef service-accounts teams 8
+logchef service-accounts tokens 8
+logchef settings list --category alerts
+logchef settings get alerts.smtp_port
+logchef activity --days 7 --account all --source-id 3 --user-id 7
+logchef saved-queries --all
+logchef collections links-report
+```
+
+Use `users:read` for accounts, `tokens:read` for token metadata,
+`teams:read` for memberships, `settings:read` for settings and `logs:read`
+for activity. The last two commands need `saved_queries:read` and
+`collections:read`, respectively. Listing a locked query gives no access to its logs.
+
 ### Audit
 
 The `audit list` command filters [audit events](/operations/audit-log/#from-the-cli), including the `query.run` event of every query. It needs a global admin's API token with the `audit:read` scope.

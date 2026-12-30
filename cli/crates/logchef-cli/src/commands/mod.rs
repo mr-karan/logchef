@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod advisor;
 pub mod agent;
 pub mod alerts;

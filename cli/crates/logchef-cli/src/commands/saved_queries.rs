@@ -37,6 +37,9 @@ use crate::ui::{self, WriteAction};
   logchef saved-queries 'Checkout 5xx'
   logchef saved-queries 'https://logs.example.com/logs/explore?team=8&source=11&id=14'")]
 pub struct SavedQueriesArgs {
+    /// List all saved queries as a global admin, including locked queries
+    #[arg(long,conflicts_with_all=["query","team","source","id","name"])]
+    all: bool,
     #[command(subcommand)]
     command: Option<Manage>,
 
@@ -241,6 +244,22 @@ pub async fn run(args: SavedQueriesArgs, global: GlobalArgs) -> Result<()> {
     let config = Config::load().context("Failed to load config")?;
     let write = !matches!(&args.command, None | Some(Manage::Get { .. }));
     let s = document_session(&config, &global, write.then_some("saved_queries:write"))?;
+    if args.all {
+        if args.command.is_some() {
+            return Err(logchef_core::Error::invalid_input("--all is for listing only").into());
+        }
+        let rows = s.client.admin_saved_queries().await?.raw;
+        if matches!(args.output, OutputFormat::Jsonl) {
+            if let Some(items) = rows.as_array() {
+                for row in items {
+                    println!("{row}");
+                }
+            }
+        } else {
+            println!("{rows:#}");
+        }
+        return Ok(());
+    }
     if let Some(command) = args.command {
         return manage(command, &s, &global).await;
     }

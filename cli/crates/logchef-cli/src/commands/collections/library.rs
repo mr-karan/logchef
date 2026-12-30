@@ -11,6 +11,8 @@ use crate::ui::{WriteAction, WriteEnvelope, print_write};
 
 #[derive(Subcommand)]
 pub(super) enum Command {
+    /// Inspect shared pins and editors as a global admin
+    LinksReport,
     /// List personal and shared collections
     List,
     /// Get a collection by ID or exact name
@@ -140,6 +142,7 @@ pub(super) async fn run(command: Command, output: Output, global: GlobalArgs) ->
     let write = !matches!(
         &command,
         Command::List
+            | Command::LinksReport
             | Command::Get(_)
             | Command::Items(Group { action: None, .. })
             | Command::Teams(Group { action: None, .. })
@@ -156,6 +159,7 @@ pub(super) async fn run(command: Command, output: Output, global: GlobalArgs) ->
         collection_id(Target { value, flags }).await
     };
     match command {
+        Command::LinksReport => output.value(client.collection_links_report().await?),
         Command::List => output.show(client.list_collections().await?, |list| {
             for c in list {
                 summary(c)

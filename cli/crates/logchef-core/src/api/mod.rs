@@ -1,3 +1,4 @@
+mod admin;
 mod advisor;
 mod alerts;
 mod collections;
