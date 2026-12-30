@@ -303,43 +303,43 @@
     "route": "GET /api/v1/admin/sources",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "sources list --all"
   },
   {
     "route": "POST /api/v1/admin/sources",
     "tier": "B",
     "effect": "write",
-    "planned": true
+    "cli": "sources create"
   },
   {
     "route": "POST /api/v1/admin/sources/validate",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "sources validate"
   },
   {
     "route": "PUT /api/v1/admin/sources/:sourceID",
     "tier": "B",
     "effect": "write",
-    "planned": true
+    "cli": "sources update"
   },
   {
     "route": "DELETE /api/v1/admin/sources/:sourceID",
     "tier": "B",
     "effect": "destructive",
-    "planned": true
+    "cli": "sources delete"
   },
   {
     "route": "GET /api/v1/admin/sources/:sourceID/stats",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "sources stats --admin"
   },
   {
     "route": "GET /api/v1/admin/sources/:sourceID/activity",
     "tier": "B",
     "effect": "read",
-    "planned": true
+    "cli": "sources activity --admin"
   },
   {
     "route": "GET /api/v1/admin/sources/:sourceID/advisor",

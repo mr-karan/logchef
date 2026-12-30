@@ -667,8 +667,7 @@ impl Client {
     /// Lists every source. Needs a global admin and, for an API token, the
     /// `sources:read` scope.
     pub async fn list_all_sources(&self) -> Result<Vec<Source>> {
-        let response: ApiResponse<Vec<Source>> = self.get("/api/v1/admin/sources").await?;
-        Ok(response.data)
+        self.admin_sources().await?.parse()
     }
 
     /// The stored schema advisor report of a source, as the server sent it

@@ -220,7 +220,7 @@ enum Commands {
     #[command(about = "Show current user and accessible teams")]
     Whoami(whoami::WhoamiArgs),
 
-    #[command(about = "List sources for a team")]
+    #[command(about = "Inspect team sources and manage source connections")]
     Sources(sources::SourcesArgs),
 
     #[command(
