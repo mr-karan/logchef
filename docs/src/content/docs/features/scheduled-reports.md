@@ -278,7 +278,7 @@ history, because a panel error can hold query text.
 |--------|---------|
 | Sent | Every recipient the run could send to got the email. A recipient skipped on purpose, for example an inactive user or one who can see no panel, does not change this |
 | Partly sent | At least one email went out, but a panel failed or was locked, a delivery failed, or the run ran out of time before some recipients. Also used when no send is confirmed but one may have reached the mail server (`delivery_unknown`) |
-| Skipped | Nothing ran or nothing was sent on purpose: the report was paused (`paused`), had no rows with **Skip when there are no rows** (`empty`), had no owner (`no_owner`) or an inactive one (`owner_inactive`), or another run was in flight (`busy`) |
+| Skipped | Nothing ran or nothing was sent on purpose: the report was paused (`paused`), had no rows with **Skip when there are no rows** (`empty`), had no owner (`no_owner`) or an inactive one (`owner_inactive`), another run was in flight (`busy`), or the server's external email settings blocked every recipient (`outbound_policy`), in which case the owner gets an email |
 | Failed | No email went out, for example `no_access`, `all_panels_failed`, `smtp_not_configured`, `all_deliveries_failed`, `source_invalid` or `timeout` |
 | Interrupted | The server stopped during the run |
 
