@@ -11,6 +11,7 @@ mod sensitive;
 mod shares;
 mod sources;
 pub use sources::*;
+mod teams;
 mod views;
 
 pub use alerts::*;
