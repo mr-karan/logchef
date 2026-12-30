@@ -932,25 +932,25 @@
     "route": "POST /api/v1/notification-destinations",
     "tier": "B",
     "effect": "write",
-    "planned": true
+    "cli": "destinations create"
   },
   {
     "route": "POST /api/v1/notification-destinations/test",
     "tier": "B",
     "effect": "send",
-    "planned": true
+    "cli": "destinations test"
   },
   {
     "route": "PUT /api/v1/notification-destinations/:destinationID",
     "tier": "B",
     "effect": "write",
-    "planned": true
+    "cli": "destinations update"
   },
   {
     "route": "DELETE /api/v1/notification-destinations/:destinationID",
     "tier": "B",
     "effect": "destructive",
-    "planned": true
+    "cli": "destinations delete"
   },
   {
     "route": "GET /api/v1/dashboards",

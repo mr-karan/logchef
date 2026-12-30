@@ -1,9 +1,11 @@
 mod alerts;
 mod collections;
 mod dashboards;
+mod destinations;
 mod models;
 mod reports;
 mod saved_queries;
+mod sensitive;
 mod shares;
 mod sources;
 pub use sources::*;

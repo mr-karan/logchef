@@ -49,7 +49,7 @@ impl Target {
 pub(super) struct Input {
     /// Request JSON file. Read stdin by default or with -f -
     #[arg(long, short = 'f', default_value = "-")]
-    file: String,
+    pub(super) file: String,
 }
 
 impl Input {
@@ -173,6 +173,18 @@ impl Output {
             Self::Json => println!("{}", serde_json::to_string_pretty(&data.raw)?),
         }
         Ok(())
+    }
+
+    pub async fn before_item<T>(
+        self,
+        version: OutputVersion,
+        list: impl Future<Output = logchef_core::Result<Data<Vec<T>>>>,
+        id: i64,
+    ) -> Result<Option<Value>> {
+        Ok(self
+            .before(version, list)
+            .await?
+            .and_then(|data| data.as_array()?.iter().find(|row| row["id"] == id).cloned()))
     }
 
     pub async fn before<T>(
