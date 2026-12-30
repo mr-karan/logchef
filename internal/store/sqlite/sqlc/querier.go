@@ -53,6 +53,7 @@ type Querier interface {
 	ClearSavedViewScopeDefault(ctx context.Context, arg ClearSavedViewScopeDefaultParams) ([]ClearSavedViewScopeDefaultRow, error)
 	// Mark an export job as complete and return its ID
 	CompleteExportJob(ctx context.Context, arg CompleteExportJobParams) (string, error)
+	CompleteIdempotencyKey(ctx context.Context, arg CompleteIdempotencyKeyParams) (int64, error)
 	// Single-use consumption. Exactly one concurrent caller gets the row.
 	ConsumeOAuthAuthCode(ctx context.Context, arg ConsumeOAuthAuthCodeParams) (OauthAuthRequest, error)
 	// Rotation claim. Exactly one concurrent caller gets the row.
@@ -220,6 +221,7 @@ type Querier interface {
 	GetDelivery(ctx context.Context, id int64) (NotificationDelivery, error)
 	// Retrieve an export job by ID
 	GetExportJob(ctx context.Context, id string) (ExportJob, error)
+	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
 	GetJob(ctx context.Context, arg GetJobParams) (Job, error)
 	GetLatestUnresolvedAlertHistory(ctx context.Context, alertID int64) (AlertHistory, error)
 	GetNotificationDestination(ctx context.Context, id int64) (NotificationDestination, error)
@@ -439,6 +441,7 @@ type Querier interface {
 	PruneDeliveries(ctx context.Context, ageModifier string) (int64, error)
 	// Delete expired query shares
 	PruneExpiredQueryShares(ctx context.Context, expiresAt time.Time) error
+	PruneIdempotencyKeys(ctx context.Context, expiresAt int64) error
 	PruneProducerDeliveries(ctx context.Context, arg PruneProducerDeliveriesParams) (int64, error)
 	// Delete a user's history rows beyond the newest `offset` (the per-user cap),
 	// keeping history bounded on every insert.
@@ -495,6 +498,7 @@ type Querier interface {
 	// Hands back a reserved row that was not sent, with the attempt that its
 	// reservation counted, due again after delay_modifier.
 	ReleaseDelivery(ctx context.Context, arg ReleaseDeliveryParams) (int64, error)
+	ReleaseIdempotencyKey(ctx context.Context, reservationID string) (int64, error)
 	ReleaseJob(ctx context.Context, arg ReleaseJobParams) (int64, error)
 	// Remove a link of either kind
 	RemoveCollectionItem(ctx context.Context, arg RemoveCollectionItemParams) (int64, error)
@@ -514,6 +518,7 @@ type Querier interface {
 	// sequence key is pending or attempting, so a resolved never overtakes its
 	// firing. SQLite has one writer, so this statement needs no row locks.
 	ReserveDeliveries(ctx context.Context, arg ReserveDeliveriesParams) ([]NotificationDelivery, error)
+	ReserveIdempotencyKey(ctx context.Context, arg ReserveIdempotencyKeyParams) (int64, error)
 	ResolveAlertGroupHistory(ctx context.Context, arg ResolveAlertGroupHistoryParams) error
 	ResolveAlertHistoryForAlert(ctx context.Context, arg ResolveAlertHistoryForAlertParams) error
 	ResumeReport(ctx context.Context, id int64) (int64, error)
@@ -527,6 +532,7 @@ type Querier interface {
 	RevokeOAuthGrantForUser(ctx context.Context, arg RevokeOAuthGrantForUserParams) (OauthGrant, error)
 	// Attach the code to an approved request. A request carries at most one code.
 	SaveOAuthAuthCode(ctx context.Context, arg SaveOAuthAuthCodeParams) (int64, error)
+	SealIdempotencyKey(ctx context.Context, arg SealIdempotencyKeyParams) (int64, error)
 	// Convert a link to the given kind. One changed row means the link had the
 	// other kind.
 	SetCollectionItemKind(ctx context.Context, arg SetCollectionItemKindParams) (int64, error)

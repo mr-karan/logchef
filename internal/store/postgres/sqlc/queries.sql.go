@@ -598,6 +598,32 @@ func (q *Queries) CompleteExportJob(ctx context.Context, arg CompleteExportJobPa
 	return id, err
 }
 
+const completeIdempotencyKey = `-- name: CompleteIdempotencyKey :execrows
+UPDATE idempotency_keys SET state = 'completed', status_code = $1,
+    response_body = $2, expires_at = $3
+WHERE reservation_id = $4 AND state = 'in_progress'
+`
+
+type CompleteIdempotencyKeyParams struct {
+	StatusCode    int32  `json:"status_code"`
+	ResponseBody  string `json:"response_body"`
+	ExpiresAt     int64  `json:"expires_at"`
+	ReservationID string `json:"reservation_id"`
+}
+
+func (q *Queries) CompleteIdempotencyKey(ctx context.Context, arg CompleteIdempotencyKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, completeIdempotencyKey,
+		arg.StatusCode,
+		arg.ResponseBody,
+		arg.ExpiresAt,
+		arg.ReservationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const consumeOAuthAuthCode = `-- name: ConsumeOAuthAuthCode :one
 UPDATE oauth_auth_requests
 SET code_consumed_at = $1::timestamptz
@@ -2767,6 +2793,37 @@ func (q *Queries) GetExportJob(ctx context.Context, id string) (ExportJob, error
 		&i.UpdatedAt,
 		&i.OwnerInstanceID,
 		&i.OwnerProcessID,
+	)
+	return i, err
+}
+
+const getIdempotencyKey = `-- name: GetIdempotencyKey :one
+SELECT principal_key, action_id, idempotency_key, request_hash, reservation_id, state, sealed, status_code, response_body, reserved_at, expires_at FROM idempotency_keys
+WHERE principal_key = $1 AND action_id = $2
+  AND idempotency_key = $3
+`
+
+type GetIdempotencyKeyParams struct {
+	PrincipalKey   string `json:"principal_key"`
+	ActionID       string `json:"action_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+func (q *Queries) GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error) {
+	row := q.db.QueryRow(ctx, getIdempotencyKey, arg.PrincipalKey, arg.ActionID, arg.IdempotencyKey)
+	var i IdempotencyKey
+	err := row.Scan(
+		&i.PrincipalKey,
+		&i.ActionID,
+		&i.IdempotencyKey,
+		&i.RequestHash,
+		&i.ReservationID,
+		&i.State,
+		&i.Sealed,
+		&i.StatusCode,
+		&i.ResponseBody,
+		&i.ReservedAt,
+		&i.ExpiresAt,
 	)
 	return i, err
 }
@@ -7264,6 +7321,15 @@ func (q *Queries) PruneExpiredQueryShares(ctx context.Context, expiresAt pgtype.
 	return err
 }
 
+const pruneIdempotencyKeys = `-- name: PruneIdempotencyKeys :exec
+DELETE FROM idempotency_keys WHERE expires_at <= $1
+`
+
+func (q *Queries) PruneIdempotencyKeys(ctx context.Context, expiresAt int64) error {
+	_, err := q.db.Exec(ctx, pruneIdempotencyKeys, expiresAt)
+	return err
+}
+
 const pruneProducerDeliveries = `-- name: PruneProducerDeliveries :execrows
 DELETE FROM notification_deliveries
 WHERE producer = $1
@@ -8229,6 +8295,19 @@ func (q *Queries) ReleaseDelivery(ctx context.Context, arg ReleaseDeliveryParams
 	return result.RowsAffected(), nil
 }
 
+const releaseIdempotencyKey = `-- name: ReleaseIdempotencyKey :execrows
+DELETE FROM idempotency_keys WHERE reservation_id = $1
+  AND state = 'in_progress' AND NOT sealed
+`
+
+func (q *Queries) ReleaseIdempotencyKey(ctx context.Context, reservationID string) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseIdempotencyKey, reservationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const releaseJob = `-- name: ReleaseJob :execrows
 UPDATE jobs SET lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
 WHERE id = $1 AND lease_token = $2
@@ -8463,6 +8542,44 @@ func (q *Queries) ReserveDeliveries(ctx context.Context, arg ReserveDeliveriesPa
 	return items, nil
 }
 
+const reserveIdempotencyKey = `-- name: ReserveIdempotencyKey :execrows
+INSERT INTO idempotency_keys
+    (principal_key, action_id, idempotency_key, request_hash, reservation_id, state, reserved_at, expires_at)
+VALUES ($1, $2, $3,
+        $4, $5, 'in_progress', $6, $7)
+ON CONFLICT (principal_key, action_id, idempotency_key) DO UPDATE SET
+    request_hash = excluded.request_hash, reservation_id = excluded.reservation_id,
+    state = 'in_progress', sealed = FALSE, status_code = 0, response_body = '',
+    reserved_at = excluded.reserved_at, expires_at = excluded.expires_at
+WHERE idempotency_keys.expires_at <= excluded.reserved_at
+`
+
+type ReserveIdempotencyKeyParams struct {
+	PrincipalKey   string `json:"principal_key"`
+	ActionID       string `json:"action_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+	RequestHash    string `json:"request_hash"`
+	ReservationID  string `json:"reservation_id"`
+	ReservedAt     int64  `json:"reserved_at"`
+	ExpiresAt      int64  `json:"expires_at"`
+}
+
+func (q *Queries) ReserveIdempotencyKey(ctx context.Context, arg ReserveIdempotencyKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reserveIdempotencyKey,
+		arg.PrincipalKey,
+		arg.ActionID,
+		arg.IdempotencyKey,
+		arg.RequestHash,
+		arg.ReservationID,
+		arg.ReservedAt,
+		arg.ExpiresAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const resolveAlertGroupHistory = `-- name: ResolveAlertGroupHistory :exec
 UPDATE alert_history
 SET status = 'resolved',
@@ -8660,6 +8777,24 @@ type SaveOAuthAuthCodeParams struct {
 // Attach the code to an approved request. A request carries at most one code.
 func (q *Queries) SaveOAuthAuthCode(ctx context.Context, arg SaveOAuthAuthCodeParams) (int64, error) {
 	result, err := q.db.Exec(ctx, saveOAuthAuthCode, arg.CodeHash, arg.CodeExpiresAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const sealIdempotencyKey = `-- name: SealIdempotencyKey :execrows
+UPDATE idempotency_keys SET sealed = TRUE, expires_at = $1
+WHERE reservation_id = $2 AND state = 'in_progress' AND NOT sealed
+`
+
+type SealIdempotencyKeyParams struct {
+	ExpiresAt     int64  `json:"expires_at"`
+	ReservationID string `json:"reservation_id"`
+}
+
+func (q *Queries) SealIdempotencyKey(ctx context.Context, arg SealIdempotencyKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, sealIdempotencyKey, arg.ExpiresAt, arg.ReservationID)
 	if err != nil {
 		return 0, err
 	}

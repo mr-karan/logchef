@@ -72,6 +72,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.completeExportJobStmt, err = db.PrepareContext(ctx, completeExportJob); err != nil {
 		return nil, fmt.Errorf("error preparing query CompleteExportJob: %w", err)
 	}
+	if q.completeIdempotencyKeyStmt, err = db.PrepareContext(ctx, completeIdempotencyKey); err != nil {
+		return nil, fmt.Errorf("error preparing query CompleteIdempotencyKey: %w", err)
+	}
 	if q.consumeOAuthAuthCodeStmt, err = db.PrepareContext(ctx, consumeOAuthAuthCode); err != nil {
 		return nil, fmt.Errorf("error preparing query ConsumeOAuthAuthCode: %w", err)
 	}
@@ -323,6 +326,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getExportJobStmt, err = db.PrepareContext(ctx, getExportJob); err != nil {
 		return nil, fmt.Errorf("error preparing query GetExportJob: %w", err)
+	}
+	if q.getIdempotencyKeyStmt, err = db.PrepareContext(ctx, getIdempotencyKey); err != nil {
+		return nil, fmt.Errorf("error preparing query GetIdempotencyKey: %w", err)
 	}
 	if q.getJobStmt, err = db.PrepareContext(ctx, getJob); err != nil {
 		return nil, fmt.Errorf("error preparing query GetJob: %w", err)
@@ -669,6 +675,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.pruneExpiredQuerySharesStmt, err = db.PrepareContext(ctx, pruneExpiredQueryShares); err != nil {
 		return nil, fmt.Errorf("error preparing query PruneExpiredQueryShares: %w", err)
 	}
+	if q.pruneIdempotencyKeysStmt, err = db.PrepareContext(ctx, pruneIdempotencyKeys); err != nil {
+		return nil, fmt.Errorf("error preparing query PruneIdempotencyKeys: %w", err)
+	}
 	if q.pruneProducerDeliveriesStmt, err = db.PrepareContext(ctx, pruneProducerDeliveries); err != nil {
 		return nil, fmt.Errorf("error preparing query PruneProducerDeliveries: %w", err)
 	}
@@ -729,6 +738,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.releaseDeliveryStmt, err = db.PrepareContext(ctx, releaseDelivery); err != nil {
 		return nil, fmt.Errorf("error preparing query ReleaseDelivery: %w", err)
 	}
+	if q.releaseIdempotencyKeyStmt, err = db.PrepareContext(ctx, releaseIdempotencyKey); err != nil {
+		return nil, fmt.Errorf("error preparing query ReleaseIdempotencyKey: %w", err)
+	}
 	if q.releaseJobStmt, err = db.PrepareContext(ctx, releaseJob); err != nil {
 		return nil, fmt.Errorf("error preparing query ReleaseJob: %w", err)
 	}
@@ -756,6 +768,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.reserveDeliveriesStmt, err = db.PrepareContext(ctx, reserveDeliveries); err != nil {
 		return nil, fmt.Errorf("error preparing query ReserveDeliveries: %w", err)
 	}
+	if q.reserveIdempotencyKeyStmt, err = db.PrepareContext(ctx, reserveIdempotencyKey); err != nil {
+		return nil, fmt.Errorf("error preparing query ReserveIdempotencyKey: %w", err)
+	}
 	if q.resolveAlertGroupHistoryStmt, err = db.PrepareContext(ctx, resolveAlertGroupHistory); err != nil {
 		return nil, fmt.Errorf("error preparing query ResolveAlertGroupHistory: %w", err)
 	}
@@ -776,6 +791,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.saveOAuthAuthCodeStmt, err = db.PrepareContext(ctx, saveOAuthAuthCode); err != nil {
 		return nil, fmt.Errorf("error preparing query SaveOAuthAuthCode: %w", err)
+	}
+	if q.sealIdempotencyKeyStmt, err = db.PrepareContext(ctx, sealIdempotencyKey); err != nil {
+		return nil, fmt.Errorf("error preparing query SealIdempotencyKey: %w", err)
 	}
 	if q.setCollectionItemKindStmt, err = db.PrepareContext(ctx, setCollectionItemKind); err != nil {
 		return nil, fmt.Errorf("error preparing query SetCollectionItemKind: %w", err)
@@ -983,6 +1001,11 @@ func (q *Queries) Close() error {
 	if q.completeExportJobStmt != nil {
 		if cerr := q.completeExportJobStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing completeExportJobStmt: %w", cerr)
+		}
+	}
+	if q.completeIdempotencyKeyStmt != nil {
+		if cerr := q.completeIdempotencyKeyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing completeIdempotencyKeyStmt: %w", cerr)
 		}
 	}
 	if q.consumeOAuthAuthCodeStmt != nil {
@@ -1403,6 +1426,11 @@ func (q *Queries) Close() error {
 	if q.getExportJobStmt != nil {
 		if cerr := q.getExportJobStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getExportJobStmt: %w", cerr)
+		}
+	}
+	if q.getIdempotencyKeyStmt != nil {
+		if cerr := q.getIdempotencyKeyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getIdempotencyKeyStmt: %w", cerr)
 		}
 	}
 	if q.getJobStmt != nil {
@@ -1980,6 +2008,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing pruneExpiredQuerySharesStmt: %w", cerr)
 		}
 	}
+	if q.pruneIdempotencyKeysStmt != nil {
+		if cerr := q.pruneIdempotencyKeysStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing pruneIdempotencyKeysStmt: %w", cerr)
+		}
+	}
 	if q.pruneProducerDeliveriesStmt != nil {
 		if cerr := q.pruneProducerDeliveriesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing pruneProducerDeliveriesStmt: %w", cerr)
@@ -2080,6 +2113,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing releaseDeliveryStmt: %w", cerr)
 		}
 	}
+	if q.releaseIdempotencyKeyStmt != nil {
+		if cerr := q.releaseIdempotencyKeyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing releaseIdempotencyKeyStmt: %w", cerr)
+		}
+	}
 	if q.releaseJobStmt != nil {
 		if cerr := q.releaseJobStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing releaseJobStmt: %w", cerr)
@@ -2125,6 +2163,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing reserveDeliveriesStmt: %w", cerr)
 		}
 	}
+	if q.reserveIdempotencyKeyStmt != nil {
+		if cerr := q.reserveIdempotencyKeyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing reserveIdempotencyKeyStmt: %w", cerr)
+		}
+	}
 	if q.resolveAlertGroupHistoryStmt != nil {
 		if cerr := q.resolveAlertGroupHistoryStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing resolveAlertGroupHistoryStmt: %w", cerr)
@@ -2158,6 +2201,11 @@ func (q *Queries) Close() error {
 	if q.saveOAuthAuthCodeStmt != nil {
 		if cerr := q.saveOAuthAuthCodeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing saveOAuthAuthCodeStmt: %w", cerr)
+		}
+	}
+	if q.sealIdempotencyKeyStmt != nil {
+		if cerr := q.sealIdempotencyKeyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing sealIdempotencyKeyStmt: %w", cerr)
 		}
 	}
 	if q.setCollectionItemKindStmt != nil {
@@ -2420,6 +2468,7 @@ type Queries struct {
 	clearOAuthGrantWritesForUserStmt         *sql.Stmt
 	clearSavedViewScopeDefaultStmt           *sql.Stmt
 	completeExportJobStmt                    *sql.Stmt
+	completeIdempotencyKeyStmt               *sql.Stmt
 	consumeOAuthAuthCodeStmt                 *sql.Stmt
 	consumeOAuthRefreshTokenStmt             *sql.Stmt
 	countActiveUsersByAccountTypeStmt        *sql.Stmt
@@ -2504,6 +2553,7 @@ type Queries struct {
 	getDashboardStmt                         *sql.Stmt
 	getDeliveryStmt                          *sql.Stmt
 	getExportJobStmt                         *sql.Stmt
+	getIdempotencyKeyStmt                    *sql.Stmt
 	getJobStmt                               *sql.Stmt
 	getLatestUnresolvedAlertHistoryStmt      *sql.Stmt
 	getNotificationDestinationStmt           *sql.Stmt
@@ -2619,6 +2669,7 @@ type Queries struct {
 	pruneAuditEventsStmt                     *sql.Stmt
 	pruneDeliveriesStmt                      *sql.Stmt
 	pruneExpiredQuerySharesStmt              *sql.Stmt
+	pruneIdempotencyKeysStmt                 *sql.Stmt
 	pruneProducerDeliveriesStmt              *sql.Stmt
 	pruneQueryHistoryForUserStmt             *sql.Stmt
 	pruneQueryShapeStatsStmt                 *sql.Stmt
@@ -2639,6 +2690,7 @@ type Queries struct {
 	recordDestinationDeliveryStmt            *sql.Stmt
 	refreshAlertStateStmt                    *sql.Stmt
 	releaseDeliveryStmt                      *sql.Stmt
+	releaseIdempotencyKeyStmt                *sql.Stmt
 	releaseJobStmt                           *sql.Stmt
 	removeCollectionItemStmt                 *sql.Stmt
 	removeCollectionMemberStmt               *sql.Stmt
@@ -2648,6 +2700,7 @@ type Queries struct {
 	repairDashboardSummaryStmt               *sql.Stmt
 	reportTickExistsStmt                     *sql.Stmt
 	reserveDeliveriesStmt                    *sql.Stmt
+	reserveIdempotencyKeyStmt                *sql.Stmt
 	resolveAlertGroupHistoryStmt             *sql.Stmt
 	resolveAlertHistoryForAlertStmt          *sql.Stmt
 	resumeReportStmt                         *sql.Stmt
@@ -2655,6 +2708,7 @@ type Queries struct {
 	revokeOAuthGrantByTokenStmt              *sql.Stmt
 	revokeOAuthGrantForUserStmt              *sql.Stmt
 	saveOAuthAuthCodeStmt                    *sql.Stmt
+	sealIdempotencyKeyStmt                   *sql.Stmt
 	setCollectionItemKindStmt                *sql.Stmt
 	setOAuthAuthRequestGrantStmt             *sql.Stmt
 	setOpenAlertHistoryStatusStmt            *sql.Stmt
@@ -2718,6 +2772,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		clearOAuthGrantWritesForUserStmt:         q.clearOAuthGrantWritesForUserStmt,
 		clearSavedViewScopeDefaultStmt:           q.clearSavedViewScopeDefaultStmt,
 		completeExportJobStmt:                    q.completeExportJobStmt,
+		completeIdempotencyKeyStmt:               q.completeIdempotencyKeyStmt,
 		consumeOAuthAuthCodeStmt:                 q.consumeOAuthAuthCodeStmt,
 		consumeOAuthRefreshTokenStmt:             q.consumeOAuthRefreshTokenStmt,
 		countActiveUsersByAccountTypeStmt:        q.countActiveUsersByAccountTypeStmt,
@@ -2802,6 +2857,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getDashboardStmt:                         q.getDashboardStmt,
 		getDeliveryStmt:                          q.getDeliveryStmt,
 		getExportJobStmt:                         q.getExportJobStmt,
+		getIdempotencyKeyStmt:                    q.getIdempotencyKeyStmt,
 		getJobStmt:                               q.getJobStmt,
 		getLatestUnresolvedAlertHistoryStmt:      q.getLatestUnresolvedAlertHistoryStmt,
 		getNotificationDestinationStmt:           q.getNotificationDestinationStmt,
@@ -2917,6 +2973,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		pruneAuditEventsStmt:                     q.pruneAuditEventsStmt,
 		pruneDeliveriesStmt:                      q.pruneDeliveriesStmt,
 		pruneExpiredQuerySharesStmt:              q.pruneExpiredQuerySharesStmt,
+		pruneIdempotencyKeysStmt:                 q.pruneIdempotencyKeysStmt,
 		pruneProducerDeliveriesStmt:              q.pruneProducerDeliveriesStmt,
 		pruneQueryHistoryForUserStmt:             q.pruneQueryHistoryForUserStmt,
 		pruneQueryShapeStatsStmt:                 q.pruneQueryShapeStatsStmt,
@@ -2937,6 +2994,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		recordDestinationDeliveryStmt:            q.recordDestinationDeliveryStmt,
 		refreshAlertStateStmt:                    q.refreshAlertStateStmt,
 		releaseDeliveryStmt:                      q.releaseDeliveryStmt,
+		releaseIdempotencyKeyStmt:                q.releaseIdempotencyKeyStmt,
 		releaseJobStmt:                           q.releaseJobStmt,
 		removeCollectionItemStmt:                 q.removeCollectionItemStmt,
 		removeCollectionMemberStmt:               q.removeCollectionMemberStmt,
@@ -2946,6 +3004,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		repairDashboardSummaryStmt:               q.repairDashboardSummaryStmt,
 		reportTickExistsStmt:                     q.reportTickExistsStmt,
 		reserveDeliveriesStmt:                    q.reserveDeliveriesStmt,
+		reserveIdempotencyKeyStmt:                q.reserveIdempotencyKeyStmt,
 		resolveAlertGroupHistoryStmt:             q.resolveAlertGroupHistoryStmt,
 		resolveAlertHistoryForAlertStmt:          q.resolveAlertHistoryForAlertStmt,
 		resumeReportStmt:                         q.resumeReportStmt,
@@ -2953,6 +3012,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		revokeOAuthGrantByTokenStmt:              q.revokeOAuthGrantByTokenStmt,
 		revokeOAuthGrantForUserStmt:              q.revokeOAuthGrantForUserStmt,
 		saveOAuthAuthCodeStmt:                    q.saveOAuthAuthCodeStmt,
+		sealIdempotencyKeyStmt:                   q.sealIdempotencyKeyStmt,
 		setCollectionItemKindStmt:                q.setCollectionItemKindStmt,
 		setOAuthAuthRequestGrantStmt:             q.setOAuthAuthRequestGrantStmt,
 		setOpenAlertHistoryStatusStmt:            q.setOpenAlertHistoryStatusStmt,

@@ -195,6 +195,20 @@ type ExportJob struct {
 	OwnerProcessID  string             `json:"owner_process_id"`
 }
 
+type IdempotencyKey struct {
+	PrincipalKey   string `json:"principal_key"`
+	ActionID       string `json:"action_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+	RequestHash    string `json:"request_hash"`
+	ReservationID  string `json:"reservation_id"`
+	State          string `json:"state"`
+	Sealed         bool   `json:"sealed"`
+	StatusCode     int32  `json:"status_code"`
+	ResponseBody   string `json:"response_body"`
+	ReservedAt     int64  `json:"reserved_at"`
+	ExpiresAt      int64  `json:"expires_at"`
+}
+
 type Job struct {
 	ID             int64              `json:"id"`
 	Kind           string             `json:"kind"`
