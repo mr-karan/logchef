@@ -1502,6 +1502,7 @@ mod tests {
         Context {
             server_url: "http://localhost".into(),
             timeout_secs: 30,
+            headers: Default::default(),
             auth: None,
             defaults: logchef_core::config::ContextDefaults {
                 timezone: Some(timezone.into()),

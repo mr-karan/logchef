@@ -1,3 +1,4 @@
+use super::ExtraHeaders;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -55,6 +56,8 @@ impl Default for Config {
 pub struct Context {
     pub server_url: String,
     pub timeout_secs: u64,
+    /// Sent with every request to `server_url`, and to no other server.
+    pub headers: ExtraHeaders,
     pub auth: Option<ContextAuth>,
     pub defaults: ContextDefaults,
 }
@@ -114,6 +117,8 @@ struct ContextRecord {
     server_url: String,
     #[serde(default = "default_timeout")]
     timeout_secs: u64,
+    #[serde(default, skip_serializing_if = "ExtraHeaders::is_empty")]
+    headers: ExtraHeaders,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,6 +150,7 @@ impl TryFrom<ContextRecord> for Context {
         Ok(Self {
             server_url: record.server_url,
             timeout_secs: record.timeout_secs,
+            headers: record.headers,
             auth,
             defaults: record.defaults,
         })
@@ -161,6 +167,7 @@ impl From<Context> for ContextRecord {
         Self {
             server_url: context.server_url,
             timeout_secs: context.timeout_secs,
+            headers: context.headers,
             token,
             token_expires_at,
             oauth,
@@ -178,6 +185,7 @@ impl Context {
         Self {
             server_url,
             timeout_secs: default_timeout(),
+            headers: ExtraHeaders::default(),
             auth: None,
             defaults: ContextDefaults::default(),
         }

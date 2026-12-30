@@ -86,7 +86,11 @@ pub fn client_for(
     global: &GlobalArgs,
     timeout_secs: u64,
 ) -> Result<Client> {
-    let client = Client::new(&resolved.ctx.server_url, timeout_secs)?;
+    let client = Client::with_headers(
+        &resolved.ctx.server_url,
+        timeout_secs,
+        resolved.ctx.headers.clone(),
+    )?;
     if let Some(token) = &global.token {
         return Ok(client.with_token(token.clone()));
     }

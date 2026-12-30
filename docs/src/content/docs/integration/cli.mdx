@@ -1542,6 +1542,7 @@ The configuration is stored at `~/.config/logchef/logchef.json`:
     "prod": {
       "server_url": "https://logs.example.com",
       "timeout_secs": 30,
+      "headers": { "X-Proxy-Key": "..." },
       "token": "logchef_1_...",
       "token_expires_at": "2026-02-14T00:00:00Z",
       "defaults": {
@@ -1581,6 +1582,7 @@ The configuration is stored at `~/.config/logchef/logchef.json`:
 | `current_context` | Active context | Name of the context to use by default |
 | `contexts.<name>.server_url` | Server URL | Logchef server address for this context |
 | `contexts.<name>.timeout_secs` | Timeout | HTTP request timeout in seconds |
+| `contexts.<name>.headers` | Extra headers | Headers to send with every request to this server |
 | `contexts.<name>.defaults.team` | Default team | Team name (or ID) to use when `--team` is omitted |
 | `contexts.<name>.defaults.source` | Default source | Source name (or ID) to use when `--source` is omitted |
 | `contexts.<name>.defaults.limit` | Default limit | Number of results when `--limit` is omitted |
@@ -1589,6 +1591,26 @@ The configuration is stored at `~/.config/logchef/logchef.json`:
 | `highlights.disable_builtin` | Disable defaults | Turn off built-in log level highlighting |
 | `highlights.disabled_groups` | Disabled groups | List of highlighter groups to disable |
 | `highlights.custom_regexes` | Custom patterns | Regex patterns with custom colors |
+
+### Extra Headers
+
+If a reverse proxy in front of Logchef needs a header, save it in the context. The CLI then sends it with every request to that server, including sign-in and token renewal.
+
+```bash
+# On the first sign-in. Repeat --header for more headers
+logchef auth --server https://logs.example.com --header "X-Proxy-Key: $PROXY_KEY"
+
+# Add or change a header in the current context. An empty value removes it
+logchef config set header.X-Proxy-Key "$PROXY_KEY"
+logchef config set header.X-Proxy-Key ""
+```
+
+You can also edit `headers` in the configuration file, which only your user can read. `logchef config show` lists the header names and hides the values.
+
+- Headers belong to one context. They are not sent to other servers, and the CLI stops with an error if the proxy redirects to one.
+- The CLI sets `Authorization`, `Content-Type`, `Host`, `User-Agent`, `Idempotency-Key` and `X-Logchef-*` itself, so these names are refused.
+- The browser opens the sign-in page without these headers.
+- With `--server`, headers apply only if a saved context has that URL.
 
 ## Syntax Highlighting
 

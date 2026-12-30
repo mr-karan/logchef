@@ -10,7 +10,9 @@ pub const API_TOKENS_PAGE: &str = "your user menu > Profile > API tokens (/setti
 
 pub use loopback::{CallbackLimits, CallbackListener, ExpectedCallback, wait_for_code};
 
-use crate::config::{Config, ContextAuth, OAuthCredential, context_lock_path, lock_exclusive};
+use crate::config::{
+    Config, Context, ContextAuth, ExtraHeaders, OAuthCredential, context_lock_path, lock_exclusive,
+};
 use crate::error::{Error, Result};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -151,11 +153,12 @@ impl From<TokenError> for Error {
     }
 }
 
-fn http_client() -> Result<reqwest::Client> {
+fn http_client(extra: &ExtraHeaders) -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(HTTP_TIMEOUT)
         .user_agent(concat!("logchef-cli/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())
+        .default_headers(extra.to_map()?)
         .build()
         .map_err(|e| Error::other(format!("Failed to create HTTP client: {e}")))
 }
@@ -314,8 +317,11 @@ fn requested_scopes(metadata: &ServerMetadata) -> Vec<String> {
 /// The read scopes the server offers that `credential` was not granted. A
 /// grant keeps its scopes across refreshes, so a scope the server added after
 /// the sign-in stays missing until the next `logchef auth`.
-pub async fn missing_read_scopes(credential: &OAuthCredential) -> Result<Vec<String>> {
-    let metadata = discover(&http_client()?, &credential.issuer).await?;
+pub async fn missing_read_scopes(
+    credential: &OAuthCredential,
+    extra: &ExtraHeaders,
+) -> Result<Vec<String>> {
+    let metadata = discover(&http_client(extra)?, &credential.issuer).await?;
     Ok(requested_scopes(&metadata)
         .into_iter()
         .filter(|scope| !credential.scopes.contains(scope))
@@ -331,12 +337,14 @@ pub struct LoginOptions {
     /// Temporary write scopes to request alongside the read scopes (e.g.
     /// `alerts:write`). Every write box starts unchecked on the consent screen.
     pub write_scopes: Vec<String>,
+    /// The context's extra headers, sent with every request to the issuer.
+    pub headers: ExtraHeaders,
 }
 
 /// Runs the loopback authorization code flow against `issuer` and returns the
 /// new credential. Progress and the URL go to stderr.
 pub async fn login(issuer: &str, options: LoginOptions) -> Result<OAuthCredential> {
-    let http = http_client()?;
+    let http = http_client(&options.headers)?;
     let metadata = discover(&http, issuer).await?;
     let resource = api_resource(issuer);
     let mut requested = requested_scopes(&metadata);
@@ -431,7 +439,7 @@ pub async fn refresh_context(
         .await
         .map_err(|e| Error::other(format!("Lock task failed: {e}")))??;
 
-    let current = saved_credential(config_path, context)?;
+    let (current, extra) = saved_credential(config_path, context)?;
     if current.access_token != stale_access_token
         && current.access_expires_at > Utc::now() + EXPIRY_SKEW
     {
@@ -439,7 +447,7 @@ pub async fn refresh_context(
         return Ok(current);
     }
 
-    let http = http_client()?;
+    let http = http_client(&extra)?;
     let metadata = discover(&http, &current.issuer).await?;
     let token = post_token(
         &http,
@@ -478,10 +486,14 @@ pub async fn refresh_context(
     Ok(refreshed)
 }
 
-fn saved_credential(config_path: &Path, context: &str) -> Result<OAuthCredential> {
+fn saved_credential(config_path: &Path, context: &str) -> Result<(OAuthCredential, ExtraHeaders)> {
     let config = Config::load_from(config_path)?;
-    match config.get_context(context).and_then(|c| c.auth.clone()) {
-        Some(ContextAuth::OAuth(credential)) => Ok(credential),
+    match config.get_context(context).cloned() {
+        Some(Context {
+            auth: Some(ContextAuth::OAuth(credential)),
+            headers,
+            ..
+        }) => Ok((credential, headers)),
         _ => Err(Error::auth_required(
             context,
             format!("Context '{context}' is no longer signed in"),
@@ -496,8 +508,8 @@ pub fn needs_refresh(credential: &OAuthCredential) -> bool {
 
 /// Revokes the grant behind `credential` at the server (RFC 7009). Revoking
 /// the refresh token ends the whole grant, including its access tokens.
-pub async fn revoke(credential: &OAuthCredential) -> Result<()> {
-    let http = http_client()?;
+pub async fn revoke(credential: &OAuthCredential, extra: &ExtraHeaders) -> Result<()> {
+    let http = http_client(extra)?;
     let metadata = discover(&http, &credential.issuer).await?;
     let endpoint = metadata.revocation_endpoint.ok_or_else(|| {
         Error::oauth("the authorization server does not advertise a revocation endpoint")

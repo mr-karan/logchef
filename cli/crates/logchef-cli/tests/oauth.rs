@@ -893,3 +893,120 @@ fn whoami_and_doctor_display_write_areas_and_expiry() {
         "{doctor_text}"
     );
 }
+
+/// Asserts that every request so far carried `X-Proxy-Key: value`.
+fn assert_all_sent(server: &FakeServer, value: &str) {
+    let state = server.state();
+    assert!(!state.requests.is_empty());
+    for r in &state.requests {
+        assert_eq!(
+            r.headers.get("x-proxy-key").map(String::as_str),
+            Some(value),
+            "{} {}",
+            r.method,
+            r.path
+        );
+    }
+}
+
+#[test]
+fn extra_headers_go_with_every_request_of_their_context() {
+    let server = FakeServer::start(true);
+    let home = TestHome::new("extra-headers");
+    let mut cmd = home.logchef();
+    cmd.args(["auth", "--server", &server.url, "--header"])
+        .arg("X-Proxy-Key: proxy:secret");
+    let (out, _, _) = complete_login(&server, cmd);
+    assert_success(&out);
+    assert_all_sent(&server, "proxy:secret");
+
+    let logchef = |args: &[&str]| {
+        let mut cmd = home.logchef();
+        cmd.args(args);
+        let out = run(cmd);
+        assert_success(&out);
+        format!("{}{}", stdout(&out), stderr(&out))
+    };
+    // Signing in again keeps the saved headers.
+    let mut again = home.logchef();
+    again.args(["auth", "--server", &server.url]);
+    assert_success(&complete_login(&server, again).0);
+
+    // An expired access token is refreshed through the same proxy.
+    let mut config = home.read_config();
+    config["contexts"]["127.0.0.1"]["oauth"]["access_expires_at"] = "2020-01-01T00:00:00Z".into();
+    home.write_config(&config);
+    logchef(&["whoami"]);
+    assert!(server.state().refresh_calls > 0);
+    logchef(&["meta"]);
+    // Neither has to succeed here. Live tail builds its own HTTP client.
+    for args in [&["doctor"][..], &["tail", "-t", "1", "-S", "2", "*"]] {
+        let mut cmd = home.logchef();
+        cmd.args(args);
+        run(cmd);
+    }
+    let tails = server.requests_to("GET", "/api/v1/teams/1/sources/2/logs/tail");
+    assert!(!tails.is_empty(), "tail sent no request");
+    assert_all_sent(&server, "proxy:secret");
+
+    let shown = logchef(&["config", "show"]);
+    assert!(shown.contains("Headers: X-Proxy-Key"), "{shown}");
+    assert!(!shown.contains("proxy:secret"), "{shown}");
+
+    server.state().requests.clear();
+    let set = logchef(&["config", "set", "header.x-proxy-key", "rotated"]);
+    assert!(!set.contains("rotated"), "{set}");
+    logchef(&["auth", "--logout"]);
+    assert!(!server.state().revoked.is_empty());
+    assert_all_sent(&server, "rotated");
+
+    logchef(&["config", "set", "header.X-Proxy-Key", ""]);
+    let config = home.read_config();
+    assert!(config["contexts"]["127.0.0.1"].get("headers").is_none());
+}
+
+#[test]
+fn extra_headers_do_not_reach_another_server() {
+    let server = FakeServer::start(true);
+    let other = FakeServer::start(true);
+    let home = TestHome::new("extra-headers-redirect");
+    let mut config = config_with(&server.url, serde_json::json!({"token": "logchef_1_abc"}));
+    config["contexts"]["test"]["headers"] = serde_json::json!({"X-Proxy-Key": "secret"});
+    home.write_config(&config);
+
+    // A proxy that sends an unknown client to its sign-in page.
+    let page = format!("{}/login?state=private", other.url);
+    let redirect = Stub::json(302, serde_json::json!({})).header("Location", &page);
+    server.stub("GET", "/api/v1/meta", redirect);
+    let mut cmd = home.logchef();
+    cmd.arg("meta");
+    let out = run(cmd);
+    assert!(!out.status.success());
+    let text = stderr(&out);
+    assert!(
+        text.contains(&format!("redirected to {}.", other.url)),
+        "{text}"
+    );
+    assert!(
+        !text.contains("private") && !text.contains("secret"),
+        "{text}"
+    );
+    assert!(other.state().requests.is_empty());
+
+    // A sign-in that moves the context to another server drops them.
+    let mut cmd = home.logchef();
+    cmd.args(["auth", "--context", "test", "--server", &other.url]);
+    assert_success(&complete_login(&other, cmd).0);
+    let state = other.state();
+    assert!(
+        state
+            .requests
+            .iter()
+            .all(|r| !r.headers.contains_key("x-proxy-key"))
+    );
+    assert!(
+        home.read_config()["contexts"]["test"]
+            .get("headers")
+            .is_none()
+    );
+}

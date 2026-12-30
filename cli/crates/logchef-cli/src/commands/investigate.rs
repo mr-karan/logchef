@@ -14,7 +14,7 @@ pub struct MetaArgs {
 
 pub async fn meta(args: MetaArgs, global: GlobalArgs) -> Result<()> {
     let ctx = session::resolve(&Config::load()?, &global)?.ctx;
-    let client = Client::new(&ctx.server_url, ctx.timeout_secs)?;
+    let client = Client::with_headers(&ctx.server_url, ctx.timeout_secs, ctx.headers)?;
     args.output.value(client.server_meta().await?)
 }
 

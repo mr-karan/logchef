@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Stream filtered audit events to stdout or an NDJSON file with `logchef audit export`.
+- Send extra headers, such as a reverse proxy key, with every CLI request. Set them with `logchef auth --header` or `logchef config set header.<NAME>`.
 - Inspect accounts, token metadata, settings, query activity and shared content as an operator.
 - Manage teams, human memberships and source links from the CLI.
 - Schedule schema advice, dismiss or restore findings and export provisioning JSON from the CLI.
