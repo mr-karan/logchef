@@ -29,7 +29,8 @@ type DemoLoginCredentials struct {
 // clients such as the CLI can give a clear message when talking to an older
 // server (for example, before dedicated alert preview routes existed).
 type CapabilitiesMeta struct {
-	AlertDryRun bool `json:"alert_dry_run"`
+	IdempotencyKeys bool `json:"idempotency_keys"`
+	AlertDryRun     bool `json:"alert_dry_run"`
 }
 
 // MetaResponse represents the server metadata response
@@ -72,7 +73,8 @@ func BuildMeta(cfg *config.Config, version, oidcIssuer string, oidcEnabled bool)
 			MaxTTLSeconds:     int(cfg.DashboardCache.MaxTTL / time.Second),
 		},
 		Capabilities: CapabilitiesMeta{
-			AlertDryRun: true,
+			IdempotencyKeys: true,
+			AlertDryRun:     true,
 		},
 	}
 

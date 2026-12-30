@@ -353,7 +353,7 @@ func (s *Server) setupRoutes() {
 	// API Token Management for current user. Listing stays API-token readable;
 	// creating and revoking tokens are human-only (RFC 0012 S5).
 	api.Get("/me/tokens", s.requireAuth, s.requireTokenScope(models.TokenScopeTokensRead), s.handleListAPITokens)
-	api.Post("/me/tokens", s.requireSessionForPage(uiPageProfile), s.requireBrowserOrigin, s.handleCreateAPIToken).Name(string(audit.APITokenCreate))
+	api.Post("/me/tokens", s.requireSessionForPage(uiPageProfile), s.requireBrowserOrigin, s.idempotency, s.handleCreateAPIToken).Name(string(audit.APITokenCreate))
 	api.Delete("/me/tokens/:tokenID", s.requireSessionForPage(uiPageProfile), s.requireBrowserOrigin, s.handleDeleteAPIToken).Name(string(audit.APITokenDelete))
 
 	// --- User Listing (for team admins to add members) ---
@@ -386,19 +386,19 @@ func (s *Server) setupRoutes() {
 
 	// User Management
 	registerAdmin(fiber.MethodGet, "/users", s.requireTokenScope(models.TokenScopeUsersRead), s.handleListUsers)
-	registerAdminSession(fiber.MethodPost, "/users", uiPageUsers, s.handleCreateUser).Name(string(audit.UserCreate))
+	registerAdminSession(fiber.MethodPost, "/users", uiPageUsers, s.idempotency, s.handleCreateUser).Name(string(audit.UserCreate))
 	registerAdmin(fiber.MethodGet, "/users/:userID", s.requireTokenScope(models.TokenScopeUsersRead), s.handleGetUser)
 	registerAdminSession(fiber.MethodPut, "/users/:userID", uiPageUsers, s.handleUpdateUser).Name(string(audit.UserUpdate))
 	registerAdminSession(fiber.MethodDelete, "/users/:userID", uiPageUsers, s.handleDeleteUser).Name(string(audit.UserDelete))
 	registerAdminSession(fiber.MethodPost, "/users/:userID/password", uiPageUsers, s.handleSetUserPassword).Name(string(audit.UserPasswordSet))
 	registerAdmin(fiber.MethodGet, "/service-accounts", s.requireTokenScope(models.TokenScopeUsersRead), s.handleListServiceAccounts)
-	registerAdminSession(fiber.MethodPost, "/service-accounts", uiPageServiceTokens, s.handleCreateServiceAccount).Name(string(audit.ServiceAccountCreate))
+	registerAdminSession(fiber.MethodPost, "/service-accounts", uiPageServiceTokens, s.idempotency, s.handleCreateServiceAccount).Name(string(audit.ServiceAccountCreate))
 	registerAdminSession(fiber.MethodDelete, "/service-accounts/:userID", uiPageServiceTokens, s.handleDeleteServiceAccount).Name(string(audit.ServiceAccountDelete))
 	registerAdmin(fiber.MethodGet, "/service-accounts/:userID/tokens", s.requireTokenScope(models.TokenScopeTokensRead), s.handleListServiceAccountTokens)
-	registerAdminSession(fiber.MethodPost, "/service-accounts/:userID/tokens", uiPageServiceTokens, s.handleCreateServiceAccountToken).Name(string(audit.APITokenCreate))
+	registerAdminSession(fiber.MethodPost, "/service-accounts/:userID/tokens", uiPageServiceTokens, s.idempotency, s.handleCreateServiceAccountToken).Name(string(audit.APITokenCreate))
 	registerAdminSession(fiber.MethodDelete, "/service-accounts/:userID/tokens/:tokenID", uiPageServiceTokens, s.handleDeleteServiceAccountToken).Name(string(audit.APITokenDelete))
 	registerAdmin(fiber.MethodGet, "/service-accounts/:userID/teams", s.requireTokenScope(models.TokenScopeTeamsRead), s.handleListServiceAccountTeams)
-	registerAdminSession(fiber.MethodPost, "/service-accounts/:userID/teams", uiPageServiceTokens, s.handleAddServiceAccountToTeam).Name(string(audit.TeamMemberAdd))
+	registerAdminSession(fiber.MethodPost, "/service-accounts/:userID/teams", uiPageServiceTokens, s.idempotency, s.handleAddServiceAccountToTeam).Name(string(audit.TeamMemberAdd))
 	registerAdminSession(fiber.MethodDelete, "/service-accounts/:userID/teams/:teamID", uiPageServiceTokens, s.handleRemoveServiceAccountFromTeam).Name(string(audit.TeamMemberRemove))
 
 	// Saved Queries (admin browse): every saved query across all sources, each
@@ -414,12 +414,12 @@ func (s *Server) setupRoutes() {
 	// Global Team Management
 	registerAdmin(fiber.MethodGet, "/teams", s.requireTokenScope(models.TokenScopeTeamsRead), s.handleListTeams)
 	registerAdmin(fiber.MethodGet, "/team-memberships", s.requireTokenScope(models.TokenScopeTeamsRead), s.handleListAllTeamMemberships)
-	registerAdmin(fiber.MethodPost, "/teams", s.requireTokenScope(models.TokenScopeTeamsWrite), s.handleCreateTeam).Name(string(audit.TeamCreate))
+	registerAdmin(fiber.MethodPost, "/teams", s.requireTokenScope(models.TokenScopeTeamsWrite), s.idempotency, s.handleCreateTeam).Name(string(audit.TeamCreate))
 	registerAdmin(fiber.MethodDelete, "/teams/:teamID", s.requireTokenScope(models.TokenScopeTeamsWrite), s.requireTeamNotManaged, s.handleDeleteTeam).Name(string(audit.TeamDelete))
 
 	// Global Source Management
 	registerAdmin(fiber.MethodGet, "/sources", s.requireTokenScope(models.TokenScopeSourcesRead), s.handleListSources) // Admin endpoint for listing all sources
-	registerAdmin(fiber.MethodPost, "/sources", s.requireTokenScope(models.TokenScopeSourcesWrite), s.handleCreateSource).Name(string(audit.SourceCreate))
+	registerAdmin(fiber.MethodPost, "/sources", s.requireTokenScope(models.TokenScopeSourcesWrite), s.idempotency, s.handleCreateSource).Name(string(audit.SourceCreate))
 	registerAdmin(fiber.MethodPost, "/sources/validate", s.requireTokenScope(models.TokenScopeSourcesWrite), s.handleValidateSourceConnection)
 	registerAdmin(fiber.MethodPut, "/sources/:sourceID", s.requireTokenScope(models.TokenScopeSourcesWrite), s.requireSourceNotManaged, s.handleUpdateSource).Name(string(audit.SourceUpdate))
 	registerAdmin(fiber.MethodDelete, "/sources/:sourceID", s.requireTokenScope(models.TokenScopeSourcesWrite), s.requireSourceNotManaged, s.handleDeleteSource).Name(string(audit.SourceDelete))
@@ -451,7 +451,7 @@ func (s *Server) setupRoutes() {
 	registerAdmin(fiber.MethodGet, "/settings/:key", s.requireTokenScope(models.TokenScopeSettingsRead), s.handleGetSetting)
 	registerAdminSession(fiber.MethodPut, "/settings/:key", uiPageSettings, s.handleUpdateSetting).Name(string(audit.SettingUpdate))
 	registerAdminSession(fiber.MethodDelete, "/settings/:key", uiPageSettings, s.handleDeleteSetting).Name(string(audit.SettingDelete))
-	registerAdminSession(fiber.MethodPost, "/settings/test-email", uiPageSettings, s.requireAlertsEnabled, s.handleTestEmail).Name(string(audit.SettingTest))
+	registerAdminSession(fiber.MethodPost, "/settings/test-email", uiPageSettings, s.requireAlertsEnabled, s.idempotency, s.handleTestEmail).Name(string(audit.SettingTest))
 
 	// Release check: the cached result only, for the Admin overview notice.
 	registerAdmin(fiber.MethodGet, "/update-status", s.requireSession, s.handleGetUpdateStatus)
@@ -466,7 +466,7 @@ func (s *Server) setupRoutes() {
 	teamMembers := api.Group("/teams/:teamID/members", s.requireAuth, s.requireTeamMember)
 	teamMembers.Get("/", s.requireTokenScope(models.TokenScopeTeamsRead), s.handleListTeamMembers) // Any team member can view
 	// Team admins can add/remove members even on managed teams (day-to-day operations)
-	teamMembers.Post("/", s.requireTokenScope(models.TokenScopeTeamsWrite), s.requireTeamAdminOrGlobalAdmin, s.handleAddTeamMember).Name(string(audit.TeamMemberAdd))
+	teamMembers.Post("/", s.requireTokenScope(models.TokenScopeTeamsWrite), s.requireTeamAdminOrGlobalAdmin, s.idempotency, s.handleAddTeamMember).Name(string(audit.TeamMemberAdd))
 	teamMembers.Put("/:userID", s.requireTokenScope(models.TokenScopeTeamsWrite), s.requireTeamAdminOrGlobalAdmin, s.handleUpdateTeamMember).Name(string(audit.TeamMemberUpdate))
 	teamMembers.Delete("/:userID", s.requireTokenScope(models.TokenScopeTeamsWrite), s.requireTeamAdminOrGlobalAdmin, s.handleRemoveTeamMember).Name(string(audit.TeamMemberRemove))
 
@@ -487,15 +487,15 @@ func (s *Server) setupRoutes() {
 	// per-collection mutations are gated on the caller's collection role inside
 	// core/collections.go (owner manages members/items + delete; editor curates).
 	// Collection membership never grants source access — that stays the hard gate.
-	collections.Post("/", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.handleCreateCollection).Name(string(audit.CollectionCreate))
+	collections.Post("/", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.idempotency, s.handleCreateCollection).Name(string(audit.CollectionCreate))
 	collections.Put("/:collectionID", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.handleUpdateCollection).Name(string(audit.CollectionUpdate))
 	collections.Delete("/:collectionID", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.handleDeleteCollection).Name(string(audit.CollectionDelete))
-	collections.Post("/:collectionID/members", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.handleAddCollectionMember).Name(string(audit.CollectionMemberAdd))
+	collections.Post("/:collectionID/members", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.idempotency, s.handleAddCollectionMember).Name(string(audit.CollectionMemberAdd))
 	collections.Put("/:collectionID/members/:userID", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.handleUpdateCollectionMember).Name(string(audit.CollectionMemberUpdate))
 	collections.Delete("/:collectionID/members/:userID", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.handleRemoveCollectionMember).Name(string(audit.CollectionMemberRemove))
-	collections.Post("/:collectionID/teams", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.handleAddCollectionTeam).Name(string(audit.CollectionTeamAdd))
+	collections.Post("/:collectionID/teams", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.idempotency, s.handleAddCollectionTeam).Name(string(audit.CollectionTeamAdd))
 	collections.Delete("/:collectionID/teams/:teamID", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.handleRemoveCollectionTeam).Name(string(audit.CollectionTeamRemove))
-	collections.Post("/:collectionID/items", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.handleAddCollectionItem).Name(string(audit.CollectionItemAdd))
+	collections.Post("/:collectionID/items", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.idempotency, s.handleAddCollectionItem).Name(string(audit.CollectionItemAdd))
 	collections.Put("/:collectionID/items/:queryID", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.handleUpdateCollectionItem).Name(string(audit.CollectionItemUpdate))
 	collections.Delete("/:collectionID/items/:queryID", s.requireTokenScope(models.TokenScopeCollectionsWrite), s.handleRemoveCollectionItem).Name(string(audit.CollectionItemRemove))
 
@@ -504,7 +504,7 @@ func (s *Server) setupRoutes() {
 	// without created_by are global-admin-only).
 	savedQueries := api.Group("/saved-queries", s.requireAuth)
 	savedQueries.Get("/", s.requireTokenScope(models.TokenScopeSavedQueriesRead), s.handleListSavedQueries)
-	savedQueries.Post("/", s.requireTokenScope(models.TokenScopeSavedQueriesWrite), s.handleCreateSavedQuery).Name(string(audit.SavedQueryCreate))
+	savedQueries.Post("/", s.requireTokenScope(models.TokenScopeSavedQueriesWrite), s.idempotency, s.handleCreateSavedQuery).Name(string(audit.SavedQueryCreate))
 	savedQueries.Get("/:queryID", s.requireTokenScope(models.TokenScopeSavedQueriesRead), s.handleGetSavedQuery)
 	savedQueries.Put("/:queryID", s.requireTokenScope(models.TokenScopeSavedQueriesWrite), s.handleUpdateSavedQuery).Name(string(audit.SavedQueryUpdate))
 	savedQueries.Delete("/:queryID", s.requireTokenScope(models.TokenScopeSavedQueriesWrite), s.handleDeleteSavedQuery).Name(string(audit.SavedQueryDelete))
@@ -515,7 +515,7 @@ func (s *Server) setupRoutes() {
 	teamSources.Get("/", s.requireTokenScope(models.TokenScopeSourcesRead), s.handleListTeamSources)
 
 	// Only team admins can link/unlink sources
-	teamSources.Post("/", s.requireTokenScope(models.TokenScopeTeamsWrite), s.requireTeamAdminOrGlobalAdmin, s.handleLinkSourceToTeam).Name(string(audit.TeamSourceLink))
+	teamSources.Post("/", s.requireTokenScope(models.TokenScopeTeamsWrite), s.requireTeamAdminOrGlobalAdmin, s.idempotency, s.handleLinkSourceToTeam).Name(string(audit.TeamSourceLink))
 	teamSources.Delete("/:sourceID", s.requireTokenScope(models.TokenScopeTeamsWrite), s.requireTeamAdminOrGlobalAdmin, s.handleUnlinkSourceFromTeam).Name(string(audit.TeamSourceUnlink))
 
 	// --- Team Source Operations (requires team membership) ---
@@ -536,18 +536,18 @@ func (s *Server) setupRoutes() {
 	teamSourceOps.Get("/logs/tail", s.requireTeamHasSource(models.TokenScopeLogsRead), s.handleTailLogs)
 	teamSourceOps.Post("/logs/export", s.requireTeamHasSource(models.TokenScopeLogsRead), s.handleExportLogs).Name(string(audit.LogExportCreate))
 	teamSourceOps.Post("/logs/query/:queryID/cancel", s.requireTeamHasSource(models.TokenScopeLogsRead), s.handleCancelQuery)
-	teamSourceOps.Post("/exports", s.requireTeamHasSource(models.TokenScopeLogsRead), s.handleCreateExportJob).Name(string(audit.LogExportCreate))
+	teamSourceOps.Post("/exports", s.requireTeamHasSource(models.TokenScopeLogsRead), s.idempotency, s.handleCreateExportJob).Name(string(audit.LogExportCreate))
 	teamSourceOps.Get("/exports/:exportID", s.requireTeamHasSource(models.TokenScopeLogsRead), s.handleGetExportJob)
 	teamSourceOps.Get("/exports/:exportID/download", s.requireTeamHasSource(models.TokenScopeLogsRead), s.handleDownloadExportJob).Name(string(audit.LogExportDownload))
 	teamSourceOps.Get("/schema", s.requireTeamHasSource(models.TokenScopeSourcesRead), s.handleGetSourceSchema)
 	registerLimited(teamSourceOps, fiber.MethodPost, "/logs/histogram", queryLimiter, s.requireTeamHasSource(models.TokenScopeLogsRead), s.handleGetHistogram)
 	teamSourceOps.Post("/logs/context", s.requireTeamHasSource(models.TokenScopeLogsRead), s.handleGetLogContext)
 	teamSourceOps.Post("/generate-sql", s.requireTeamHasSource(models.TokenScopeLogsRead), s.handleGenerateAISQL)
-	teamSourceOps.Post("/query-shares", s.requireTeamHasSource(models.TokenScopeQuerySharesWrite), s.handleCreateQueryShare).Name(string(audit.QueryShareCreate))
+	teamSourceOps.Post("/query-shares", s.requireTeamHasSource(models.TokenScopeQuerySharesWrite), s.idempotency, s.handleCreateQueryShare).Name(string(audit.QueryShareCreate))
 
 	// Saved Explorer views (RFC 0007). Core decides the scope rules.
 	teamSourceOps.Get("/views", s.requireTeamHasSource(models.TokenScopeSavedViewsRead), s.handleListSavedViews)
-	teamSourceOps.Post("/views", s.requireTeamHasSource(models.TokenScopeSavedViewsWrite), s.handleCreateSavedView).Name(string(audit.SavedViewCreate))
+	teamSourceOps.Post("/views", s.requireTeamHasSource(models.TokenScopeSavedViewsWrite), s.idempotency, s.handleCreateSavedView).Name(string(audit.SavedViewCreate))
 	teamSourceOps.Get("/views/:viewID", s.requireTeamHasSource(models.TokenScopeSavedViewsRead), s.handleGetSavedView)
 	teamSourceOps.Put("/views/:viewID", s.requireTeamHasSource(models.TokenScopeSavedViewsWrite), s.handleUpdateSavedView).Name(string(audit.SavedViewUpdate))
 	teamSourceOps.Delete("/views/:viewID", s.requireTeamHasSource(models.TokenScopeSavedViewsWrite), s.handleDeleteSavedView).Name(string(audit.SavedViewDelete))
@@ -574,7 +574,7 @@ func (s *Server) setupRoutes() {
 	// (legacy alerts without created_by are global-admin-only).
 	alertRoutes := api.Group("/alerts", s.requireAuth, s.requireAlertsEnabled)
 	alertRoutes.Get("/", s.requireTokenScope(models.TokenScopeAlertsRead), s.handleListAlerts)
-	alertRoutes.Post("/", s.requireTokenScope(models.TokenScopeAlertsWrite), s.handleCreateAlert).Name(string(audit.AlertCreate))
+	alertRoutes.Post("/", s.requireTokenScope(models.TokenScopeAlertsWrite), s.idempotency, s.handleCreateAlert).Name(string(audit.AlertCreate))
 	alertRoutes.Post("/preview", s.requireTokenScope(models.TokenScopeAlertsWrite), s.handlePreviewCreateAlert)
 	alertRoutes.Post("/test", s.requireTokenScope(models.TokenScopeAlertsRead), s.handleTestAlertQuery)
 	alertRoutes.Post("/backtest", s.requireTokenScope(models.TokenScopeAlertsRead), s.handleBacktestAlert)
@@ -584,13 +584,13 @@ func (s *Server) setupRoutes() {
 	alertRoutes.Delete("/:alertID", s.requireTokenScope(models.TokenScopeAlertsWrite), s.handleDeleteAlert).Name(string(audit.AlertDelete))
 	alertRoutes.Get("/:alertID/history", s.requireTokenScope(models.TokenScopeAlertsRead), s.handleListAlertHistory)
 	alertRoutes.Get("/:alertID/instances", s.requireTokenScope(models.TokenScopeAlertsRead), s.handleListAlertInstances)
-	alertRoutes.Post("/:alertID/resolve", s.requireTokenScope(models.TokenScopeAlertsWrite), s.handleResolveAlert).Name(string(audit.AlertResolve))
+	alertRoutes.Post("/:alertID/resolve", s.requireTokenScope(models.TokenScopeAlertsWrite), s.idempotency, s.handleResolveAlert).Name(string(audit.AlertResolve))
 
 	// Alert silences. Anyone who sees the source lists them and, with
 	// alerts:write, creates one; the creator and global admins change them.
 	silenceRoutes := api.Group("/alert-silences", s.requireAuth, s.requireAlertsEnabled)
 	silenceRoutes.Get("/", s.requireTokenScope(models.TokenScopeAlertsRead), s.handleListSilences)
-	silenceRoutes.Post("/", s.requireTokenScope(models.TokenScopeAlertsWrite), s.handleCreateSilence).Name(string(audit.AlertSilenceCreate))
+	silenceRoutes.Post("/", s.requireTokenScope(models.TokenScopeAlertsWrite), s.idempotency, s.handleCreateSilence).Name(string(audit.AlertSilenceCreate))
 	silenceRoutes.Put("/:silenceID", s.requireTokenScope(models.TokenScopeAlertsWrite), s.handleUpdateSilence).Name(string(audit.AlertSilenceUpdate))
 	silenceRoutes.Delete("/:silenceID", s.requireTokenScope(models.TokenScopeAlertsWrite), s.handleDeleteSilence).Name(string(audit.AlertSilenceDelete))
 
@@ -598,8 +598,8 @@ func (s *Server) setupRoutes() {
 	// reports send to email destinations when alerting is off.
 	destinationRoutes := api.Group("/notification-destinations", s.requireAuth)
 	destinationRoutes.Get("/", s.requireTokenScope(models.TokenScopeDestinationsRead), s.handleListDestinations)
-	destinationRoutes.Post("/", s.requireTokenScope(models.TokenScopeDestinationsWrite), s.handleCreateDestination).Name(string(audit.NotificationDestinationCreate))
-	destinationRoutes.Post("/test", s.requireTokenScope(models.TokenScopeDestinationsWrite), s.handleTestDestination).Name(string(audit.NotificationDestinationTest))
+	destinationRoutes.Post("/", s.requireTokenScope(models.TokenScopeDestinationsWrite), s.idempotency, s.handleCreateDestination).Name(string(audit.NotificationDestinationCreate))
+	destinationRoutes.Post("/test", s.requireTokenScope(models.TokenScopeDestinationsWrite), s.idempotency, s.handleTestDestination).Name(string(audit.NotificationDestinationTest))
 	destinationRoutes.Put("/:destinationID", s.requireTokenScope(models.TokenScopeDestinationsWrite), s.handleUpdateDestination).Name(string(audit.NotificationDestinationUpdate))
 	destinationRoutes.Delete("/:destinationID", s.requireTokenScope(models.TokenScopeDestinationsWrite), s.handleDeleteDestination).Name(string(audit.NotificationDestinationDelete))
 
@@ -607,7 +607,7 @@ func (s *Server) setupRoutes() {
 	// run through the team-scoped log endpoints.
 	dashboardRoutes := api.Group("/dashboards", s.requireAuth)
 	dashboardRoutes.Get("/", s.requireTokenScope(models.TokenScopeDashboardsRead), s.handleListDashboards)
-	dashboardRoutes.Post("/", s.requireTokenScope(models.TokenScopeDashboardsWrite), s.handleCreateDashboard).Name(string(audit.DashboardCreate))
+	dashboardRoutes.Post("/", s.requireTokenScope(models.TokenScopeDashboardsWrite), s.idempotency, s.handleCreateDashboard).Name(string(audit.DashboardCreate))
 	dashboardRoutes.Get("/:dashboardID", s.requireTokenScope(models.TokenScopeDashboardsRead), s.handleGetDashboard)
 	dashboardRoutes.Put("/:dashboardID", s.requireTokenScope(models.TokenScopeDashboardsWrite), s.handleUpdateDashboard).Name(string(audit.DashboardUpdate))
 	dashboardRoutes.Delete("/:dashboardID", s.requireTokenScope(models.TokenScopeDashboardsWrite), s.handleDeleteDashboard).Name(string(audit.DashboardDelete))
@@ -616,7 +616,7 @@ func (s *Server) setupRoutes() {
 	// and change one is decided in core.
 	reportRoutes := api.Group("/reports", s.requireAuth, s.requireReportsEnabled)
 	reportRoutes.Get("/", s.requireTokenScope(models.TokenScopeReportsRead), s.handleListReports)
-	reportRoutes.Post("/", s.requireTokenScope(models.TokenScopeReportsWrite), s.handleCreateReport).Name(string(audit.ReportCreate))
+	reportRoutes.Post("/", s.requireTokenScope(models.TokenScopeReportsWrite), s.idempotency, s.handleCreateReport).Name(string(audit.ReportCreate))
 	reportRoutes.Get("/recipient-options", s.requireTokenScope(models.TokenScopeReportsRead), s.handleListReportRecipientOptions)
 	reportRoutes.Get("/:reportID", s.requireTokenScope(models.TokenScopeReportsRead), s.handleGetReport)
 	reportRoutes.Put("/:reportID", s.requireTokenScope(models.TokenScopeReportsWrite), s.handleUpdateReport).Name(string(audit.ReportUpdate))
@@ -624,7 +624,7 @@ func (s *Server) setupRoutes() {
 	reportRoutes.Post("/:reportID/pause", s.requireTokenScope(models.TokenScopeReportsWrite), s.handlePauseReport).Name(string(audit.ReportPause))
 	reportRoutes.Post("/:reportID/resume", s.requireTokenScope(models.TokenScopeReportsWrite), s.handleResumeReport).Name(string(audit.ReportResume))
 	reportRoutes.Post("/:reportID/claim", s.requireTokenScope(models.TokenScopeReportsWrite), s.handleClaimReport).Name(string(audit.ReportClaim))
-	reportRoutes.Post("/:reportID/run", s.requireTokenScope(models.TokenScopeReportsWrite), s.handleRunReport)
+	reportRoutes.Post("/:reportID/run", s.requireTokenScope(models.TokenScopeReportsWrite), s.idempotency, s.handleRunReport)
 	registerLimited(reportRoutes, fiber.MethodPost, "/:reportID/preview", queryLimiter, s.requireTokenScope(models.TokenScopeReportsRead), s.requireTokenScope(models.TokenScopeLogsRead), s.handlePreviewReport)
 	reportRoutes.Get("/:reportID/runs", s.requireTokenScope(models.TokenScopeReportsRead), s.handleListReportRuns)
 	reportRoutes.Delete("/:reportID/recipients/me", s.requireTokenScope(models.TokenScopeReportsWrite), s.handleRemoveMyReportRecipient).Name(string(audit.ReportRecipientRemove))

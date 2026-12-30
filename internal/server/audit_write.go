@@ -127,7 +127,10 @@ func (s *Server) beginAuditedWrite(c fiber.Ctx, status int) *auditedWrite {
 // that is neither mandatory nor named for a registered action, which has no
 // event. Any other request that has no event to build, a mandatory route
 // without an action included, fails with an *audit.Error.
-func (w *auditedWrite) record(tx store.AuditStore) error {
+func (w *auditedWrite) record(tx store.StoreOps) error {
+	if err := sealReservation(w.c, tx); err != nil {
+		return err
+	}
 	w.recorded = true
 	st := auditStageFor(w.c)
 	if st.skip {

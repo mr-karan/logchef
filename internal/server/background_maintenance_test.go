@@ -421,6 +421,10 @@ func (s *failingCleanupStore) step(name string) error {
 	return nil
 }
 
+func (s *failingCleanupStore) PruneIdempotencyKeys(context.Context, time.Time) error {
+	return s.step("idempotency")
+}
+
 func (s *failingCleanupStore) PruneExpiredQueryShares(context.Context, time.Time) error {
 	return s.step("shares")
 }
@@ -445,7 +449,7 @@ func (s *failingCleanupStore) DeleteExpiredOAuthRows(context.Context, time.Time)
 // export rows are the exception: they name the files, so they stay until the
 // files could be listed.
 func TestCleanupContinuesAfterFailedStep(t *testing.T) {
-	all := []string{"shares", "list exports", "delete exports", "sessions", "oauth"}
+	all := []string{"idempotency", "shares", "list exports", "delete exports", "sessions", "oauth"}
 	for _, fail := range all {
 		t.Run(fail, func(t *testing.T) {
 			var logs bytes.Buffer
@@ -456,7 +460,7 @@ func TestCleanupContinuesAfterFailedStep(t *testing.T) {
 
 			want := all
 			if fail == "list exports" {
-				want = []string{"shares", "list exports", "sessions", "oauth"}
+				want = []string{"idempotency", "shares", "list exports", "sessions", "oauth"}
 			}
 			if !slices.Equal(db.ran, want) {
 				t.Errorf("cleanup ran %q, want %q", db.ran, want)

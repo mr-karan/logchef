@@ -143,6 +143,9 @@ func TestHandleGetMetaAdvertisesCapabilities(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
+	if !envelope.Data.Capabilities["idempotency_keys"] {
+		t.Fatalf("capabilities = %v, want idempotency_keys=true", envelope.Data.Capabilities)
+	}
 	if !envelope.Data.Capabilities["alert_dry_run"] {
 		t.Fatalf("capabilities = %v, want alert_dry_run=true", envelope.Data.Capabilities)
 	}
