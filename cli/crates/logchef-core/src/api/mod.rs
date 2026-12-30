@@ -5,6 +5,8 @@ mod models;
 mod reports;
 mod saved_queries;
 mod shares;
+mod sources;
+pub use sources::*;
 mod views;
 
 pub use alerts::*;

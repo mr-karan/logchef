@@ -15,6 +15,7 @@ pub mod fields;
 pub mod find;
 pub mod histogram;
 pub mod history;
+pub mod investigate;
 pub mod open;
 pub(crate) mod prompt;
 pub mod query;

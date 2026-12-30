@@ -38,7 +38,6 @@ GET /api/v1/collections/:collectionID
 GET /api/v1/collections/:collectionID/items
 GET /api/v1/me/query-history
 GET /api/v1/me/tokens
-GET /api/v1/meta
 GET /api/v1/query-shares/:token
 GET /api/v1/reports
 GET /api/v1/reports/:reportID
@@ -48,7 +47,6 @@ GET /api/v1/teams/:teamID
 GET /api/v1/teams/:teamID/members
 GET /api/v1/teams/:teamID/sources/:sourceID
 GET /api/v1/teams/:teamID/sources/:sourceID/activity
-GET /api/v1/teams/:teamID/sources/:sourceID/fields/values
 GET /api/v1/teams/:teamID/sources/:sourceID/logs/stream-fields
 GET /api/v1/teams/:teamID/sources/:sourceID/stats
 GET /api/v1/teams/:teamID/sources/:sourceID/views/:viewID
@@ -72,8 +70,6 @@ POST /api/v1/reports/:reportID/run
 POST /api/v1/saved-queries
 POST /api/v1/teams/:teamID/members
 POST /api/v1/teams/:teamID/sources
-POST /api/v1/teams/:teamID/sources/:sourceID/logs/context
-POST /api/v1/teams/:teamID/sources/:sourceID/logs/query/:queryID/cancel
 POST /api/v1/teams/:teamID/sources/:sourceID/query-shares
 POST /api/v1/teams/:teamID/sources/:sourceID/views
 PUT /api/v1/admin/sources/:sourceID

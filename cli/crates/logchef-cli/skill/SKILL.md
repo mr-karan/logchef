@@ -67,6 +67,11 @@ source resolve, and prints a fix hint for each problem.
 | `logchef whoami` | Current user, active/expired OAuth write areas, and accessible teams. |
 | `logchef teams` / `logchef sources -t <team>` | List teams / list a team's sources (with `TYPE`: ClickHouse, VictoriaLogs or Loki). |
 | `logchef schema -t <team> -S <src>` | Table columns and types. |
+| `logchef meta` | Show server capabilities and version. |
+| `logchef sources show ID`, `logchef sources stats ID`, `logchef sources activity ID`, `logchef sources stream-fields ID` | Inspect a team source with `-t TEAM`. |
+| `logchef fields --all` | Get values for all filterable fields over `--since`. |
+| `logchef context TIMESTAMP` | Show logs around an RFC3339 timestamp or Unix milliseconds. Use `--stream-labels '{"app":"api"}'` for Loki. |
+| `logchef cancel QUERY_ID` | Cancel a running query you started. |
 | `logchef fields [<field>]` | Field discovery: no arg lists fields; a field name lists observed values. |
 | `logchef query '<logchefql>'` | **Primary search.** LogchefQL, translated server-side for either backend. |
 | `logchef explain '<query>'` | Show the generated ClickHouse SQL / LogsQL / LogQL **without running it**. Validate + preview. Warnings (stderr, or `warnings` in `--output json`) flag a query that translates but may not match, such as `msg.latency_ms > "500"`, which compares JSON text. `-s`/`--from`/`--to` compile it over that window. |

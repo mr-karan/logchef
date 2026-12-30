@@ -16,7 +16,7 @@
     "tier": "A",
     "effect": "read",
     "mcp": "get_meta",
-    "planned": true
+    "cli": "meta"
   },
   {
     "route": "GET /api/v1/auth/login",
@@ -453,19 +453,22 @@
     "route": "GET /api/v1/teams/:teamID/sources/:sourceID",
     "tier": "A",
     "effect": "read",
-    "planned": true
+    "planned": true,
+    "cli": "sources show"
   },
   {
     "route": "GET /api/v1/teams/:teamID/sources/:sourceID/stats",
     "tier": "A",
     "effect": "read",
-    "planned": true
+    "planned": true,
+    "cli": "sources stats"
   },
   {
     "route": "GET /api/v1/teams/:teamID/sources/:sourceID/activity",
     "tier": "A",
     "effect": "read",
-    "planned": true
+    "planned": true,
+    "cli": "sources activity"
   },
   {
     "route": "POST /api/v1/teams/:teamID/sources/:sourceID/logs/query",
@@ -487,7 +490,8 @@
     "route": "GET /api/v1/teams/:teamID/sources/:sourceID/logs/stream-fields",
     "tier": "A",
     "effect": "read",
-    "planned": true
+    "planned": true,
+    "cli": "sources stream-fields"
   },
   {
     "route": "GET /api/v1/teams/:teamID/sources/:sourceID/logs/tail",
@@ -508,7 +512,7 @@
     "tier": "A",
     "effect": "write",
     "mcp_exempt": "sync_call",
-    "planned": true
+    "cli": "cancel"
   },
   {
     "route": "POST /api/v1/teams/:teamID/sources/:sourceID/exports",
@@ -553,7 +557,7 @@
     "tier": "A",
     "effect": "read",
     "mcp": "get_log_context",
-    "planned": true
+    "cli": "context"
   },
   {
     "route": "POST /api/v1/teams/:teamID/sources/:sourceID/logchefql/translate",
@@ -581,7 +585,7 @@
     "tier": "A",
     "effect": "read",
     "mcp": "get_all_field_dimensions",
-    "planned": true
+    "cli": "fields --all"
   },
   {
     "route": "GET /api/v1/teams/:teamID/sources/:sourceID/fields/:fieldName/values",

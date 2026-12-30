@@ -548,6 +548,26 @@ before `"500"`. Write the number without quotes to compare numbers.
 `explain` is a translate-and-validate step that **never executes**. The `--explain` / `--show-sql` flags on `query` and `sql` trace the generated backend query on stderr but **still run** it. Use `explain` when you only want to see or check the query; use the flags when you want the results and the query.
 :::
 
+### Inspect a source and its logs
+
+Run `logchef meta` to check the server version and capabilities. Use your
+default team and source or pass `-t TEAM` and `-S SOURCE` for log commands.
+Source inspection takes a positional ID or exact name.
+
+```bash
+logchef sources show 3 -t 2
+logchef sources stats 3 --refresh
+logchef sources activity 3
+logchef sources stream-fields 3
+logchef fields --all --since 1h --limit 10 --query 'level="error"'
+logchef context 2026-01-01T12:00:00Z --before 5 --after 10
+logchef cancel query-123
+```
+
+For Loki, pass the target row's labels with `--stream-labels '{"app":"api"}'`.
+Use `--before-offset`, `--after-offset`, and `--exclude-boundary` to page
+through context. Cancellation only applies to your own running query.
+
 ### Fields
 
 The `fields` command is for field discovery. With no argument it lists the source's fields and types; pass a field name to list its observed values (with counts) over a lookback window.
