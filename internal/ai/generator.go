@@ -52,6 +52,7 @@ const (
 7. For timestamp fields, use toDateTime functions with timezone support like: toDateTime('2025-05-14 15:00:10', 'Asia/Kolkata')
 8. For pattern matching:
    - Use positionCaseInsensitive(column, 'pattern') > 0 when the user wants to find content containing a substring (e.g., "contains", "includes", "has")
+   - Use positionCaseInsensitiveUTF8 instead when the pattern has non-ASCII letters (e.g., "Müller"), because positionCaseInsensitive ignores case for ASCII letters only
    - Use = or equals for exact matches (e.g., "equals", "is", "matches exactly")
    - Use LIKE for simple wildcard patterns, but prefer positionCaseInsensitive for most substring searches
 9. Order results by timestamp DESC for log analytics queries unless specified otherwise
