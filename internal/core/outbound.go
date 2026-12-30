@@ -13,10 +13,10 @@ import (
 	"github.com/mr-karan/logchef/pkg/models"
 )
 
-// Lock order for writes to existing rows, skipping rows a path does not need:
+// When a write locks several existing rows, take the locks in this order.
 //
-//   jobs, dashboards, saved queries, reports, alerts, notification destinations
-//   (ascending ID), alert history.
+//	jobs, dashboards, saved queries, reports, alerts, notification destinations
+//	(ascending ID), alert history.
 //
 // New rows and their new jobs are private until commit. A report insert takes
 // a key share lock on its source through the foreign key. An edit takes the
@@ -24,6 +24,7 @@ import (
 // UPDATE before reading dependencies in a separate statement so READ COMMITTED
 // sees recipients committed while they waited. Resolve uses the locked alert
 // for both the check and the outbox. Hold all locks through commit.
+
 var ErrOutboundApprovalRequired = errors.New("this change affects delivery outside Logchef and requires human approval. Use the web UI or an API token")
 
 // Exposure identifies the targets a reviewer must approve. Recipient addresses

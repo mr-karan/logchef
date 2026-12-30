@@ -751,13 +751,9 @@ func (rr *ReportRunner) execute(ctx context.Context, run *ClaimedReportRun, r *m
 			Data:        rendered.csv.Data,
 		}}
 	}
-	// The settings are read again at every send, so turning external
-	// recipients off stops them on the next run.
-	var policy reports.ExternalPolicy
-	if run.allowExternal && slices.ContainsFunc(people, func(p reports.Resolved) bool { return p.User == nil }) {
-		if policy, err = LoadExternalPolicy(ctx, rr.DB); err != nil {
-			return models.ReportRunResult{}, err
-		}
+	policy, err := run.externalPolicy(ctx, rr.DB, people)
+	if err != nil {
+		return models.ReportRunResult{}, err
 	}
 	cache := map[string]reports.Rendered{}
 	for i, person := range people {
@@ -796,6 +792,14 @@ func (rr *ReportRunner) execute(ctx context.Context, run *ClaimedReportRun, r *m
 	}
 	res.Status, res.Reason = reports.DeliveryOutcome(res.Panels, res.Deliveries)
 	return res, nil
+}
+
+// Only runs authorized to send outside need the live domain settings.
+func (run *ClaimedReportRun) externalPolicy(ctx context.Context, db store.SettingGetter, people []reports.Resolved) (reports.ExternalPolicy, error) {
+	if run.allowExternal && slices.ContainsFunc(people, func(p reports.Resolved) bool { return p.User == nil }) {
+		return LoadExternalPolicy(ctx, db)
+	}
+	return reports.ExternalPolicy{}, nil
 }
 
 // runRecipients is the caller for a test sent to them, and every recipient
