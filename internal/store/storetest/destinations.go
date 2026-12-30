@@ -130,7 +130,14 @@ func testDestinationLinks(t *testing.T, ctx context.Context, s store.Store, f *d
 	if err := s.CreateAlert(ctx, alert); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAlertDestinations(ctx, alert.ID, []models.DestinationID{f.teamDest.ID, f.private.ID}); err != nil {
+	ids := []models.DestinationID{f.teamDest.ID, f.private.ID}
+	if err := s.WithTx(ctx, func(tx store.StoreOps) error {
+		// An edit can retain a destination in both the old and new lists.
+		if err := tx.LockNotificationDestinations(ctx, append(ids, f.teamDest.ID)); err != nil {
+			return err
+		}
+		return tx.SetAlertDestinations(ctx, alert.ID, ids)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	want := sortedDestinationIDs(f.private.ID, f.teamDest.ID)
