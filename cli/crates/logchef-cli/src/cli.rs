@@ -205,7 +205,7 @@ enum Commands {
     #[command(about = "List, export and manage dashboards")]
     Dashboards(dashboards::DashboardsArgs),
 
-    #[command(about = "List notification destinations")]
+    #[command(about = "Manage notification destinations and send test messages")]
     Destinations(destinations::DestinationsArgs),
 
     #[command(about = "Find sources that contain a service, job, host, or message pattern")]

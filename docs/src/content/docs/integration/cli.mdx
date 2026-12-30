@@ -918,12 +918,29 @@ logchef silences delete 3 --yes
 
 ### Destinations
 
-`destinations list` lists the notification destinations you may put on an alert rule, with their ID for `destination_ids`. Create and edit destinations in the web UI. A `logchef auth` sign-in sees each destination's ID, name, type, scope, team and whether it is active, never its recipients, URL or key. A sign-in made before the server offered `destinations:read` must run `logchef auth` again.
+`destinations list` lists the notification destinations you may put on an alert rule, with their ID for `destination_ids`. A `logchef auth` sign-in sees each destination's ID, name, type, scope, team and whether it is active, never its recipients, URL or key. A sign-in made before the server offered `destinations:read` must run `logchef auth` again.
 
 ```bash
 logchef destinations list
 logchef destinations list --output json
 ```
+
+Use an API token with `destinations:write`. Put a definition such as
+`{"name":"On call","type":"webhook","scope":"private"}` in `destination.json`.
+Supply the webhook URL, Slack URL, routing key or Alertmanager credential in
+the JSON `secret` field, a file or stdin. Keep credentials out of arguments.
+
+```bash
+logchef destinations create -f destination.json --secret-file webhook.txt
+logchef destinations update 3 -f destination.json
+logchef destinations test --id 3
+logchef destinations test -f destination.json --secret-stdin < webhook.txt
+logchef destinations delete 3 --yes
+```
+
+Both test commands **send real messages**. To keep a stored credential,
+omit `secret` on update and keep the same authentication settings.
+An Alertmanager configuration needs the existing authentication mode and URLs.
 
 ### Dashboards
 

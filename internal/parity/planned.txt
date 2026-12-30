@@ -5,7 +5,6 @@ DELETE /api/v1/alerts/:alertID
 DELETE /api/v1/collections/:collectionID
 DELETE /api/v1/collections/:collectionID/items/:queryID
 DELETE /api/v1/dashboards/:dashboardID
-DELETE /api/v1/notification-destinations/:destinationID
 DELETE /api/v1/query-shares/:token
 DELETE /api/v1/saved-queries/:queryID
 DELETE /api/v1/teams/:teamID/members/:userID
@@ -57,8 +56,6 @@ POST /api/v1/alerts/:alertID/resolve
 POST /api/v1/collections
 POST /api/v1/collections/:collectionID/items
 POST /api/v1/dashboards
-POST /api/v1/notification-destinations
-POST /api/v1/notification-destinations/test
 POST /api/v1/reports/:reportID/claim
 POST /api/v1/reports/:reportID/pause
 POST /api/v1/reports/:reportID/resume
@@ -75,7 +72,6 @@ PUT /api/v1/alerts/:alertID
 PUT /api/v1/collections/:collectionID
 PUT /api/v1/collections/:collectionID/items/:queryID
 PUT /api/v1/dashboards/:dashboardID
-PUT /api/v1/notification-destinations/:destinationID
 PUT /api/v1/reports/:reportID
 PUT /api/v1/saved-queries/:queryID
 PUT /api/v1/teams/:teamID

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Create, update, test and delete notification destinations from the CLI. Read credentials from JSON, a file or stdin.
 - Manage scheduled reports in the CLI and get the background run as JSON when sending email.
 - Inspect sources, fetch log context and field values, cancel queries and check server capabilities from the CLI.
 - The CLI can inspect, create, edit and delete saved queries.

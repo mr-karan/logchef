@@ -426,10 +426,6 @@ impl Client {
         self.delete_data(&format!("/api/v1/alert-silences/{id}"))
             .await
     }
-
-    pub async fn list_destinations(&self) -> Result<Data<Vec<Destination>>> {
-        self.get_data("/api/v1/notification-destinations").await
-    }
 }
 
 #[cfg(test)]
